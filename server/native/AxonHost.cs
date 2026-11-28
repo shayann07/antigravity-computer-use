@@ -489,6 +489,8 @@ namespace Axon
             if (Array.IndexOf(argv, "--guardian") >= 0) SetDpiAwareness();
             if (Array.IndexOf(argv, "--guardian") >= 0) { int code=0; var ui=new System.Threading.Thread(delegate(){ code=Guardian.Run(); }); ui.SetApartmentState(System.Threading.ApartmentState.STA); ui.Start(); ui.Join(); return code; }
             if (Array.IndexOf(argv, "--release-inputs") >= 0) { try { ControlFence.Recover(); return InputLedger.HasHeld()?2:0; } catch { return 2; } }
+            // Puts the standard system cursors back after a crashed guardian and watchdog.
+            if (argv.Length==1 && argv[0]=="--restore-cursors") { return CursorSafety.RestoreSystemCursors()?0:2; }
             if(argv.Length==1 && argv[0]=="--desktop-context") {Console.Out.WriteLine(new JavaScriptSerializer().Serialize(DesktopContext.Inspect()));return 0;}
             ControlFence.WatchParent();
             // Build-time warm-up: touch the expensive machinery once so the

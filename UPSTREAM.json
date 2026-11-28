@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "a2ecce9dcc1104826d7d06404b2d2c54bda9c18d68dceff2a210a8e87bd2f503",
+      "local_sha256": "d9daaa5a69f1163770dbace98420b4fe6871a971a88aea86056a955514050879",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "0c54206d4b85ce3d3ea3e161143595f003a1b813b8d7b1cce1a6bd67784e84c3"
+      "sha256": "d67a74807871a76b3254ac7982812014919d353eb34e74d149e7529c8bd4462a"
     },
     {
       "path": "server/mcp.mjs",
@@ -280,7 +280,7 @@
     },
     {
       "path": "server/native/CursorSafety.cs",
-      "sha256": "4fce6f1ce763531cd2c4fd81a1f2612e4fea2a2e10913d15325702acf1accc2f"
+      "sha256": "197e6879243ad56b1ad62c3062c9e31653b8f136f49ff5c2cc8d7afdbc938e18"
     },
     {
       "path": "server/native/DesktopVisuals.cs",
@@ -648,7 +648,7 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "a676ff4cc4724a61adfb61ef2fa6937056e40b73bad766cee955ea20f5fca0a2"
+      "sha256": "8c266c57d95c15b036c8e649a4070465cf380d5085f46f799bbe324172891045"
     },
     {
       "path": "tests/update-transaction.test.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "6c1c49f6a736615ed32a62583021ce96d0e79ec2f03dfdd6bb3709a44e428728"
+      "sha256": "1f685121f38efdacac013f8ab745cdf255a267c1b325f7a488c1cc8e5884919e"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

@@ -131,14 +131,14 @@ export function currentStopNonce(file,guard){
 }
 // Requires native old-actor/ledger verification again at this boundary. It
 // settles only uncertainty, retaining ordinary Stop for local human re-arm.
-export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds}={}){
+export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,allowActive=false}={}){
  const directory=path.dirname(file);
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,fs));
  if(!context||context.schema!==1||context.guard!==record?.guard||!guardName.test(context.guard)||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  if(typeof context.nonce!=='string'||!/^[a-f0-9]{32}$/.test(context.nonce))throw Error('Invalid prior Stop nonce');
  const pending=stopRecord(file+'.unconfirmed',fs),primary=stopRecord(file,fs);
  if(pending?.value!=='unconfirmed:'+context.nonce||primary&&primary.value!=='stopped'&&primary.value!==pending.value)throw Error('Stop episode changed');
- const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
+ const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe,allowActive})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
  if(!verify())throw Error('Prior actors or ledger remain unverified');
  return context.nonce;
 }
@@ -283,7 +283,7 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
  return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
 }
-export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs}={}){
+export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs,allowActive=false}={}){
  if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
  const read=(file,limit)=>readRecoveryFile(file,limit,io);
  const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
@@ -291,11 +291,34 @@ export function priorWindowsCleanupVerified(directory,record,{platform=process.p
   const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
   const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(read(guard+'.watchdog',128));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
   const pids=[parent,...record.children,Number(watchdog[1])];if(!pids.every(gone))return false;
-  const fields=read(guard,4096).split('|');if(fields.length<4||!['idle','stopped'].includes(fields[0]))return false;
+  const fields=read(guard,4096).split('|');if(fields.length<4||!(['idle','stopped'].includes(fields[0])||allowActive&&fields[0]==='active'))return false;
   // Windows InputLedger.Save writes exactly zero bytes for an empty ledger.
   if(read(guard+'.inputs',65536)!=='')return false;
   return pids.every(gone);
  }catch{return false;}
+}
+// A guardian that died mid-action leaves its state 'active'. Read-only: every
+// actor it recorded (service, children, watchdog, listed workers) must be gone.
+// Settlement additionally needs settlePriorWindowsCrash to replay the ledger.
+export function priorWindowsCrashActorsGone(directory,record,{platform=process.platform,probe=process.kill,io=fs}={}){
+ if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
+ const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+ try{
+  const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
+  const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
+  if(![parent,...record.children,Number(watchdog[1])].every(gone))return false;
+  const fields=readRecoveryFile(guard,4096,io).split('|');if(fields.length<4||!['idle','stopped','active'].includes(fields[0]))return false;
+  readRecoveryFile(guard+'.inputs',65536,io);
+  return priorUndispatchedActorsGone(directory,record,{probe,io});
+ }catch{return false;}
+}
+// Actively settles a crashed Windows guardian: replays every recorded key and
+// button release from the old ledger, restores the system cursors, then
+// requires the ledger to be proven empty with every actor still gone.
+export function settlePriorWindowsCrash(directory,record,{release,platform=process.platform,probe=process.kill,io=fs}={}){
+ if(!priorWindowsCrashActorsGone(directory,record,{platform,probe,io}))return false;
+ if(typeof release!=='function'||release(path.join(directory,record.guard))!==true)return false;
+ return priorWindowsCleanupVerified(directory,record,{platform,probe,io,allowActive:true});
 }
 export function priorMacCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
  if(platform!=='darwin'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!guardName.test(record.guard))return false;

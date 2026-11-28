@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Driver,HostError} from './driver.mjs';
 import {Guardian} from './guardian.mjs';
 import {Sessions} from './sessions.mjs';
-import {dataDir} from './build.mjs';
+import {dataDir,ensureHost} from './build.mjs';
 import {classify,TIER,accessTier,accessRefusal,resolveCallerHost} from './policy.mjs';
 import {renderSnapshot,subtreeNodes} from './render.mjs';
 import {targetImageSize} from './upstream-utils.mjs';
@@ -16,7 +16,7 @@ import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
@@ -129,6 +129,16 @@ export function keyBurstBudgetMs(keys){
   if(!keys.includes(':'))return 0;
   let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
   return Math.min(total,5000)+1000;
+}
+// Runs the native host against a prior guard's ledger: replays recorded
+// releases (exit 0 only when nothing is left held), then restores cursors.
+function releasePriorWindowsInputs(guardFile){
+  const {exe}=ensureHost();
+  const env={...process.env,AGCU_GUARD_FILE:guardFile};
+  const released=spawnSync(exe,['--release-inputs'],{env,windowsHide:true,stdio:'ignore',timeout:4000});
+  if(released.error||released.status!==0)return false;
+  const cursors=spawnSync(exe,['--restore-cursors'],{windowsHide:true,stdio:'ignore',timeout:4000});
+  return !cursors.error&&cursors.status===0;
 }
 export function dragBudgetMs(payload){
   const path=Array.isArray(payload.points)?payload.points:[payload.from,payload.to];
@@ -393,6 +403,11 @@ export class Runtime {
             storageOperation('verify-data-tree',path.dirname(this.taskFile));
             undispatched=!!verifiedPriorStopNonce(this.latchFile,record);
           }else if(!latch?.invalid&&this.lastControlReason!=='guardian_stop_unconfirmed')undispatched=priorUndispatchedCleanupVerified(path.dirname(this.taskFile),record);
+        }
+        else if(record.open&&record.guard===this.priorGuard&&record.dispatched===true&&this.priorDispatched===true&&
+           record.watchdogs_complete===this.priorWatchdogsComplete&&JSON.stringify(record.children)===JSON.stringify(this.priorChildren)&&
+           priorWindowsCrashActorsGone(path.dirname(this.taskFile),record)){
+          return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous controller stopped mid-task and every process it recorded is gone. Run end once: it releases any keys or buttons still recorded as held, restores the cursor, and closes the task only if that cleanup is proven. Then ready. Do not repeat the interrupted action.'}};
         }
       }catch{}
       if(undispatched)return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task was opened but never sent input, and its controller is gone. Run end once to close it, then ready.'}};
@@ -947,7 +962,7 @@ export class Runtime {
     // The replacement's new guard file is not the previous process's input
     // ledger. Its cleanup cannot establish what the crashed process held.
     if(this.recoveredTask&&!preserveTask){
-      let verified=false;
+      let verified=false,crashSettled=false;
       try{
         const record=readTaskRecord(this.taskFile);
         const unchanged=record.open&&record.guard===this.priorGuard&&record.dispatched===this.priorDispatched&&record.watchdogs_complete===this.priorWatchdogsComplete&&JSON.stringify(record.children)===JSON.stringify(this.priorChildren)&&record.guard;
@@ -962,13 +977,16 @@ export class Runtime {
           // PID. Wait only for read-only proof; never ignore a live identity.
           const cleanupDeadline=performance.now()+500;
           do {verified=priorWindowsCleanupVerified(directory,record)||priorMacCleanupVerified(directory,record);if(verified)break;await new Promise(resolve=>setTimeout(resolve,25));}while(performance.now()<cleanupDeadline);
+          // A guardian that crashed mid-action: replay the old ledger's releases
+          // and prove it empty before anything is settled.
+          if(!verified&&settlePriorWindowsCrash(directory,record,{release:releasePriorWindowsInputs})){verified=true;crashSettled=true;}
         }
       }catch{}
       if(!verified)fail('recovered_cleanup_unverified','Prior-session input cleanup is unverified. Keep the task open and inspect the previous native ledger; do not repeat input or force an update.');
       try{await this.sessions.clearVerifiedStale(Number(/^guard-(\d+)-/.exec(this.priorGuard)[1]));}
       catch{fail('recovered_cleanup_unverified','Previous input ownership could not be safely cleared. Keep the task open; do not repeat input or force an update.');}
       if(this.latchFile&&readStopLatch(this.latchFile)?.unconfirmed){
-        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');settlePriorStop(this.latchFile,record);this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
+        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');settlePriorStop(this.latchFile,record,{allowActive:crashSettled});this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
         catch{fail('guardian_stop_unconfirmed','Prior Stop context or native cleanup is unverified. Keep the recovery record and do not replay.');}
       }
     }

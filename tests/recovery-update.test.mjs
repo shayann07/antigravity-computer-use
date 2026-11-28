@@ -343,3 +343,26 @@ test('prior cleanup rejects one-bit file identity and nanosecond changes on both
   }
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('a crashed Windows guardian settles only after its ledger is replayed empty with every actor gone',async()=>{
+ const {priorWindowsCrashActorsGone,settlePriorWindowsCrash}=await import('../server/recovery.mjs');
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'prior-crash-')),guard='guard-101-12345678-1234-1234-1234-123456789abc.state',file=path.join(dir,guard);
+ const record={guard,children:[102,103,104],dispatched:true,watchdogs_complete:true},dead=()=>{throw Object.assign(Error('gone'),{code:'ESRCH'});};
+ try{
+  fs.writeFileSync(file,'active|x|0|y');fs.writeFileSync(file+'.watchdog','104|123456');fs.writeFileSync(file+'.inputs','k:87:17:0');
+  const gone=(r=record,probe=dead,platform='win32')=>priorWindowsCrashActorsGone(dir,r,{platform,probe});
+  // The ordinary proof refuses an active guardian; the crash proof is read-only and accepts it.
+  assert.equal(priorWindowsCleanupVerified(dir,record,{platform:'win32',probe:dead}),false);
+  assert.equal(gone(),true);
+  assert.equal(gone(record,dead,'darwin'),false);
+  for(const pid of [101,102,103,104])assert.equal(gone(record,n=>{if(n===pid)return;return dead();}),false);
+  assert.equal(gone({...record,dispatched:false}),false);assert.equal(gone({...record,children:[102,103,105]}),false);
+  fs.writeFileSync(file+'.workers','555:1\n');assert.equal(gone(record,n=>{if(n===555)return;return dead();}),false);fs.rmSync(file+'.workers');
+  fs.writeFileSync(file,'busy|x|0|y');assert.equal(gone(),false);fs.writeFileSync(file,'active|x|0|y');
+  // Settlement needs a release that succeeds AND leaves the ledger empty.
+  const settle=release=>settlePriorWindowsCrash(dir,record,{release,platform:'win32',probe:dead});
+  assert.equal(settle(()=>false),false);
+  assert.equal(settle(()=>true),false,'a release that leaves the ledger non-empty must not settle');
+  assert.equal(settle(guardFile=>{assert.equal(guardFile,file);fs.writeFileSync(file+'.inputs','');return true;}),true);
+  assert.equal(settlePriorWindowsCrash(dir,record,{platform:'win32',probe:dead}),false,'no release function, no settlement');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

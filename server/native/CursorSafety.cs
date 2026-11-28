@@ -28,6 +28,8 @@ namespace Axon {
         [DllImport("gdi32.dll")] static extern IntPtr CreateBitmap(int w,int h,uint planes,uint bits,IntPtr data);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
         [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint value,IntPtr data,uint flags);
+        // SPI_SETCURSORS reloads the user's own cursor scheme; it is harmless when nothing was replaced.
+        internal static bool RestoreSystemCursors() { return SystemParametersInfo(0x57,0,IntPtr.Zero,0); }
         static Process watchdog;
         static bool applied,monitoring,armingFailed;
         static readonly object gate=new object();
