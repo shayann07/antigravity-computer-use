@@ -10,7 +10,7 @@ namespace Axon {
         internal KeyBurstSegment(HashSet<ushort> keys, int ms) { Keys = keys; Ms = ms; }
     }
     internal static class KeyBurstPolicy {
-        internal const int MaxMs = 5000, MaxSegments = 32;
+        internal const int MaxMs = 15000, MaxSegments = 32;
         static readonly Regex Shape = new Regex(@"^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$", RegexOptions.IgnoreCase);
         internal static bool IsBurst(string keys) { return keys != null && keys.IndexOf(':') >= 0; }
         // Esc stops the skill; Win, Alt and Ctrl open system menus or edit

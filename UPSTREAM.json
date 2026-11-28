@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "d3e068e448261392fdd8b15101dea3fc068ffa3c97d5e0fd4133b11fda8ae8e5",
+      "local_sha256": "5fca3f0dd31d96b3c2e76b3121284063e6c30ca141077c511f740026fa8af736",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "ff60348cfd710176d29ffb3ab3decf51d7d94b8ff120ecf0d7e99624b9957411",
+      "local_sha256": "917010bfa7ea2c4242a1c84a56cd4ecef51a1ee0693ab6bd2c09880853b2d961",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "4084efc6f81206dc24e01052ce4b9f7beb52017305df207f739d7b09f3eb4849"
+      "sha256": "c465b450c6d4a146f6fed153cb828d39d3fb9f03b3e47235a8a8d38de87e3930"
     },
     {
       "path": "server/mcp.mjs",
@@ -308,11 +308,11 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "78fcd9163895366fbb526ec7cd58e275f4992d698738654a20debe3a573868c9"
+      "sha256": "f116042a77573d0ff3c59a9023d13072cbd6cfa5f685ddbdbfd2aaffaa0e93a3"
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "1d613087a71821ab8384eb088a0ccc9402db847a8aa7381eb8fed9bd18091c44"
+      "sha256": "eda18da6091f582f5f3bbeee9c710d2eb5c01916303bc1056aca4f4080715bdd"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -616,7 +616,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "ccaefb6f4b11c58148e0c4d28bfff00fff72f216d1f4cc97faee0609b5ca8ac0"
+      "sha256": "9ecb66b7fa2e300d3bbb7b1bdf8e658bdfd2c5667ffdbb39a3fbaeb45ecc0bd4"
     },
     {
       "path": "docs/MACOS.md",
@@ -932,7 +932,7 @@
     },
     {
       "path": "tests/hud-avoidance.test.mjs",
-      "sha256": "feea7a6bcea45ebb6161b77fcf0eb8e6c13950bed6e1394f035510b376860236"
+      "sha256": "aeafc6f650c60e3b69173ecd50957b07341ace8c684b0d748538eab85561996d"
     },
     {
       "path": "docs/HUD-AVOIDANCE.md",

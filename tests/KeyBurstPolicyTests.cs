@@ -15,9 +15,9 @@ internal static class KeyBurstPolicyTests {
         if (p.Count != 4 || p[0].Ms != 1200 || !p[1].Keys.Contains(0x57) || !p[1].Keys.Contains(0x41) || p[2].Keys.Count != 0 || !p[3].Keys.Contains(0x10)) throw new Exception("Parse shape");
         if (!Axon.KeyBurstPolicy.IsBurst("w:100") || Axon.KeyBurstPolicy.IsBurst("ctrl+s")) throw new Exception("IsBurst");
         Refuses("ctrl:100,v+ctrl:100"); Refuses("w+ctrl:10"); Refuses("alt:10"); Refuses("esc:10"); Refuses("win:10");
-        Refuses("w:5001"); Refuses("w:3000,a:2001"); Refuses("w:1200,"); Refuses("w:"); Refuses("w+:10"); Refuses(":100"); Refuses("w;100");
+        Refuses("w:9999,a:5002"); Refuses("w:9000,a:6001"); Refuses("w:1200,"); Refuses("w:"); Refuses("w+:10"); Refuses(":100"); Refuses("w;100");
         var many = new List<string>(); for (int i = 0; i < 33; i++) many.Add("w:1"); Refuses(string.Join(",", many));
-        Axon.KeyBurstPolicy.Parse("w:5000", Vk);
+        Axon.KeyBurstPolicy.Parse("w:9999,a:5001", Vk);
         Console.WriteLine("PASS burst parsing, limits and refused keys"); return 0;
     } catch (Exception e) { Console.Error.WriteLine(e); return 1; } }
 }

@@ -58,18 +58,19 @@ H/F/N are the observed handle, frame and index. Brackets mark optional flags.
 | Command | Named arguments |
 | --- | --- |
 | `launch` | `--app EXE_OR_APP_BUNDLE --observe --reason TEXT`; on a Mac an app name such as `TextEdit` also works |
-| `snapshot` | `--hwnd H --reason TEXT [--query TEXT] [--max-nodes 500] [--image] [--settle-ms 0..2000]` |
+| `snapshot` | `--hwnd H --reason TEXT [--query TEXT] [--max-nodes 500] [--image] [--max-width 100..1400] [--zoom X,Y,W,H] [--settle-ms 0..2000]` |
 | `click` | `--hwnd H --observation-id F --name TEXT --role Button --risk routine --reason TEXT [--physical true] [--park-cursor] [--image] [--max-nodes 500] [--settle-ms 0..2000]`; or `--index N` in place of name/role |
 | `click` (pixels) | `--hwnd H --observation-id F --x X --y Y --risk routine --reason TEXT [--image]`; X/Y come from that frame's freshly viewed image |
 | `move` | `--hwnd H --observation-id F --x X --y Y --risk routine --reason TEXT`; hover without clicking |
 | `drag` | `--hwnd H --observation-id F --from X,Y --to X,Y --risk routine --reason TEXT` (write an array once: `X,Y` or JSON `'[X,Y]'`) |
 | `drag` (curve) | `--points '[[X,Y],[X,Y],...]'` in place of from/to: 2–400 points from the viewed image, one continuous stroke through every point |
-| `key` | `--hwnd H --observation-id F --keys CHORD --risk routine --reason TEXT [--index N] [--image]`; the flag is `--keys`, also inside `run --step key`; games: a timed burst `--keys "w:1200,w+a:800,none:200"` holds keys for those ms (5 s max, Windows) |
+| `key` | `--hwnd H --observation-id F --keys CHORD --risk routine --reason TEXT [--index N] [--image]`; the flag is `--keys`, also inside `run --step key`; games: a timed burst `--keys "w:1200,w+a:800,none:200"` holds keys for those ms (15 s max, Windows) |
 | `set_value` | `--hwnd H --observation-id F --name TEXT --role Edit --text VALUE --risk routine --reason TEXT`; or `--index N` |
 | `file_dialog` | `--hwnd OWNER --observation-id F --path FILE --action open` (or `save`) `--entry-method clipboard --reason TEXT` |
 | `run` | `--hwnd H --observation-id F --reason TEXT --step COMMAND` followed by that step's flags; repeat at most 8 times, omitting per-step owner/frame. Add `--images all` before the first step for per-step images |
 | `wait` | `--hwnd H --until TEXT --timeout-ms 30000 --reason TEXT [--abort-on 'Failed,Cancelled'] [--image]`; or `--until-gone OBSERVED_TEXT` in place of `--until` |
-| `burst` | `--hwnd H --frames 6 --interval-ms 150 --reason TEXT` captures a short sequence |
+| `burst` | `--hwnd H --frames 6 --interval-ms 150 --reason TEXT` captures a short sequence as one contact sheet |
+| `watch` | `--hwnd H --reason TEXT [--region X,Y,W,H] [--timeout-ms 10000]` waits for a visible change |
 | `wait_change` | `--hwnd H --observation-id F --timeout-ms 30000 --reason TEXT` |
 | `close_window` | `--hwnd H --reason TEXT` |
 | `end`, `status` | No arguments |
@@ -104,6 +105,7 @@ These are packaged operating guidance, not a reason to explore source files. Rea
 | A human must press Esc or take over | [handoff](references/handoff.md) |
 | Targets, batches, steps files, waits, schemas | [observe and act](references/observe-and-act.md) |
 | Dozens or hundreds of steps (drawing, repetitive entry) | [complex tasks](references/complex-tasks.md) |
+| Games, motion, zoom, contact sheets, `watch` | [games and motion](references/games-and-motion.md) |
 | Typing, paste, Unicode, Open/Save dialogs | [dialogs and text](references/dialogs-and-text.md) |
 | Stop, Esc, permissions, `input_completed`, `delivery_unknown` | [control and permissions](references/control-and-permissions.md) |
 | macOS, sidecar unavailable, control bar, task ownership | [platform and sidecar](references/platform-and-sidecar.md) |

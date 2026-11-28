@@ -56,11 +56,11 @@ test('windows orphan Stop: settles to stopped when every actor is gone and nothi
 
 test('key bursts are checked before dispatch so the observation survives a refusal',()=>{
  const refused=keys=>assert.throws(()=>checkKeyBurst(keys),e=>e.code==='bad_keys',keys);
- refused('w:3000,w+a:2100');
+ refused('w:9000,w+a:6100');
  refused(Array.from({length:33},()=>'w:10').join(','));
  refused('w:12x');refused('w+:100');refused('esc:50');refused('w+ctrl:50');refused('ALT:50');
  for(const ok of ['w:1200,w+a:800,none:200','w + a:4999,none:1','enter','ctrl+a',undefined])assert.doesNotThrow(()=>checkKeyBurst(ok),String(ok));
- assert.throws(()=>checkKeyBurst('w:3000,w+a:2100'),/5100 ms/);
+ assert.throws(()=>checkKeyBurst('w:9000,w+a:6100'),/15100 ms/);
 });
 
 // The live failure: a fresh controller starts under the orphan Stop and the

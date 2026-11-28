@@ -46,6 +46,9 @@ async function observeAfterInput(runtime,args){
 // area of every other counts. Anything closer stays ambiguous.
 // Fixed reasons an orphan Stop did not settle; only these are reported.
 const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior actors remain','Prior guard was not idle or stopped','Prior ledger is not empty','Prior actors or ledger remain unverified','Stop episode changed','Stop storage ownership changed','Stop settlement was not preserved'];
+// Refusals raised before any input reached the app, in JS or by the native
+// worker's own pre-send checks; the observation they cite stays usable.
+const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','key_blocked','blocked_on_screen','self_window','text_limit','not_text','bad_text']);
 const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
@@ -130,7 +133,7 @@ export function actionPoint(result){
 export function keyBurstBudgetMs(keys){
   if(!keys.includes(':'))return 0;
   let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
-  return Math.min(total,5000)+1000;
+  return Math.min(total,15000)+1000;
 }
 // Checks a burst's shape and limits before anything is dispatched, mirroring
 // KeyBurstPolicy, so a malformed burst is refused while the observation stays
@@ -148,7 +151,7 @@ export function checkKeyBurst(keys){
       if(BURST_REFUSED.has(part.toLowerCase()))fail('bad_keys','Esc, Win, Alt and Ctrl cannot be held in a burst. No input was sent.');
     }
   }
-  if(segments.length>32||total>5000)fail('bad_keys',`A burst allows at most 32 segments and 5000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
+  if(segments.length>32||total>15000)fail('bad_keys',`A burst allows at most 32 segments and 15000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
 }
 // Recovery never injects input: a crashed guardian settles only when its
 // ledger is already empty. This only reloads the system cursors, which the
@@ -580,6 +583,10 @@ export class Runtime {
   }
   async grant(hwnd,purpose='Operate this app for the requested desktop task',{observationOnly=false}={}){
     Runtime.prototype.beginTask.call(this);
+    // The native session ended at its deadline and cleared every frame. Say so,
+    // instead of silently opening a new session and then refusing the
+    // agent's observation as stale.
+    if(this.sessionExpired)fail('session_limit','The control session reached its time limit. No input was sent. Renew the task (end, then ready) and continue from a fresh observation.');
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.');
     if(this.recoveredTask&&!observationOnly)fail('recovered_task_requires_end','The controller restarted with an unfinished task. Inspect the prior result without replay, then end the owning task before new input.');
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))fail(this.lastControlReason,'Control storage failed. Inspect private storage; do not restart or send input.');
@@ -633,6 +640,7 @@ export class Runtime {
       this.check();if(generation!==this.generation)fail('control_changed','Control changed while waiting for the UI. Observe again after authorized Resume.');
     }
     const handle=Number(args.hwnd);
+    const zoom=Runtime.prototype.zoomFractions.call(this,handle,args.zoom);
     const failures=(this.windowFailures??=new Map());
     const failWindowState=(code,message,recoverable)=>{
       const prior=failures.get(handle);
@@ -676,7 +684,10 @@ export class Runtime {
       .replaceAll('raise max_nodes or use interactive_only','use query or raise max_nodes up to 500')
       .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query to return matching controls, or max_nodes up to 500 for more rows.]');
     const capturedMono=performance.now();
-    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
+    // The frame is single-use and expires after contract.frame_ms; the whole
+    // control session ends at its deadline, whichever comes first.
+    const sessionLeft=Number.isFinite(this.deadline)?Math.max(0,this.deadline-Date.now()):null;
+    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
     let image;
     if(args.with_image!==false){
       const prepareBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now())))+1000:null;
@@ -686,7 +697,7 @@ export class Runtime {
         if(args.require_native_budget===true&&Number.isFinite(args.native_snapshot_deadline)&&performance.now()>=args.native_snapshot_deadline)fail('wait_observation_timeout','The wait budget expired before the screenshot could start. Inspect the app; do not replay prior input.');
         const captureBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now()))):null;
         const needsOcr=process.platform==='darwin'&&(nodes.length<=2||rendered.includes('BLIND TREE'));
-        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(needsOcr?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
+        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(zoom?{zoom}:{}),...(needsOcr?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
       }
       catch(error){
         if(['window_capture_unavailable','other_desktop','window_fullscreen','window_minimized','window_hidden','mac_permissions_required'].includes(error.code)){
@@ -701,16 +712,19 @@ export class Runtime {
         response.tree+=`\n\n[Screen text (OCR @x,y)]\n${ocrLines}`;
       }
       response.image={...image};delete response.image.data;
+      if(!zoom&&image.width&&image.height)(this.lastImageSize??=new Map()).set(handle,{width:image.width,height:image.height});
     }
     failures.delete(handle);
     this.check();
     if(generation!==this.generation||workerEpoch!==this.driver.epoch)fail('control_changed','Control or native worker changed during observation. Discard this frame and observe again.');
     for(const [id,frame] of this.frames){const age=Date.now()-frame.at,monoAge=Object.hasOwn(frame,'atMono')?performance.now()-frame.atMono:null;if(!Number.isFinite(frame.at)||!Number.isFinite(age)||age<0||age>contract.frame_ms||(monoAge!==null&&(!Number.isFinite(frame.atMono)||!Number.isFinite(monoAge)||monoAge<0||monoAge>contract.frame_ms))||frame.workerEpoch!==workerEpoch)this.frames.delete(id);}
     while(this.frames.size>=16)this.frames.delete(this.frames.keys().next().value);
-    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
+    // A zoomed picture is view-only: pixel targets need a full-window image.
+    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
     return {metadata:response,image};
   }
   async action(op,args){
+    const t0=performance.now();let tInput=null,tInputEnd=null;
     if(!input.has(op))fail('unsupported_action','Unknown input operation.');
     if(this.recoveredTask)fail('recovered_task_requires_end','Inspect the prior result without replay, then end the owning task before new input.');
     if('confirmed' in args||'preapprove' in args)fail('model_approval_forbidden','Model-supplied approval flags are not accepted.');
@@ -730,14 +744,14 @@ export class Runtime {
       }
       if(op==='fit_window'||op==='resize_window')this.frames.clear();
     }
-    const generation=this.generation;
+    const generation=this.generation;let observed=null;
     const payload={...args,...this.stamp(),mode:'take',__risk:args.risk==='routine'?'routine':'sensitive'};
     let hudRegion;
     delete payload.risk;delete payload.reason;delete payload.observation_id;delete payload.observe;
     if(w){
       payload.hwnd=Number(w.hwnd);payload.__pid=w.pid;payload.__started=w.started;
       if(!['focus','fit_window','resize_window','close_window'].includes(op)){
-        const f=requireObservation(this.frames,args.observation_id,w.hwnd);
+        const f=requireObservation(this.frames,args.observation_id,w.hwnd);observed=f;
         if(f.workerEpoch!==this.driver.epoch)fail('stale_observation','The native worker restarted. Observe again; old element indexes cannot be reused.');
         payload.__worker_epoch=f.workerEpoch;
         if(f.key!==appKey(w))fail('identity_changed','App identity changed since observation.');
@@ -774,6 +788,8 @@ export class Runtime {
     // and pixels. An explicit semantic-only click remains available for controls
     // that cannot be physically reached; pixels always require physical input.
     if(op==='click'&&(payload.point||payload.physical==null))payload.physical=true;
+    let result;
+    try{
     if(typeof payload.text==='string'&&payload.text.length>20000)fail('text_limit','Text limit is 20,000 characters per action.');
     if(op==='type'&&payload.text?.length>400)fail('text_limit','Native typing is limited to 400 UTF-16 units. Use explicit clipboard access and a verified paste for larger text.');
     await this.driver.start?.();
@@ -800,7 +816,7 @@ export class Runtime {
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
     if(w&&appKey(await this.app(w.hwnd))!==appKey(w))fail('identity_changed','Approved process identity changed.');
-    const result=await this.sessions.withInput(op,{hwnd:w?.hwnd,title:w?.title},async()=>{
+    result=await this.sessions.withInput(op,{hwnd:w?.hwnd,title:w?.title},async()=>{
       this.check();if(generation!==this.generation)fail('control_changed','Cancelled before execution.');
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired or action budget exhausted. Renew the task (end, then ready) and continue from a fresh observation.');
       // Recheck after a sensitive prompt or a wait for the shared input lease.
@@ -815,7 +831,13 @@ export class Runtime {
       // The target window rides along for the control bar and a per-window
       // glow; native accepts it only for an approved app.
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
-      const result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;
+      // Frames during a timed burst: hide local controls that cannot be excluded
+      // from capture, exactly as burst does, and always show them again.
+      const filming=op==='key'&&Number(payload.frames)>0&&/:d/.test(String(payload.keys));
+      if(filming)await this.guardian.request({op:'capture'});
+      let result;
+      try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
+      finally{if(filming)this.guardian.send({op:'capture_end'});}
       // Where the action landed, in screen pixels, so the glow's bright part
       // can ease towards it even when the real pointer did not move.
       const landed=actionPoint(result);
@@ -823,11 +845,22 @@ export class Runtime {
       if(op==='click'&&payload.physical)this.guardian.send({op:'activity',action:op,click_feedback:true,...(w?{hwnd:Number(w.hwnd)}:{})});
       return result;
     });
+    }catch(error){
+      if(observed&&NO_INPUT_REFUSALS.has(error?.code)&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      throw error;
+    }
     try {
       this.check();
       if(generation!==this.generation)fail('control_changed','Control changed during execution. Inspect the result; do not replay this action.');
       if(op==='close_window')return {result,input_completed:true,verification_required:true,refresh_apps:true};
-      return {result,input_completed:true,verification_required:true,...(w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:op==='move'?0:180,...args.observe}):{})};
+      // A contact sheet is view-only; it travels beside the result, never as a frame.
+      let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
+      // A timed key burst already spent its own time on screen; settle only
+      // for ordinary actions unless the caller asks.
+      const settle=op==='move'||(op==='key'&&/:d/.test(String(args.keys)))?0:180;
+      const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
+      const tEnd=performance.now();
+      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
     }
     catch(error){return {result,input_completed:true,verification_required:true,observe_before_continuing:true,verification_error:{code:error.code||'observation_failed',message:error.message,...(error.hint?{hint:error.hint}:{})}};}
   }
@@ -852,7 +885,40 @@ export class Runtime {
         frames.push({...shot,at_ms:Math.round(performance.now()-start)});
       }
     }finally{this.guardian.send({op:'capture_end'});}
-    return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames};
+    // One labelled contact sheet, so a single viewed image shows the motion.
+    let sheet;
+    if(args.sheet!==false&&process.platform==='win32'){try{sheet=(await this.driver.call('compose_sheet',{images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
+    return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames,...(sheet?{sheet}:{})};
+  }
+  zoomFractions(handle,zoom){
+    if(zoom==null)return null;
+    const size=this.lastImageSize?.get(handle);
+    if(!size)fail('no_image','Take a full image of this window first (snapshot --image); zoom is given in its pixels. No picture was taken.');
+    const [x,y,width,height]=zoom.map(Number);
+    if(![x,y,width,height].every(Number.isFinite)||x<0||y<0||width<=0||height<=0||x+width>size.width||y+height>size.height)fail('bad_arguments',`zoom must lie inside your last image of this window (${size.width}x${size.height}). No picture was taken.`);
+    return [x/size.width,y/size.height,width/size.width,height/size.height];
+  }
+  // Read-only: polls a coarse luminance grid until a region visibly changes.
+  async watch(args){
+    if(process.platform!=='win32')fail('unsupported_action','watch is available on Windows only for now. Nothing was sent.');
+    const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
+    const handle=Number(args.hwnd),generation=this.generation;
+    const region=Runtime.prototype.zoomFractions.call(this,handle,args.region);
+    const timeout=Math.min(30000,Math.max(100,Math.floor(Number(args.timeout_ms)||10000))),threshold=Math.min(255,Math.max(1,Number(args.threshold)||12));
+    const sample=async()=>{const r=(await this.driver.call('luma',{...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started,...(region?{region}:{})})).result;return Buffer.from(r.grid,'base64');};
+    this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
+    const start=performance.now();let base,changed=false,cells=0;
+    try{await this.guardian.request({op:'capture'});base=await sample();
+      while(performance.now()-start<timeout){
+        await new Promise(resolve=>setTimeout(resolve,100));
+        this.check();if(generation!==this.generation)fail('control_changed','Control changed while watching. Observe again.');
+        const now=await sample();cells=0;for(let i=0;i<now.length;i++)if(Math.abs(now[i]-base[i])>=threshold)cells++;
+        if(cells>0){changed=true;break;}
+      }
+    }finally{this.guardian.send({op:'capture_end'});}
+    const after=Math.round(performance.now()-start);
+    if(!changed)return {hwnd:handle,changed:false,after_ms:after,timed_out:true};
+    return {hwnd:handle,changed:true,after_ms:after,cells_changed:cells,...await this.observe({hwnd:handle,reason:args.reason,with_image:args.with_image!==false,...(args.max_width?{max_width:args.max_width}:{})})};
   }
   async wait(args){
     const started=performance.now(),budget=Math.min(Math.max(args.timeout_ms||15000,100),30000),until=started+budget,generation=this.generation;let latest,observations=0,workerEpoch;

@@ -679,6 +679,8 @@ namespace Axon
                 case "close_window": return OpCloseWindow(a);
                 case "wait_for": return OpWaitFor(a);
                 case "screenshot": return OpScreenshot(a);
+                case "compose_sheet": return OpComposeSheet(a);
+                case "luma": return OpLuma(a);
                 case "clipboard": return OpClipboard(a);
                 case "paste": return OpPaste(a);
                 case "paste_files": return OpPasteFiles(a);
@@ -3936,7 +3938,13 @@ namespace Axon
             HashSet<ushort> down = new HashSet<ushort>();
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // Optional frames, captured on a second thread so segment timing is untouched.
+            int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
+            long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
+            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock) : null;
+            if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
+            long scheduled = 0;
             bool focusLost = false;
             try
             {
@@ -3947,7 +3955,10 @@ namespace Axon
                     // Recorded before sending, so a failed send is still released below.
                     foreach (ushort vk in segments[s].Keys)
                         if (down.Add(vk)) Native.KeyDown(vk);
-                    long end = clock.ElapsedMilliseconds + segments[s].Ms;
+                    // Ends are scheduled from the burst's start, so a slow key send at one
+                    // boundary does not push every later segment back.
+                    scheduled += segments[s].Ms;
+                    long end = scheduled;
                     while (clock.ElapsedMilliseconds < end)
                     {
                         ControlFence.CheckKeyboard();
@@ -3966,6 +3977,13 @@ namespace Axon
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { } }
                 if (fineTimer) Native.timeEndPeriod(1);
+            }
+            if (recorder != null)
+            {
+                List<SheetFrame> shots = recorder.Stop();
+                try { res["sheet"] = FrameSheet.Compose(shots, 70); }
+                catch (AxonError e) { res["sheet_error"] = e.Message; }
+                finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
             }
             res["sent"] = spec;
             res["segments"] = segments.Count;
@@ -4464,6 +4482,16 @@ namespace Axon
                     capture = "window";
                 }
 
+                // zoom: a view-only crop given as fractions of the visible frame.
+                Bitmap src = full;
+                System.Collections.IList zoom = Get(a, "zoom") as System.Collections.IList;
+                if (zoom != null)
+                {
+                    if (zoom.Count != 4) throw new AxonError("bad_arguments", "zoom takes x, y, width and height. No picture was taken.", null);
+                    Rectangle cut = FrameSheet.CropRect(full.Width, full.Height, Convert.ToDouble(zoom[0], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[1], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[2], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[3], CultureInfo.InvariantCulture));
+                    src = full.Clone(cut, full.PixelFormat);
+                    region = new Rectangle(region.X + cut.X, region.Y + cut.Y, cut.Width, cut.Height);
+                }
                 double scale = Math.Min(1.0, maxWidth / (double)region.Width);
                 nw = Math.Max(1, (int)(region.Width * scale));
                 nh = Math.Max(1, (int)(region.Height * scale));
@@ -4473,8 +4501,9 @@ namespace Axon
                     using (Graphics g2 = Graphics.FromImage(small))
                     {
                         g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        g2.DrawImage(full, 0, 0, nw, nh);
+                        g2.DrawImage(src, 0, 0, nw, nh);
                     }
+                    if (!object.ReferenceEquals(src, full)) src.Dispose();
                     ImageCodecInfo enc = null;
                     foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders())
                         if (c.MimeType == "image/jpeg") { enc = c; break; }
@@ -4501,6 +4530,7 @@ namespace Axon
             res["width"] = nw;
             res["height"] = nh;
             res["source"] = new int[] { region.X, region.Y, region.Width, region.Height };
+            if (Get(a, "zoom") != null) res["zoom"] = true;
             // Image pixels per screen pixel, and where the client area sits in
             // the image, so coordinates read off a capped image are exact (#52).
             res["scale"] = Math.Round(nw / (double)region.Width, 4);
@@ -4526,6 +4556,54 @@ namespace Axon
 
         // A window that rendered itself as one flat colour drew nothing: some
         // GPU-composited apps answer PrintWindow with a blank surface.
+        // Tiles caller-supplied JPEG frames into one labelled contact sheet.
+        static object OpComposeSheet(Dictionary<string, object> a)
+        {
+            System.Collections.IList images = Get(a, "images") as System.Collections.IList;
+            System.Collections.IList labels = Get(a, "labels") as System.Collections.IList;
+            if (images == null || images.Count == 0 || images.Count > FrameSheet.MaxFrames * 2) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
+            List<SheetFrame> frames = new List<SheetFrame>();
+            try
+            {
+                for (int i = 0; i < images.Count; i++)
+                {
+                    byte[] bytes = Convert.FromBase64String(Str(images[i]));
+                    using (MemoryStream ms = new MemoryStream(bytes))
+                    using (Bitmap b = new Bitmap(ms))
+                        frames.Add(new SheetFrame { Image = FrameSheet.Scale(b, Math.Max(160, Math.Min(800, Int(Get(a, "cell_width"), 480)))), Label = labels != null && i < labels.Count ? Str(labels[i]) : null });
+                }
+                return FrameSheet.Compose(frames, Int(Get(a, "quality"), 70));
+            }
+            finally { foreach (SheetFrame f in frames) if (f.Image != null) f.Image.Dispose(); }
+        }
+
+        // A coarse luminance grid of the window (optionally a crop), for change detection.
+        static object OpLuma(Dictionary<string, object> a)
+        {
+            AutomationElement win = RequireWindow(a);
+            IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+            int gw = Math.Max(4, Math.Min(64, Int(Get(a, "grid_width"), 32))), gh = Math.Max(4, Math.Min(64, Int(Get(a, "grid_height"), 18)));
+            using (Bitmap b = FrameSheet.Capture(h, 320))
+            {
+                if (b == null) throw new AxonError("window_capture_unavailable", "The window could not be captured.", "Bring it forward and try again.");
+                Bitmap src = b;
+                System.Collections.IList region = Get(a, "region") as System.Collections.IList;
+                if (region != null)
+                {
+                    if (region.Count != 4) throw new AxonError("bad_arguments", "region takes x, y, width and height.", null);
+                    src = b.Clone(FrameSheet.CropRect(b.Width, b.Height, Convert.ToDouble(region[0], CultureInfo.InvariantCulture), Convert.ToDouble(region[1], CultureInfo.InvariantCulture), Convert.ToDouble(region[2], CultureInfo.InvariantCulture), Convert.ToDouble(region[3], CultureInfo.InvariantCulture)), b.PixelFormat);
+                }
+                try
+                {
+                    Dictionary<string, object> res = new Dictionary<string, object>();
+                    res["grid"] = Convert.ToBase64String(FrameSheet.Luma(src, gw, gh));
+                    res["grid_width"] = gw; res["grid_height"] = gh;
+                    return res;
+                }
+                finally { if (!object.ReferenceEquals(src, b)) src.Dispose(); }
+            }
+        }
+
         static bool IsBlank(Bitmap b)
         {
             int w = b.Width, h = b.Height;
