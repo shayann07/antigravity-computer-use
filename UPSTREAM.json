@@ -60,13 +60,13 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "9e1e20231c4fa10bb4a74c4fc9604f70d9e80441ae24cc4c3b7bcdd3021129fa",
+      "local_sha256": "763ebf9b5d56afe7f6f22218a19b013f6ef38fa32825ca808b0f953702c76925",
       "modified": true
     },
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "287d6794418a2d1f358d3c67d6544389c4eb2429dd5cb8be5fbdf1a47afe21eb",
+      "local_sha256": "c93291cf77009bc98ce88c08a6b4236d92b7fbfc598335eb3d581ff4fc38da25",
       "modified": true
     },
     {
@@ -616,7 +616,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "12d44ee0167a0c5afb73d7e63385a9f1c5cb07e5cac2049aa0e2b6ee43118c6f"
+      "sha256": "ccaefb6f4b11c58148e0c4d28bfff00fff72f216d1f4cc97faee0609b5ca8ac0"
     },
     {
       "path": "docs/MACOS.md",

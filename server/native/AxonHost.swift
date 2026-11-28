@@ -1129,6 +1129,9 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     var res: [String: Any] = [:]
     let chord = (str(a["keys"]) ?? "").lowercased()
     if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
+    if chord.contains(":") {
+        throw AxonError("burst_unsupported", "Timed key bursts are not available on macOS yet. No input was sent.", "Send single chords with key instead.")
+    }
 
     // Keys go wherever the keyboard focus is. When a window is named, its app
     // has to be in front - or be brought forward, in the modes that allow it.
