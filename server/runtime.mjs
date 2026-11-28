@@ -48,7 +48,7 @@ async function observeAfterInput(runtime,args){
 const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior actors remain','Prior guard was not idle or stopped','Prior ledger is not empty','Prior actors or ledger remain unverified','Stop episode changed','Stop storage ownership changed','Stop settlement was not preserved'];
 // Refusals raised before any input reached the app, in JS or by the native
 // worker's own pre-send checks; the observation they cite stays usable.
-const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','key_blocked','blocked_on_screen','self_window','text_limit','not_text','bad_text']);
+const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
 const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
@@ -892,6 +892,7 @@ export class Runtime {
   }
   zoomFractions(handle,zoom){
     if(zoom==null)return null;
+    if(process.platform!=='win32')fail('unsupported_action','zoom and region are available on Windows only for now. No picture was taken.');
     const size=this.lastImageSize?.get(handle);
     if(!size)fail('no_image','Take a full image of this window first (snapshot --image); zoom is given in its pixels. No picture was taken.');
     const [x,y,width,height]=zoom.map(Number);

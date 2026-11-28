@@ -3942,6 +3942,7 @@ namespace Axon
             int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
             long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
             BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock) : null;
+            List<SheetFrame> shots = null; bool finished = false;
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
             long scheduled = 0;
@@ -3971,16 +3972,20 @@ namespace Axon
                     }
                     if (!focusLost) done++;
                 }
+                finished = true;
             }
             finally
             {
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { } }
                 if (fineTimer) Native.timeEndPeriod(1);
+                // Stop the recorder on every exit, including Stop and focus loss,
+                // so no capture thread outlives the burst.
+                if (recorder != null) shots = recorder.Stop();
+                if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
             }
-            if (recorder != null)
+            if (shots != null)
             {
-                List<SheetFrame> shots = recorder.Stop();
                 try { res["sheet"] = FrameSheet.Compose(shots, 70); }
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }

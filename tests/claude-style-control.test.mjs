@@ -216,7 +216,7 @@ test('a refusal sent back before any input keeps the observation; a sent action 
   r.state='active';r.token='t';r.deadline=Date.now()+60000;r.remaining=10;
   const seed=()=>r.frames.set('f1',{at:Date.now(),atMono:performance.now(),hwnd:123,key:appKey(w),workerEpoch:1,elements:[]});
   const key=()=>r.action('key',{hwnd:123,observation_id:'f1',keys:'w:50',risk:'routine',reason:'drive'});
-  for(const code of ['obscured','key_blocked','hud_target_obscured']){seed();failWith=code;await assert.rejects(key(),e=>e.code===code);assert(r.frames.has('f1'),code+' should keep the frame');}
+  for(const code of ['obscured','hud_target_obscured','text_limit','bad_text']){seed();failWith=code;await assert.rejects(key(),e=>e.code===code);assert(r.frames.has('f1'),code+' should keep the frame');}
   seed();failWith='input_outcome_unknown';await assert.rejects(key(),e=>e.code==='input_outcome_unknown');assert.equal(r.frames.has('f1'),false);
   seed();failWith=null;await key();assert.equal(r.frames.has('f1'),false);
  }finally{fs.unlinkSync(r.guardFile);}
