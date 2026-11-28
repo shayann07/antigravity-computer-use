@@ -358,11 +358,12 @@ test('a crashed Windows guardian settles only after its ledger is replayed empty
   assert.equal(gone({...record,dispatched:false}),false);assert.equal(gone({...record,children:[102,103,105]}),false);
   fs.writeFileSync(file+'.workers','555:1\n');assert.equal(gone(record,n=>{if(n===555)return;return dead();}),false);fs.rmSync(file+'.workers');
   fs.writeFileSync(file,'busy|x|0|y');assert.equal(gone(),false);fs.writeFileSync(file,'active|x|0|y');
-  // Settlement needs a release that succeeds AND leaves the ledger empty.
-  const settle=release=>settlePriorWindowsCrash(dir,record,{release,platform:'win32',probe:dead});
-  assert.equal(settle(()=>false),false);
-  assert.equal(settle(()=>true),false,'a release that leaves the ledger non-empty must not settle');
-  assert.equal(settle(guardFile=>{assert.equal(guardFile,file);fs.writeFileSync(file+'.inputs','');return true;}),true);
+  // Settlement never injects: a held key in the ledger refuses outright.
+  let calls=0;const settle=(ok=true)=>settlePriorWindowsCrash(dir,record,{release:()=>{calls++;return ok;},platform:'win32',probe:dead});
+  assert.equal(settle(),false);assert.equal(calls,0,'nothing runs while a key is recorded as held');
+  fs.writeFileSync(file+'.inputs','');
+  assert.equal(settle(false),false,'a failed cursor restore does not settle');
+  assert.equal(settle(),true);
   assert.equal(settlePriorWindowsCrash(dir,record,{platform:'win32',probe:dead}),false,'no release function, no settlement');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

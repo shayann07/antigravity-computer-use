@@ -312,11 +312,12 @@ export function priorWindowsCrashActorsGone(directory,record,{platform=process.p
   return priorUndispatchedActorsGone(directory,record,{probe,io});
  }catch{return false;}
 }
-// Actively settles a crashed Windows guardian: replays every recorded key and
-// button release from the old ledger, restores the system cursors, then
-// requires the ledger to be proven empty with every actor still gone.
+// Settles a crashed Windows guardian without injecting input: every actor is
+// gone, the old ledger is already exactly empty, and the cursor restore
+// (release) succeeds; then the full proof runs again.
 export function settlePriorWindowsCrash(directory,record,{release,platform=process.platform,probe=process.kill,io=fs}={}){
  if(!priorWindowsCrashActorsGone(directory,record,{platform,probe,io}))return false;
+ try{if(readRecoveryFile(path.join(directory,record.guard)+'.inputs',65536,io)!=='')return false;}catch{return false;}
  if(typeof release!=='function'||release(path.join(directory,record.guard))!==true)return false;
  return priorWindowsCleanupVerified(directory,record,{platform,probe,io,allowActive:true});
 }

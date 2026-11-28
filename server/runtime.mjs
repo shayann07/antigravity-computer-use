@@ -130,13 +130,11 @@ export function keyBurstBudgetMs(keys){
   let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
   return Math.min(total,5000)+1000;
 }
-// Runs the native host against a prior guard's ledger: replays recorded
-// releases (exit 0 only when nothing is left held), then restores cursors.
-function releasePriorWindowsInputs(guardFile){
+// Recovery never injects input: a crashed guardian settles only when its
+// ledger is already empty. This only reloads the system cursors, which the
+// dead cursor watchdog may not have restored.
+function restorePriorWindowsCursors(){
   const {exe}=ensureHost();
-  const env={...process.env,AGCU_GUARD_FILE:guardFile};
-  const released=spawnSync(exe,['--release-inputs'],{env,windowsHide:true,stdio:'ignore',timeout:4000});
-  if(released.error||released.status!==0)return false;
   const cursors=spawnSync(exe,['--restore-cursors'],{windowsHide:true,stdio:'ignore',timeout:4000});
   return !cursors.error&&cursors.status===0;
 }
@@ -407,7 +405,7 @@ export class Runtime {
         else if(record.open&&record.guard===this.priorGuard&&record.dispatched===true&&this.priorDispatched===true&&
            record.watchdogs_complete===this.priorWatchdogsComplete&&JSON.stringify(record.children)===JSON.stringify(this.priorChildren)&&
            priorWindowsCrashActorsGone(path.dirname(this.taskFile),record)){
-          return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous controller stopped mid-task and every process it recorded is gone. Run end once: it releases any keys or buttons still recorded as held, restores the cursor, and closes the task only if that cleanup is proven. Then ready. Do not repeat the interrupted action.'}};
+          return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous controller stopped mid-task and every process it recorded is gone. Run end once: it restores the cursor and closes the task only if no key or button is recorded as held. Then ready. Do not repeat the interrupted action.'}};
         }
       }catch{}
       if(undispatched)return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task was opened but never sent input, and its controller is gone. Run end once to close it, then ready.'}};
@@ -977,9 +975,9 @@ export class Runtime {
           // PID. Wait only for read-only proof; never ignore a live identity.
           const cleanupDeadline=performance.now()+500;
           do {verified=priorWindowsCleanupVerified(directory,record)||priorMacCleanupVerified(directory,record);if(verified)break;await new Promise(resolve=>setTimeout(resolve,25));}while(performance.now()<cleanupDeadline);
-          // A guardian that crashed mid-action: replay the old ledger's releases
-          // and prove it empty before anything is settled.
-          if(!verified&&settlePriorWindowsCrash(directory,record,{release:releasePriorWindowsInputs})){verified=true;crashSettled=true;}
+          // A guardian that crashed mid-action: its ledger must already be empty
+          // (nothing is injected here); the cursors are restored, then settled.
+          if(!verified&&settlePriorWindowsCrash(directory,record,{release:restorePriorWindowsCursors})){verified=true;crashSettled=true;}
         }
       }catch{}
       if(!verified)fail('recovered_cleanup_unverified','Prior-session input cleanup is unverified. Keep the task open and inspect the previous native ledger; do not repeat input or force an update.');

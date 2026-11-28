@@ -2420,6 +2420,11 @@ namespace Axon
         // sides of the submitted text must match the original value.
         internal static bool ConfirmsTextEdit(string before, string after, string text)
         {
+            return ExactTextEdit(before, after, text) || LandedWithCompletion(before, after, text);
+        }
+
+        static bool ExactTextEdit(string before, string after, string text)
+        {
             if (before == null || after == null || after == before || text.Length == 0 || text.Length > after.Length) return false;
             int retained = after.Length - text.Length;
             if (retained > before.Length) return false;
@@ -2428,6 +2433,17 @@ namespace Axon
             while (suffix < retained && before[before.Length - 1 - suffix] == after[after.Length - 1 - suffix]) suffix++;
             int start = retained - suffix;
             return start <= prefix && after.IndexOf(text, start, prefix - start + text.Length, StringComparison.Ordinal) >= 0;
+        }
+
+        // An address bar or search box can append a suggestion after the typed
+        // text. The whole submitted text must still start where the old value
+        // stopped matching; a partial delivery never passes.
+        internal static bool LandedWithCompletion(string before, string after, string text)
+        {
+            if (before == null || after == null || text.Length == 0 || after.Length <= text.Length) return false;
+            int common = 0;
+            while (common < before.Length && common < after.Length && before[common] == after[common]) common++;
+            return string.CompareOrdinal(after, common, text, 0, text.Length) == 0 && after.Length - common > text.Length;
         }
 
         // Returns false when the target exposes no readable text (Calculator's
