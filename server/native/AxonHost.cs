@@ -2423,14 +2423,18 @@ namespace Axon
             return start <= prefix && after.IndexOf(text, start, prefix - start + text.Length, StringComparison.Ordinal) >= 0;
         }
 
-        static void VerifyTextEdit(AutomationElement el, string before, string text)
+        // Returns false when the target exposes no readable text (Calculator's
+        // window, a canvas, a password box): the keys were sent but cannot be
+        // read back. A readable field that does not confirm the text throws.
+        static bool VerifyTextEdit(AutomationElement el, string before, string text)
         {
+            if (before == null) return false;
             string expected = text.Replace("\r\n", "\n").Replace('\r', '\n');
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (before != null)
             {
                 string after = ReadElementText(el);
-                if (ConfirmsTextEdit(before, after, expected)) return;
+                if (ConfirmsTextEdit(before, after, expected)) return true;
                 if (after == null || timer.ElapsedMilliseconds >= 750) break;
                 System.Threading.Thread.Sleep(50);
             }
@@ -2478,8 +2482,7 @@ namespace Axon
                 if (c == '\t') { Native.PostMessageW(dest, WM_CHAR, new IntPtr(0x09), new IntPtr(1)); continue; }
                 Native.PostMessageW(dest, WM_CHAR, new IntPtr(c), new IntPtr(1));
             }
-            VerifyTextEdit(el, before, text);
-            return "posted";
+            return VerifyTextEdit(el, before, text) ? "posted" : "posted_unverified";
         }
 
         static object PostedClick(Dictionary<string, object> a, AutomationElement el, string button, int clicks)
@@ -3860,7 +3863,7 @@ namespace Axon
             bool held = Exclusive(a) && Native.BeginExclusive();
             try { Native.TypeUnicode(text); }
             finally { if (held) Native.EndExclusive(); }
-            VerifyTextEdit(editor, before, text);
+            if (!VerifyTextEdit(editor, before, text)) res["text_verified"] = false;
             if (held) res["input_held"] = true;
             res["typed"] = text.Length;
             return res;
@@ -5175,7 +5178,7 @@ namespace Axon
                 catch { }
             }
 
-            if (expectedText != null) VerifyTextEdit(editor, before, expectedText);
+            if (expectedText != null && !VerifyTextEdit(editor, before, expectedText)) res["text_verified"] = false;
             res["clipboard_restored"] = restored;
             if (lost > 0) res["clipboard_formats_lost"] = lost;
             if (userChanged) res["clipboard_changed_by_user"] = true;
