@@ -283,6 +283,28 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
  return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
 }
+// Windows: a Stop that arrived after its controller had already ended (for
+// example an Esc after an idle release) stays unconfirmed because no guardian
+// was left to acknowledge it. It settles only when the guard it names is
+// stopped or idle, its ledger is exactly empty, and its process, watchdog and
+// workers are all gone. Nothing is injected.
+export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,io=fs}={}){
+ if(platform!=='win32')throw Error('Orphan Stop settlement here is Windows only');
+ const directory=path.dirname(file),root=io.lstatSync(directory,{bigint:true});
+ const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
+ if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
+ const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+ const guard=path.join(directory,context.guard),parent=Number(/^guard-(\d+)-/.exec(context.guard)[1]);
+ const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
+ const actorsGone=()=>gone(parent)&&priorUndispatchedActorsGone(directory,record,{probe,io});
+ if(!actorsGone())throw Error('Prior actors remain');
+ const fields=readRecoveryFile(guard,4096,io).split('|');
+ if(fields.length<4||!['idle','stopped'].includes(fields[0]))throw Error('Prior guard was not idle or stopped');
+ // Windows InputLedger.Save writes exactly zero bytes for an empty ledger.
+ if(readRecoveryFile(guard+'.inputs',65536,io)!=='')throw Error('Prior ledger is not empty');
+ if(!actorsGone())throw Error('Prior actors remain');
+ return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
+}
 export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs,allowActive=false}={}){
  if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
  const read=(file,limit)=>readRecoveryFile(file,limit,io);
@@ -421,5 +443,5 @@ export function recoveryAdvice(result,operation){
  if(['index_out_of_range','bad_observed_target','invalid_observation'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
  return {...extra,next_action:'inspect_diagnostics',replay_allowed:false};
 }
-const FIXABLE_CODES=new Set('bad_arguments bad_point bad_selector bad_text bad_wait bad_files bad_path invalid_steps no_steps too_many_steps text_limit not_text file_too_large is_directory no_app no_target no_window unsupported_action unknown_command invalid_feedback'.split(' '));
+const FIXABLE_CODES=new Set('bad_arguments bad_keys bad_point bad_selector bad_text bad_wait bad_files bad_path invalid_steps no_steps too_many_steps text_limit not_text file_too_large is_directory no_app no_target no_window unsupported_action unknown_command invalid_feedback'.split(' '));
 const POLICY_BLOCK_CODES=new Set('protected_app app_blocked open_blocked key_blocked self_window blocked_on_screen app_tier_read app_tier_click'.split(' '));

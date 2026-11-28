@@ -16,7 +16,7 @@ import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
@@ -44,7 +44,7 @@ async function observeAfterInput(runtime,args){
 }
 // One match is the main window; among several, only one at least twice the
 // area of every other counts. Anything closer stays ambiguous.
-const UNSENT_REFUSALS=new Set(['target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
+const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
  if(matches.length===1)return matches[0];
@@ -129,6 +129,24 @@ export function keyBurstBudgetMs(keys){
   if(!keys.includes(':'))return 0;
   let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
   return Math.min(total,5000)+1000;
+}
+// Checks a burst's shape and limits before anything is dispatched, mirroring
+// KeyBurstPolicy, so a malformed burst is refused while the observation stays
+// usable. The native policy remains the final check.
+const BURST_SHAPE=/^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
+export function checkKeyBurst(keys){
+  if(typeof keys!=='string'||!keys.includes(':'))return;
+  const s=keys.replaceAll(' ','');
+  if(!BURST_SHAPE.test(s))fail('bad_keys','A timed burst looks like "w:1200,w+a:800,none:200": keys, colon, milliseconds, separated by commas. No input was sent.');
+  const segments=s.split(',');let total=0;
+  for(const segment of segments){
+    const [names,ms]=segment.split(':');total+=Number(ms);
+    if(names.toLowerCase()!=='none')for(const part of names.split('+')){
+      if(!part)fail('bad_keys',`Empty key in burst segment "${segment}". No input was sent.`);
+      if(BURST_REFUSED.has(part.toLowerCase()))fail('bad_keys','Esc, Win, Alt and Ctrl cannot be held in a burst. No input was sent.');
+    }
+  }
+  if(segments.length>32||total>5000)fail('bad_keys',`A burst allows at most 32 segments and 5000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
 }
 // Recovery never injects input: a crashed guardian settles only when its
 // ledger is already empty. This only reloads the system cursors, which the
@@ -370,13 +388,13 @@ export class Runtime {
     // that inputs were released and workers are gone, so this ready starts
     // fresh. Uncertain delivery and storage failures are never cleared.
     // While local controls are failing, keep reporting that bounded failure.
-    // macOS: an unconfirmed Stop left by a controller that ended together
-    // with its guardian, with no task open, settles only on full evidence.
-    if(process.platform==='darwin'&&this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&!this.recoveredTask&&this.latchFile&&this.taskFile&&this.guardFile){
+    // An unconfirmed Stop left by a controller that ended together with its
+    // guardian, with no task open, settles only on full evidence (macOS and Windows).
+    if(['darwin','win32'].includes(process.platform)&&this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&!this.recoveredTask&&this.latchFile&&this.taskFile&&this.guardFile){
       // Settling leaves a confirmed "stopped" and is reported as such. The
       // ordinary Stop clearing happens on the next ready, never in this call.
       let settled=null;
-      try{if(!readTaskRecord(this.taskFile).open)settled=settleOrphanMacStop(this.latchFile,{currentGuard:path.basename(this.guardFile)});}catch{}
+      try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});}catch{}
       if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.next_action};}
     }
     if(this.state==='stopped'&&this.lastControlReason!=='guardian_stop_unconfirmed'&&!persistenceFailure(this.lastControlReason)&&!this.recoveredTask&&!this.recoveryFailure){
@@ -721,6 +739,7 @@ export class Runtime {
         if(f.image&&JSON.stringify(f.image.window||f.image.source)!==JSON.stringify(w.rect))fail('window_moved','Window moved or resized. Observe again.');
         // A refusal raised before any input leaves the frame unchanged, so it stays usable (its original age still applies).
         try{
+        if(op==='key')checkKeyBurst(args.keys);
         if(['name','role','automation_id'].some(k=>Object.hasOwn(args,k))){payload.index=observedIndex(f.elements,args);delete payload.name;delete payload.role;delete payload.automation_id;}
         if(payload.index!=null){payload.snapshot_id=f.snapshot;}
         if(args.x!=null||args.y!=null){if(!f.image)fail('no_image',NO_IMAGE);payload.point=imagePoint(f.image,args.x,args.y);delete payload.x;delete payload.y;}

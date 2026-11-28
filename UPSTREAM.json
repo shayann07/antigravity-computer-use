@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "c2be2427f7c919610e072d5046b83644836b940d6e07b148a8195f22e668d47f"
+      "sha256": "3d35270a95a021607f5bea6e6c2785459423b6f4f853e725c9aaaacfd944bc3f"
     },
     {
       "path": "server/mcp.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "340ff5c845e6da9b17ec58e0ea357aac0f483394c756090b7b94f2795e9496a0"
+      "sha256": "bc64e187fe73203c8ac836fb8f173c0b8b37feb280c779c32667553f8676d70b"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

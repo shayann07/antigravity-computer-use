@@ -3,7 +3,9 @@
 ## 1.0.7 - Verified text delivery, idle-restart recovery and more agent installs
 
 - Games and apps that need held keys: `key --keys "w:1200,w+a:800,none:200"` holds each segment's keys for its duration in one action (32 segments, 5 seconds). A key in consecutive segments stays down, and every key is released at the end, on Stop or Esc, or when the window loses focus. Esc, Win, Alt and Ctrl cannot be held. Windows only for now.
-- On Windows, a controller whose guardian died mid-action (a crash, or antivirus removing it) no longer stays locked. After a restart, `ready` recommends `end` when every recorded process is gone. `end` replays the old input record's releases, restores the system cursors, and closes the task only when no key or button is left held.
+- On Windows, a controller whose guardian died mid-action (a crash, or antivirus removing it) no longer stays locked. After a restart, `ready` recommends `end` when every recorded process is gone. `end` restores the system cursors and closes the task only when the old input record shows no key or button held. It never sends input itself.
+- On Windows, pressing Esc or Stop after the controller had already shut down for being idle no longer locks the next task with `guardian_stop_unconfirmed`. `ready` settles that Stop once the guard it names is idle or stopped, holds no input, and its processes are gone, then reports the Stop as usual.
+- A timed burst that is too long or malformed is refused before anything is sent, keeps its observation usable, and returns `fix_arguments_and_retry` instead of a diagnostics lockout.
 - On Windows, keys now carry their scan code, so browsers, WebView2 apps and games that read the physical key (`event.code`) receive them.
 - On Windows, typing into a target that exposes no readable text, such as Calculator, reports `text_verified: false` instead of stopping with an unknown outcome.
 - Out-of-range arguments such as `--settle-ms 2400` return `bad_arguments` with advice to fix and retry, instead of a diagnostics lockout. No input is sent (#151).
