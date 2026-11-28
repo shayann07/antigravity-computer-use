@@ -3,11 +3,13 @@ import {testDirectory} from './paths.mjs';
 import {settleOrphanWindowsStop,persistRecoveryStop,readStopLatch} from '../server/recovery.mjs';
 import {checkKeyBurst} from '../server/runtime.mjs';
 
-// A Stop pressed after its controller had already released (idle exit) has no
+// Pids far above any Windows assigns in practice, so the real probe sees them
+// as gone (Windows ignores the low two bits, so odd pids are not enough).
+// A Stop left by a controller that has since exited has no
 // guardian left to acknowledge it. On Windows it settles to an ordinary
 // "stopped" only when the named guard is idle or stopped, its ledger is exactly
 // empty, and its process, watchdog and workers are gone.
-const guard='guard-25316-22e46e0c-7eec-49d9-a294-c4e573bf94f9.state';
+const guard='guard-2147483632-22e46e0c-7eec-49d9-a294-c4e573bf94f9.state';
 const current='guard-16868-f8aedf3e-f1ed-402a-a9f2-6263f1413f53.state';
 const gone=()=>{throw Object.assign(Error('gone'),{code:'ESRCH'});};
 const liveOnly=pids=>pid=>{if(pids.includes(pid))return true;gone();};
@@ -16,8 +18,8 @@ function fixture(){
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'win-orphan-')),state=path.join(dir,guard),file=path.join(dir,'emergency.stop');
  fs.writeFileSync(state,'stopped|f8508f75-a993-41d2-9a7c-87260917a431|639314915196000000||9374727|');
  fs.writeFileSync(state+'.inputs','');
- fs.writeFileSync(state+'.watchdog','25172|639314893564519174');
- fs.writeFileSync(state+'.workers','26172:639314909183676709\n');
+ fs.writeFileSync(state+'.watchdog','2147483628|639314893564519174');
+ fs.writeFileSync(state+'.workers','2147483624:639314909183676709\n');
  persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'5'.repeat(32)});
  return {dir,state,file};
 }
@@ -28,7 +30,7 @@ test('windows orphan Stop: refuses on another platform, its own guard, or live a
  try{
   assert.throws(()=>settleOrphanWindowsStop(file,options({platform:'darwin'})));
   assert.throws(()=>settleOrphanWindowsStop(file,options({currentGuard:guard})),/context/);
-  for(const pid of [25316,25172,26172])assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([pid])})),/actors/,'live '+pid);
+  for(const pid of [2147483632,2147483628,2147483624])assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([pid])})),/actors/,'live '+pid);
   assert(readStopLatch(file).unconfirmed);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -59,4 +61,61 @@ test('key bursts are checked before dispatch so the observation survives a refus
  refused('w:12x');refused('w+:100');refused('esc:50');refused('w+ctrl:50');refused('ALT:50');
  for(const ok of ['w:1200,w+a:800,none:200','w + a:4999,none:1','enter','ctrl+a',undefined])assert.doesNotThrow(()=>checkKeyBurst(ok),String(ok));
  assert.throws(()=>checkKeyBurst('w:3000,w+a:2100'),/5100 ms/);
+});
+
+// The live failure: a fresh controller starts under the orphan Stop and the
+// agent calls ready. This goes through Runtime.ready, not the helper directly.
+test('windows orphan Stop: ready on a fresh controller settles it',{skip:process.platform!=='win32'},async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ const {dir,file}=fixture();const taskFile=path.join(dir,'task-state.json');fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+ const guardian=new EventEmitter();guardian.send=()=>{};guardian.request=async()=>({state:'stopped',controls_visible:true});
+ const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:file,taskFile});
+ try{
+  assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');
+  const ready=await r.ready();
+  assert.equal(ready.prior_stop_check,undefined,JSON.stringify(ready));
+  assert.equal(ready.prior_cleanup_verified,true,JSON.stringify(ready));
+  assert.equal(readStopLatch(file).value,'stopped');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});try{fs.rmSync(r.guardFile,{force:true});fs.rmSync(r.guardFile+'.inputs',{force:true});}catch{}}
+});
+
+// The loop seen on the live install: a task opened by this controller, then an
+// unconfirmed Stop from an exited controller arrives. ready refuses while the
+// task is open and points to end; end (no input was sent) settles it.
+test('windows orphan Stop: an open task that sent nothing ends and clears it',{skip:process.platform!=='win32'},async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'win-orphan-open-')),file=path.join(dir,'emergency.stop'),taskFile=path.join(dir,'task-state.json');
+ fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+ const guardian=new EventEmitter();guardian.send=()=>{};let native='idle';guardian.request=async()=>({state:native,controls_visible:true});
+ const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:file,taskFile});
+ try{
+  const first=await r.ready();assert.equal(r.taskOpen,true,JSON.stringify(first));
+  const state=path.join(dir,guard);
+  fs.writeFileSync(state,'stopped|f8508f75-a993-41d2-9a7c-87260917a431|639314915196000000||9374727|');fs.writeFileSync(state+'.inputs','');
+  fs.writeFileSync(state+'.watchdog','2147483628|639314893564519174');fs.writeFileSync(state+'.workers','2147483624:639314909183676709\n');
+  persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'6'.repeat(32)});native='stopped';guardian.emit('state','stopped','human_stop');
+  assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');
+  const refused=await r.ready();
+  assert.equal(refused.error.code,'guardian_stop_unconfirmed');assert.equal(refused.prior_stop_check,'A task is open');assert.equal(refused.next_action,'end_unsent_task',JSON.stringify(refused));
+  const ended=await r.finish();assert.equal(ended.ended,true);assert.equal(r.lastControlReason,'prior_cleanup_verified');
+  assert.equal(readStopLatch(file).value,'stopped');assert.equal(!!readStopLatch(file).unconfirmed,false);
+  const again=await r.ready();assert.notEqual(again.error?.code,'guardian_stop_unconfirmed',JSON.stringify(again));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});try{fs.rmSync(r.guardFile,{force:true});fs.rmSync(r.guardFile+'.inputs',{force:true});}catch{}}
+});
+
+test('windows orphan Stop: an open task that sent input is not pointed to end and end refuses',{skip:process.platform!=='win32'},async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'win-orphan-sent-')),file=path.join(dir,'emergency.stop'),taskFile=path.join(dir,'task-state.json');
+ fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+ const guardian=new EventEmitter();guardian.send=()=>{};let native='idle';guardian.request=async()=>({state:native,controls_visible:true});
+ const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:file,taskFile});
+ try{
+  await r.ready();r.dispatchStarted=true;
+  const state=path.join(dir,guard);
+  fs.writeFileSync(state,'stopped|x|1||1|');fs.writeFileSync(state+'.inputs','');fs.writeFileSync(state+'.watchdog','2147483628|1');fs.writeFileSync(state+'.workers','2147483624:1\n');
+  persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'7'.repeat(32)});native='stopped';guardian.emit('state','stopped','human_stop');
+  const refused=await r.ready();assert.equal(refused.next_action,'inspect_diagnostics');
+  await assert.rejects(()=>r.finish(),e=>e.code==='guardian_stop_unconfirmed');
+  assert.equal(readStopLatch(file).unconfirmed,true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});try{fs.rmSync(r.guardFile,{force:true});fs.rmSync(r.guardFile+'.inputs',{force:true});}catch{}}
 });

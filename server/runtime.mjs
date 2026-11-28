@@ -44,6 +44,8 @@ async function observeAfterInput(runtime,args){
 }
 // One match is the main window; among several, only one at least twice the
 // area of every other counts. Anything closer stays ambiguous.
+// Fixed reasons an orphan Stop did not settle; only these are reported.
+const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior actors remain','Prior guard was not idle or stopped','Prior ledger is not empty','Prior actors or ledger remain unverified','Stop episode changed','Stop storage ownership changed','Stop settlement was not preserved'];
 const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
@@ -394,7 +396,7 @@ export class Runtime {
       // Settling leaves a confirmed "stopped" and is reported as such. The
       // ordinary Stop clearing happens on the next ready, never in this call.
       let settled=null;
-      try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});}catch{}
+      try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});else this.priorStopCheck='A task is open';}catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
       if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.next_action};}
     }
     if(this.state==='stopped'&&this.lastControlReason!=='guardian_stop_unconfirmed'&&!persistenceFailure(this.lastControlReason)&&!this.recoveredTask&&!this.recoveryFailure){
@@ -428,7 +430,10 @@ export class Runtime {
       }catch{}
       if(undispatched)return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task was opened but never sent input, and its controller is gone. Run end once to close it, then ready.'}};
     }
-    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
+    // An open task of this controller that never sent input can settle the
+    // Stop through end, which re-checks the same evidence.
+    const unsentTask=this.priorStopCheck==='A task is open'&&this.taskOpen===true&&!this.recoveredTask&&this.dispatchStarted!==true&&this.driver?.inputMayBeHeld!==true;
+    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),...(this.priorStopCheck?{prior_stop_check:this.priorStopCheck}:{}),ready:false,controls_visible:null,next_action:unsentTask?'end_unsent_task':'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:unsentTask?'A Stop from an earlier controller is unconfirmed and this task never sent input. Run end once, then ready; do not replay.':'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
     if(this.recoveredTask)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_prior_input_cleanup',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task survived restart. Inspect its result without replay and verify its native input cleanup before re-arm or a new task.'}};
     const unavailable=()=>({...this.status(),ready:false,controls_visible:this.recoveryVisibility??null,guardian_running:!!this.guardian.proc&&!this.guardian.proc.killed,guardian_exit:this.guardian.lastExit??null,...recoveryAdvice({error:this.recoveryFailure}),error:this.recoveryFailure});
     if(this.recoveryFailure)return unavailable();
@@ -1007,9 +1012,20 @@ export class Runtime {
         catch{fail('guardian_stop_unconfirmed','Prior Stop context or native cleanup is unverified. Keep the recovery record and do not replay.');}
       }
     }
+    // A task opened by this controller under an orphan Stop (left by an
+    // earlier controller that had already exited) and that never sent input
+    // can settle that Stop on the same evidence ready uses.
+    if(!preserveTask&&!this.recoveredTask&&this.lastControlReason==='guardian_stop_unconfirmed'&&['darwin','win32'].includes(process.platform)&&
+       this.latchFile&&this.guardFile&&this.dispatchStarted!==true&&this.driver?.inputMayBeHeld!==true){
+      try{
+        if(readStopLatch(this.latchFile)?.unconfirmed)(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});
+        const after=readStopLatch(this.latchFile);
+        if(after?.value==='stopped'&&!after.unconfirmed&&!after.invalid){this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;}
+      }catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
+    }
     if(!preserveTask){
       const stopped=this.latchFile?readStopLatch(this.latchFile):null;
-      if(stopped?.unconfirmed||this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Stop remains unconfirmed. Keep the task recovery record; inspect prior actors and input cleanup without replay.');
+      if(stopped?.unconfirmed||this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed',`Stop remains unconfirmed${this.priorStopCheck?` (${this.priorStopCheck})`:''}. Keep the task recovery record; inspect prior actors and input cleanup without replay.`);
       if(stopped?.invalid||persistenceFailure(this.lastControlReason))fail('stop_persistence_failed','Stop storage is unverified. Keep the task recovery record and inspect private storage.');
       try{if(this.taskFile)writeAtomicJSON(this.taskFile,{schema:1,open:false});this.taskOpen=false;this.callerHost=null;this.recoveredTask=false;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;}catch{this.taskOpen=true;this.taskDurable=false;throw Object.assign(Error('Input cleanup finished, but task state could not be saved. Updates remain deferred.'),{code:'task_state_write_failed'});}
     }return {ended:true,state:this.state,restart_required:false,session_handle:this.sessionHandle??null};}
