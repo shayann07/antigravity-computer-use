@@ -268,7 +268,7 @@
     },
     {
       "path": "server/mcp.mjs",
-      "sha256": "9b420b7a63889a01dd753d636ef262c8acbb2327dc8f3ee8732bdf8988152fe9"
+      "sha256": "0020bf2f63dd44e7275e6828a2765f47adeb3975d531c43c1a889455733e1469"
     },
     {
       "path": "server/guardian.mjs",

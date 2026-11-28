@@ -25,5 +25,8 @@ export function serve(r=new Runtime()){
   if(!control){busy=true;activeRequests.add(m.id);}
   try{reply({content:content(await call(r,name,a))});}catch(e){reply({isError:true,content:[{type:'text',text:`${e.code||'refused'}: ${e.message}${e.hint?' Guidance: '+e.hint:''}`}]});}finally{if(!control){busy=false;activeRequests.delete(m.id);}}
  })().catch(e=>process.stderr.write('MCP error: '+e.message+'\n'));});
- const close=async()=>{await r.close();process.exit(0);};rl.on('close',close);process.on('SIGTERM',close);process.on('SIGINT',close);
+ // Report a failed close and exit non-zero instead of crashing on an
+ // unhandled rejection; the runtime has already kept its Stop and task evidence.
+ let closing=null;
+ const close=()=>closing??=Promise.resolve().then(()=>r.close()).then(()=>0,error=>{process.stderr.write(`MCP close failed: ${error?.code||'error'}: ${error?.message||error}\n`);return 1;}).then(code=>process.exit(code));rl.on('close',close);process.on('SIGTERM',close);process.on('SIGINT',close);
 }
