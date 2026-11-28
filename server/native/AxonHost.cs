@@ -3903,39 +3903,13 @@ namespace Axon
                 "Use names like ctrl+s, alt+f4, enter, tab, f5.");
         }
 
-        // A timed burst: "w:1200,w+a:800,none:200,w+d:500". Each segment holds
-        // its keys for that many milliseconds; a key present in consecutive
-        // segments stays down. Every key is released at the end, on Stop or Esc,
-        // and when the target window loses the foreground.
-        const int BurstMaxMs = 5000, BurstMaxSegments = 32;
-        static readonly System.Text.RegularExpressions.Regex BurstPattern =
-            new System.Text.RegularExpressions.Regex(@"^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
+        // A timed burst: "w:1200,w+a:800,none:200,w+d:500" (parsed by KeyBurstPolicy).
+        // Each segment holds its keys for that many milliseconds; a key present in
+        // consecutive segments stays down. Every key is released at the end, on
+        // Stop or Esc, and when the target window loses the foreground.
         static object OpKeyBurst(Dictionary<string, object> a, string spec)
         {
-            List<HashSet<ushort>> sets = new List<HashSet<ushort>>();
-            List<int> times = new List<int>();
-            long total = 0;
-            foreach (string segment in spec.Split(','))
-            {
-                int colon = segment.LastIndexOf(':');
-                string keys = segment.Substring(0, colon).Trim();
-                int ms = int.Parse(segment.Substring(colon + 1));
-                HashSet<ushort> set = new HashSet<ushort>();
-                if (!keys.Equals("none", StringComparison.OrdinalIgnoreCase))
-                    foreach (string part in keys.Split('+'))
-                    {
-                        if (part.Length == 0) throw new AxonError("bad_keys", "Empty key in burst segment \"" + segment + "\".", null);
-                        ushort vk = VkOf(part);
-                        if (vk == 0x1B || vk == 0x5B || vk == 0x5C || vk == 0x12)
-                            throw new AxonError("bad_keys", "Esc, Win and Alt cannot be held in a burst.", "Send them as a single chord with key instead.");
-                        set.Add(vk);
-                    }
-                sets.Add(set); times.Add(ms); total += ms;
-            }
-            if (sets.Count > BurstMaxSegments || total > BurstMaxMs)
-                throw new AxonError("bad_keys", "A burst allows at most " + BurstMaxSegments + " segments and " + BurstMaxMs + " ms in total. No input was sent.", "Split it into shorter bursts and observe between them.");
-
+            List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
             Dictionary<string, object> res = new Dictionary<string, object>();
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
@@ -3944,25 +3918,29 @@ namespace Axon
             HashSet<ushort> down = new HashSet<ushort>();
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            int done = 0;
-            string stoppedBy = null;
+            int done = 0, misses = 0;
+            bool focusLost = false;
             try
             {
-                for (int s = 0; s < sets.Count && stoppedBy == null; s++)
+                for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
                     foreach (ushort vk in new List<ushort>(down))
-                        if (!sets[s].Contains(vk)) { Native.KeyUp(vk); down.Remove(vk); }
-                    foreach (ushort vk in sets[s])
-                        if (!down.Contains(vk)) { Native.KeyDown(vk); down.Add(vk); }
-                    long end = clock.ElapsedMilliseconds + times[s];
+                        if (!segments[s].Keys.Contains(vk)) { down.Remove(vk); Native.KeyUp(vk); }
+                    // Recorded before sending, so a failed send is still released below.
+                    foreach (ushort vk in segments[s].Keys)
+                        if (down.Add(vk)) Native.KeyDown(vk);
+                    long end = clock.ElapsedMilliseconds + segments[s].Ms;
                     while (clock.ElapsedMilliseconds < end)
                     {
                         ControlFence.CheckKeyboard();
                         IntPtr fg = Native.GetForegroundWindow();
-                        if (window != IntPtr.Zero && !ControlFence.SameKeyboardWindow(window, fg)) { stoppedBy = "focus_lost"; break; }
+                        // The foreground can read as nothing for an instant while
+                        // Windows switches; two misses in a row is a real change.
+                        if (window != IntPtr.Zero && !ControlFence.SameKeyboardWindow(window, fg)) { if (++misses >= 2) { focusLost = true; break; } }
+                        else misses = 0;
                         System.Threading.Thread.Sleep((int)Math.Max(1, Math.Min(15, end - clock.ElapsedMilliseconds)));
                     }
-                    if (stoppedBy == null) done++;
+                    if (!focusLost) done++;
                 }
             }
             finally
@@ -3972,11 +3950,12 @@ namespace Axon
                 if (fineTimer) Native.timeEndPeriod(1);
             }
             res["sent"] = spec;
-            res["segments"] = sets.Count;
+            res["segments"] = segments.Count;
             res["segments_completed"] = done;
             res["held_ms"] = clock.ElapsedMilliseconds;
-            if (stoppedBy != null)
-                throw new AxonError("window_not_focused", "The game window lost the foreground after " + done + " of " + sets.Count + " segments; every key was released.", "Observe before sending another burst.");
+            // Keys were sent before focus left, so this is a partial result, not a
+            // refusal: the agent observes and decides, it never replays the burst.
+            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; }
             return res;
         }
 
@@ -3985,10 +3964,8 @@ namespace Axon
             string chord = Str(Get(a, "keys"));
             if (string.IsNullOrEmpty(chord))
                 throw new AxonError("bad_keys", "Empty key chord.", null);
-            if (chord.IndexOf(':') >= 0)
+            if (KeyBurstPolicy.IsBurst(chord))
             {
-                if (!BurstPattern.IsMatch(chord.Replace(" ", "")))
-                    throw new AxonError("bad_keys", "A timed burst looks like \"w:1200,w+a:800,none:200\": keys, colon, milliseconds, separated by commas. No input was sent.", null);
                 if (Get(a, "index") != null) throw new AxonError("bad_keys", "A timed burst goes to the focused window; drop index.", null);
                 return OpKeyBurst(a, chord.Replace(" ", ""));
             }

@@ -124,6 +124,12 @@ export function actionPoint(result){
   const p=result?.point;
   return Array.isArray(p)&&p.length===2&&p.every(v=>Number.isInteger(v)&&Math.abs(v)<10000000)?[p[0],p[1]]:null;
 }
+// A timed key burst ("w:1200,w+a:800") holds keys for the sum of its segments.
+export function keyBurstBudgetMs(keys){
+  if(!keys.includes(':'))return 0;
+  let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
+  return Math.min(total,5000)+1000;
+}
 export function dragBudgetMs(payload){
   const path=Array.isArray(payload.points)?payload.points:[payload.from,payload.to];
   const clamp=(v,lo,hi,d)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,Math.trunc(v))):d;
@@ -763,6 +769,7 @@ export class Runtime {
       // Recheck after a sensitive prompt or a wait for the shared input lease.
       await avoidHud();
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
+      if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
       Runtime.prototype.recordDispatch.call(this);
       // Count an attempted dispatch, including uncertain delivery, but not a
