@@ -1,6 +1,6 @@
 // Recovery guidance, bounded evidence inspection and monotonic Stop persistence.
 // These helpers never replay input, clear Stop or perform human re-arm.
-import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
 import {writeAtomicText} from './atomic-json.mjs';
 
 // Stop is monotonic until trusted local recovery: an ordinary Stop never
@@ -141,6 +141,13 @@ export function verifiedPriorStopNonce(file,record,{platform=process.platform,pr
  const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe,allowActive})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
  if(!verify())throw Error('Prior actors or ledger remain unverified');
  return context.nonce;
+}
+// The guard an unconfirmed Stop names, when it is a well-formed context for a
+// guard other than the given one (an earlier controller's orphan Stop), else null.
+export function otherStopGuard(file,guard,{io=fs}={}){
+ try{const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
+  if(context?.schema===1&&guardName.test(context.guard??'')&&context.guard!==guard&&Object.keys(context).sort().join(',')==='guard,nonce,schema')return context.guard;}catch{}
+ return null;
 }
 export function settlePriorStop(file,record,options){
  const root=fs.lstatSync(path.dirname(file),{bigint:true});
@@ -288,7 +295,17 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
 // was left to acknowledge it. It settles only when the guard it names is
 // stopped or idle, its ledger is exactly empty, and its process, watchdog and
 // workers are all gone. Nothing is injected.
-export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,io=fs}={}){
+// Windows reuses process ids, so after a restart a recorded id can belong to an
+// unrelated process. An actor whose recorded start (UTC .NET ticks) or whose
+// record file predates this boot by more than a minute cannot still be running.
+// Fast Startup keeps the old boot time, which only makes this check stricter.
+// It trusts the wall clock: a large clock correction after boot could make a
+// live actor look older than this boot.
+const TICKS_AT_UNIX_EPOCH=621355968000000000n,BOOT_MARGIN_MS=60000;
+export function bootTimeMs(){return Date.now()-os.uptime()*1000;}
+function startedBeforeBoot(ticks,boot){try{const ms=Number((BigInt(ticks)-TICKS_AT_UNIX_EPOCH)/10000n);return Number.isFinite(boot)&&ms>0&&ms<boot-BOOT_MARGIN_MS;}catch{return false;}}
+function writtenBeforeBoot(file,boot,io){try{const m=io.lstatSync(file).mtimeMs;return Number.isFinite(boot)&&Number.isFinite(m)&&m>0&&m<boot-BOOT_MARGIN_MS;}catch{return false;}}
+export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,io=fs,boot=bootTimeMs()}={}){
  if(platform!=='win32')throw Error('Orphan Stop settlement here is Windows only');
  const directory=path.dirname(file),root=io.lstatSync(directory,{bigint:true});
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
@@ -296,7 +313,7 @@ export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process
  const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  const guard=path.join(directory,context.guard),parent=Number(/^guard-(\d+)-/.exec(context.guard)[1]);
  const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
- const actorsGone=()=>gone(parent)&&priorUndispatchedActorsGone(directory,record,{probe,io});
+ const actorsGone=()=>(gone(parent)||writtenBeforeBoot(guard,boot,io))&&priorUndispatchedActorsGone(directory,record,{probe,io,boot});
  if(!actorsGone())throw Error('Prior actors remain');
  const fields=readRecoveryFile(guard,4096,io).split('|');
  if(fields.length<4||!['idle','stopped'].includes(fields[0]))throw Error('Prior guard was not idle or stopped');
@@ -373,12 +390,13 @@ export function priorUndispatchedCleanupVerified(directory,record,{platform=proc
 // workers before recordDispatch() records any identity. Settling Stop for an
 // undispatched task additionally requires every actor named by the old guard's
 // markers to be gone. A marker that exists but cannot be read fails closed.
-export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,io=fs}={}){
+// boot is opt-in (0 = unknown): only orphan Stop settlement passes it.
+export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,io=fs,boot=0}={}){
  const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  try{
   const guard=path.join(directory,record.guard),missing=file=>{try{io.lstatSync(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}};
-  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|[1-9][0-9]{0,19}(?:\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!gone(Number(m[1])))return false;}
-  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):[1-9][0-9]{0,19}$/.exec(line);if(!m||!gone(Number(m[1])))return false;}
+  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})(\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!(gone(Number(m[1]))||!m[3]&&startedBeforeBoot(m[2],boot)))return false;}
+  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):([1-9][0-9]{0,19})$/.exec(line);if(!m||!(gone(Number(m[1]))||startedBeforeBoot(m[2],boot)))return false;}
   return true;
  }catch{return false;}
 }

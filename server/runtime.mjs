@@ -16,7 +16,7 @@ import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
@@ -422,7 +422,10 @@ export class Runtime {
           const latch=this.latchFile&&readStopLatch(this.latchFile);
           if(latch?.unconfirmed){
             storageOperation('verify-data-tree',path.dirname(this.taskFile));
-            undispatched=!!verifiedPriorStopNonce(this.latchFile,record);
+            // An earlier controller's orphan Stop: end settles it separately;
+            // here the recovered task must prove on its own that it sent nothing.
+            if(process.platform==='win32'&&otherStopGuard(this.latchFile,record.guard))undispatched=priorUndispatchedCleanupVerified(path.dirname(this.taskFile),record)&&priorUndispatchedActorsGone(path.dirname(this.taskFile),record);
+            else undispatched=!!verifiedPriorStopNonce(this.latchFile,record);
           }else if(!latch?.invalid&&this.lastControlReason!=='guardian_stop_unconfirmed')undispatched=priorUndispatchedCleanupVerified(path.dirname(this.taskFile),record);
         }
         else if(record.open&&record.guard===this.priorGuard&&record.dispatched===true&&this.priorDispatched===true&&
@@ -1075,7 +1078,7 @@ export class Runtime {
       try{await this.sessions.clearVerifiedStale(Number(/^guard-(\d+)-/.exec(this.priorGuard)[1]));}
       catch{fail('recovered_cleanup_unverified','Previous input ownership could not be safely cleared. Keep the task open; do not repeat input or force an update.');}
       if(this.latchFile&&readStopLatch(this.latchFile)?.unconfirmed){
-        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');settlePriorStop(this.latchFile,record,{allowActive:crashSettled});this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
+        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');if(process.platform==='win32'&&otherStopGuard(this.latchFile,record.guard))settleOrphanWindowsStop(this.latchFile,{currentGuard:path.basename(this.guardFile)});else settlePriorStop(this.latchFile,record,{allowActive:crashSettled});this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
         catch{fail('guardian_stop_unconfirmed','Prior Stop context or native cleanup is unverified. Keep the recovery record and do not replay.');}
       }
     }

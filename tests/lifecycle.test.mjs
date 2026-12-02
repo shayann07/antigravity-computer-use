@@ -297,3 +297,30 @@ test('recovered End closes an undispatched task under an unconfirmed Stop, settl
   assert.equal(readStopLatch(latch).value,'stopped');assert(!readStopLatch(latch).unconfirmed);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+// Seen live: a controller opened a task under an earlier controller's orphan
+// Stop and was then restarted, so the recovered task and the Stop name
+// different guards. Each must prove itself: the task that it sent nothing,
+// the orphan Stop that its own actors are gone (a pid reused after a reboot
+// counts as gone only when its recorded start predates this boot).
+test('recovered End under an earlier controller\'s orphan Stop settles both only on their own evidence',{skip:process.platform!=='win32'},async t=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'recovered-orphan-')),file=path.join(dir,'task-state.json'),latch=path.join(dir,'emergency.stop');
+ const task='guard-2147483647-12345678-1234-1234-1234-123456789abc.state',orphan='guard-2147483643-87654321-4321-4321-4321-cba987654321.state';
+ const restart=()=>{const guardian=new EventEmitter();guardian.send=()=>{};return new Runtime({guardian,driver:{async abort(){}},sessions:{register(){},close(){},async clearVerifiedStale(){}},taskFile:file,latchFile:latch});};
+ const ticks=ms=>(BigInt(ms)*10000n+621355968000000000n).toString();
+ try{
+  try{storageOperation('data',dir);}catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){t.skip('native private storage qualification refused: '+error.code);return;}throw error;}
+  fs.writeFileSync(file,JSON.stringify({schema:1,open:true,guard:task,children:[],dispatched:false,watchdogs_complete:true}));fs.writeFileSync(path.join(dir,task),'idle||0|');fs.writeFileSync(path.join(dir,task+'.inputs'),'');
+  fs.writeFileSync(path.join(dir,orphan),'idle||0|');fs.writeFileSync(path.join(dir,orphan+'.inputs'),'');
+  persistRecoveryStop(latch,orphan,{unconfirmed:true,nonce:'c'.repeat(32)});
+  // The orphan's watchdog id is alive and started after this boot: a live actor.
+  fs.writeFileSync(path.join(dir,orphan+'.watchdog'),`${process.pid}|${ticks(Date.now())}`);
+  const live=restart();assert.equal((await live.ready()).next_action,'end_recovered_task');
+  await assert.rejects(live.finish(),e=>e.code==='guardian_stop_unconfirmed');assert(readStopLatch(latch).unconfirmed);assert.equal(JSON.parse(fs.readFileSync(file)).open,true);
+  // The same id, recorded with a start years before this boot: reused, so gone.
+  fs.writeFileSync(path.join(dir,orphan+'.watchdog'),`${process.pid}|${ticks(Date.parse('2020-01-01T00:00:00Z'))}`);
+  const r=restart();assert.equal((await r.ready()).next_action,'end_recovered_task');
+  assert.equal((await r.finish()).ended,true);assert.equal(JSON.parse(fs.readFileSync(file)).open,false);
+  assert.equal(readStopLatch(latch).value,'stopped');assert(!readStopLatch(latch).unconfirmed);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

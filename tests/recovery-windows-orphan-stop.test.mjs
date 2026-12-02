@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import {testDirectory} from './paths.mjs';
-import {settleOrphanWindowsStop,persistRecoveryStop,readStopLatch} from '../server/recovery.mjs';
+import {settleOrphanWindowsStop,priorUndispatchedActorsGone,persistRecoveryStop,readStopLatch} from '../server/recovery.mjs';
 import {checkKeyBurst} from '../server/runtime.mjs';
 
 // Pids far above any Windows assigns in practice, so the real probe sees them
@@ -23,7 +23,8 @@ function fixture(){
  persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'5'.repeat(32)});
  return {dir,state,file};
 }
-const options=(extra={})=>({currentGuard:current,platform:'win32',probe:gone,...extra});
+// boot:0 means the boot time is unknown, so only the process probe counts.
+const options=(extra={})=>({currentGuard:current,platform:'win32',probe:gone,boot:0,...extra});
 
 test('windows orphan Stop: refuses on another platform, its own guard, or live actors',()=>{
  const {dir,file}=fixture();
@@ -51,6 +52,31 @@ test('windows orphan Stop: settles to stopped when every actor is gone and nothi
   const result=settleOrphanWindowsStop(file,options());
   assert.equal(result.prior_cleanup_verified,true);assert.equal(result.next_action,'report_and_wait_for_human');
   assert.equal(readStopLatch(file).value,'stopped');assert.equal(fs.existsSync(file+'.unconfirmed'),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+// After a restart Windows hands old process ids to new processes. Recorded
+// start times (UTC .NET ticks) and a guard file written before this boot
+// prove the recorded actors are gone even though their ids answer a probe.
+const ticksToMs=t=>Number((BigInt(t)-621355968000000000n)/10000n);
+test('windows orphan Stop: ids reused after a restart do not block settlement',()=>{
+ const {dir,state,file}=fixture();
+ const all=liveOnly([2147483632,2147483628,2147483624]);
+ const boot=ticksToMs('639314915196000000')+3600000;
+ try{
+  // Guard written after this boot: the parent id may still be the controller.
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:all,boot})),/actors/);
+  // Watchdog or worker started after this boot: still a live actor, even with
+  // the parent gone.
+  const children=liveOnly([2147483628,2147483624]),lateBoot=ticksToMs('639314909183676709')+30000;
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483628]),boot:ticksToMs('639314893564519174')+30000})),/actors/,'watchdog inside the margin');
+  assert.doesNotThrow(()=>priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children,boot})||assert.fail('boot proof applies'));
+  assert.equal(priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children}),false,'boot proof is opt-in');
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483624]),boot:lateBoot})),/actors/,'worker inside the margin');
+  fs.utimesSync(state,new Date(boot-120000),new Date(boot-120000));
+  assert(readStopLatch(file).unconfirmed);
+  const result=settleOrphanWindowsStop(file,options({probe:all,boot}));
+  assert.equal(result.prior_cleanup_verified,true);assert.equal(readStopLatch(file).value,'stopped');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 

@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "bf89160f96cb7fdc4c7515236b967fd5ee2f4dc9d4722a55e3d41c96fc346646",
+      "local_sha256": "2c13769681f6acad2fc86d4e598f23878a6bb7ad23416e1ac2a9f27447eac05e",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "e841330864c2be4b7cbc8e5e450945af967525aebad4500ad586d397687466ce"
+      "sha256": "72f13297c4968955158859cd7a01fb3f77363f1d1765169000526d221b8fa34f"
     },
     {
       "path": "server/mcp.mjs",
@@ -672,7 +672,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "ad85059970b20728357e2f10588197224f196181cc212dc984d7a93685086010"
+      "sha256": "642f23f3d590be0d2a51fed7023b5c61c99cd1f9a1fd88d9decd7c93fc0bdc62"
     },
     {
       "path": "server/native/GuardCleanup.cs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "bc64e187fe73203c8ac836fb8f173c0b8b37feb280c779c32667553f8676d70b"
+      "sha256": "a40b7248f4b50d9878e90defb3beba5b4aea9ed0429fcdc5f67c487f44873286"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
