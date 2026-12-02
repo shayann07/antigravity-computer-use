@@ -48,7 +48,7 @@
     {
       "path": "server/sessions.mjs",
       "upstream_sha256": "09563923bcd19974f2882855c8b23883038e13942c6583c861b4e22cc274ebe0",
-      "local_sha256": "a5730f4762243ff325369d73dbf21c35a83e0dd176f23d6f1b3470c03215089b",
+      "local_sha256": "0ebd2cd5f29629e47ea4b6359c1fbd9b5fd4cdb6522d2137c6bb7372a2720655",
       "modified": true
     },
     {
@@ -256,7 +256,7 @@
     },
     {
       "path": "tests/session-safety.test.mjs",
-      "sha256": "3bc641c075b8a35f22fae4fafc01f26b3d3ed22e83d82587978ee363c209562a"
+      "sha256": "7451397daf5722ebfa8c458d84c927941f4c227c5d43c86606d2aa63126ff20e"
     },
     {
       "path": "tests/recording-visuals-live.mjs",
@@ -400,7 +400,7 @@
     },
     {
       "path": "server/native/StorageGuard.cs",
-      "sha256": "fb3046e0b1bea4e43f177454b72a4b4905693c9cff8ac4b2b923f0aff7fc25f3"
+      "sha256": "eaa39c1c30c115c43336951d882f09ae3b05748a7d0a679842799e6f85b4fd94"
     },
     {
       "path": "server/storage.mjs",
@@ -440,7 +440,7 @@
     },
     {
       "path": "server/service-lease.mjs",
-      "sha256": "f8acab1770e1545d5745ffada73c2a5463f16552e9d6f20c90b32b7a4a3bffa7"
+      "sha256": "3025a1076e5f33d46adf1d5205473646bc63d2cc41c4d00f8b837222162dc36d"
     },
     {
       "path": "tests/service-lease.test.mjs",
