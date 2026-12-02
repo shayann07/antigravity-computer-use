@@ -1480,6 +1480,8 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     case "close_window": try MacFence.dispatched(); return try opCloseWindow(a)
     case "wait_for": return try opWaitFor(a)
     case "screenshot": return try opScreenshot(a)
+    case "luma": return try macLuma(a)
+    case "compose_sheet": return try macComposeSheet(a)
     case "clipboard": return try opClipboard(a)
     case "describe": return try opDescribe(a)
     case "busy": return try opBusy(a)

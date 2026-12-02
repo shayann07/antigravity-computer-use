@@ -721,7 +721,7 @@ export class Runtime {
         if(args.require_native_budget===true&&Number.isFinite(args.native_snapshot_deadline)&&performance.now()>=args.native_snapshot_deadline)fail('wait_observation_timeout','The wait budget expired before the screenshot could start. Inspect the app; do not replay prior input.');
         const captureBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now()))):null;
         const needsOcr=process.platform==='darwin'&&(nodes.length<=2||rendered.includes('BLIND TREE'));
-        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(zoom?{zoom}:{}),...(needsOcr?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
+        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(zoom?{zoom}:{}),...(needsOcr&&!zoom?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
       }
       catch(error){
         if(['window_capture_unavailable','other_desktop','window_fullscreen','window_minimized','window_hidden','mac_permissions_required'].includes(error.code)){
@@ -915,12 +915,11 @@ export class Runtime {
     }finally{this.guardian.send({op:'capture_end'});}
     // One labelled contact sheet, so a single viewed image shows the motion.
     let sheet;
-    if(args.sheet!==false&&process.platform==='win32'){try{sheet=(await this.driver.call('compose_sheet',{images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
+    if(args.sheet!==false&&['win32','darwin'].includes(process.platform)){try{sheet=(await this.driver.call('compose_sheet',{images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
     return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames,...(sheet?{sheet}:{})};
   }
   zoomFractions(handle,zoom){
     if(zoom==null)return null;
-    if(process.platform!=='win32')fail('unsupported_action','zoom and region are available on Windows only for now. No picture was taken.');
     const size=this.lastImageSize?.get(handle);
     if(!size)fail('no_image','Take a full image of this window first (snapshot --image); zoom is given in its pixels. No picture was taken.');
     const [x,y,width,height]=zoom.map(Number);
@@ -929,7 +928,6 @@ export class Runtime {
   }
   // Read-only: polls a coarse luminance grid until a region visibly changes.
   async watch(args){
-    if(process.platform!=='win32')fail('unsupported_action','watch is available on Windows only for now. Nothing was sent.');
     const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
     const handle=Number(args.hwnd),generation=this.generation;
     const region=Runtime.prototype.zoomFractions.call(this,handle,args.region);

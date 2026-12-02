@@ -54,4 +54,4 @@ For responsive-layout checks, `resize_window --hwnd H --client-width W --client-
 
 `window_state --hwnd H --state minimize|maximize|restore --reason TEXT` minimises, maximises or restores any approved top-level window through the system, so it works on apps with custom title bars too.
 Minimise sends nothing more and returns `next_action: restore_before_observing`; restore or maximise returns a fresh frame. A window with no maximise box and no resizable frame refuses maximise (`window_not_maximizable`); On macOS, maximise fills the screen's working area (never full screen) and restore returns the earlier frame; `resize_window` sizes the whole window frame there.
-The reply gives the resulting client size in physical and logical pixels; `matched:false` means the app enforced its own minimum or maximum. A window without a sizing border is refused with `window_not_resizable`. Windows only.
+The reply gives the resulting client size in physical and logical pixels; `matched:false` means the app enforced its own minimum or maximum. A window without a sizing border is refused with `window_not_resizable`.

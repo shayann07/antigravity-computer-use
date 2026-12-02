@@ -1446,7 +1446,125 @@ func macLaunch(_ args: [String: Any]) throws -> [String: Any] {
     return ["pid": Int(app.processIdentifier), "path": url.path]
 }
 
-func macCapture(_ args: [String: Any]) throws -> [String: Any] {
+// Fractions of the visible frame (x, y, width, height, each 0..1), as the
+// server sends them for zoom and region. Mirrors FrameSheet.CropRect.
+func macFractions(_ v: Any?) -> [Double]? {
+    guard let list = v as? [Any] else { return nil }
+    let values = list.compactMap { ($0 as? NSNumber)?.doubleValue }
+    return values.count == list.count ? values : []
+}
+
+func macCrop(_ image: CGImage, _ f: [Double]) throws -> CGImage {
+    guard f.count == 4, f[0] >= 0, f[1] >= 0, f[2] > 0, f[3] > 0, f[0] + f[2] <= 1.0001, f[1] + f[3] <= 1.0001 else {
+        throw AxonError("bad_arguments", "zoom must lie inside the image: x, y, width and height in its pixels. No picture was taken.")
+    }
+    let x = Int((f[0] * Double(image.width)).rounded(.down)), y = Int((f[1] * Double(image.height)).rounded(.down))
+    let w = max(1, min(image.width - x, Int((f[2] * Double(image.width)).rounded(.up))))
+    let h = max(1, min(image.height - y, Int((f[3] * Double(image.height)).rounded(.up))))
+    guard let cut = image.cropping(to: CGRect(x: x, y: y, width: w, height: h)) else {
+        throw AxonError("bad_arguments", "zoom must lie inside the image. No picture was taken.")
+    }
+    return cut
+}
+
+func macScaled(_ image: CGImage, maxWidth: Int) -> CGImage {
+    guard image.width > maxWidth, maxWidth > 0 else { return image }
+    let h = max(1, Int((Double(image.height) * Double(maxWidth) / Double(image.width)).rounded()))
+    guard let ctx = CGContext(data: nil, width: maxWidth, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: maxWidth, height: h))
+    return ctx.makeImage() ?? image
+}
+
+func macJpeg(_ image: CGImage, quality: Int) throws -> Data {
+    let factor = Double(max(20, min(95, quality))) / 100.0
+    guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: factor]) else {
+        throw AxonError("encode_failed", "Screenshot encoding failed.")
+    }
+    return bytes
+}
+
+// A coarse luminance grid for watch: the window at 320 px, optionally cropped,
+// one byte per cell. Mirrors FrameSheet.Luma (same weights).
+func macLuma(_ args: [String: Any]) throws -> [String: Any] {
+    let gw = max(4, min(64, int(args["grid_width"], 32))), gh = max(4, min(64, int(args["grid_height"], 18)))
+    var image = try macWindowImage(args, pixelWidth: 320).image
+    if let region = macFractions(args["region"]) { image = try macCrop(image, region) }
+    let w = image.width, h = image.height
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn: Bool = pixels.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    guard drawn else { throw AxonError("window_capture_unavailable", "The window could not be captured.") }
+    var sum = [Int](repeating: 0, count: gw * gh), count = [Int](repeating: 0, count: gw * gh)
+    for y in 0..<h {
+        let cy = min(gh - 1, y * gh / h)
+        for x in 0..<w {
+            let cx = min(gw - 1, x * gw / w), o = (y * w + x) * 4
+            sum[cy * gw + cx] += (Int(pixels[o]) * 77 + Int(pixels[o + 1]) * 150 + Int(pixels[o + 2]) * 29) >> 8
+            count[cy * gw + cx] += 1
+        }
+    }
+    let grid = (0..<(gw * gh)).map { UInt8(count[$0] == 0 ? 0 : sum[$0] / count[$0]) }
+    return ["grid": Data(grid).base64EncodedString(), "grid_width": gw, "grid_height": gh]
+}
+
+// Tiles caller-supplied JPEG frames into one labelled, view-only contact
+// sheet. Mirrors FrameSheet.Compose: up to three columns, label top-left.
+func macComposeSheet(_ args: [String: Any]) throws -> [String: Any] {
+    guard let images = args["images"] as? [Any], !images.isEmpty, images.count <= 16 else {
+        throw AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.")
+    }
+    let labels = args["labels"] as? [Any] ?? []
+    let cell = max(160, min(800, int(args["cell_width"], 480)))
+    var frames: [(CGImage, String)] = []
+    for (i, item) in images.enumerated() {
+        guard let text = item as? String, let data = Data(base64Encoded: text), let rep = NSBitmapImageRep(data: data), let image = rep.cgImage else { continue }
+        frames.append((macScaled(image, maxWidth: cell), i < labels.count ? (labels[i] as? String ?? "\(i + 1)") : "\(i + 1)"))
+    }
+    guard let first = frames.first?.0 else {
+        throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
+    }
+    let cw = first.width, ch = first.height, gap = 4
+    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : 3
+    let rows = (frames.count + cols - 1) / cols
+    let sw = cols * cw + (cols - 1) * gap, sh = rows * ch + (rows - 1) * gap
+    guard let ctx = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+        throw AxonError("encode_failed", "The contact sheet could not be drawn.")
+    }
+    ctx.setFillColor(CGColor(red: 40 / 255, green: 40 / 255, blue: 40 / 255, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+    ctx.interpolationQuality = .high
+    let previous = NSGraphicsContext.current
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    defer { NSGraphicsContext.current = previous }
+    let font = NSFont.boldSystemFont(ofSize: max(9, CGFloat(cw) / 32))
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    for (i, frame) in frames.enumerated() {
+        // Core Graphics counts rows from the bottom; tile from the top-left.
+        let x = (i % cols) * (cw + gap), top = (i / cols) * (ch + gap)
+        let y = sh - top - ch
+        ctx.draw(frame.0, in: CGRect(x: x, y: y, width: cw, height: ch))
+        let label = frame.1 as NSString, size = label.size(withAttributes: attributes)
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 200 / 255))
+        ctx.fill(CGRect(x: CGFloat(x), y: CGFloat(y + ch) - size.height - 4, width: size.width + 8, height: size.height + 4))
+        label.draw(at: NSPoint(x: CGFloat(x) + 4, y: CGFloat(y + ch) - size.height - 2), withAttributes: attributes)
+    }
+    guard let sheet = ctx.makeImage() else { throw AxonError("encode_failed", "The contact sheet could not be drawn.") }
+    let bytes = try macJpeg(sheet, quality: int(args["quality"], 70))
+    return ["data": bytes.base64EncodedString(), "mime": "image/jpeg", "width": sw, "height": sh,
+            "cells": frames.count, "columns": cols, "view_only": true]
+}
+
+// The approved window's own pixels, scaled to pixelWidth (never above its
+// on-screen size, or upscale times it for a zoom), with the same permission, Space and moved checks
+// as a screenshot. No covering-app pixels are ever returned.
+func macWindowImage(_ args: [String: Any], pixelWidth: Int, upscale: Int = 1) throws -> (image: CGImage, rect: [Int], window: AXUIElement, pid: pid_t) {
     let hasPermission = CGPreflightScreenCaptureAccess()
     guard hasPermission else { throw AxonError("mac_permissions_required", "Screen Recording permission needs human setup in System Settings > Privacy & Security.") }
     let (window, pid, title, _) = try resolveWindow(args)
@@ -1464,9 +1582,9 @@ func macCapture(_ args: [String: Any]) throws -> [String: Any] {
             failure = error; signal.signal(); return
         }
         let configuration = SCStreamConfiguration()
-        let maxWidth = min(1400, max(100, int(args["max_width"], 1400)))
-        let ratio = min(1, Double(maxWidth)/Double(max(1, r[2])))
-        configuration.width = max(1, Int(Double(r[2])*ratio)); configuration.height = max(1, Int(Double(r[3])*ratio))
+        let width = min(max(1, r[2]) * max(1, upscale), max(100, pixelWidth))
+        let ratio = Double(width) / Double(max(1, r[2]))
+        configuration.width = max(1, Int(Double(r[2]) * ratio)); configuration.height = max(1, Int(Double(r[3]) * ratio))
         configuration.showsCursor = false
         SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration) { image, error in
             captured = image; failure = error; signal.signal()
@@ -1477,8 +1595,29 @@ func macCapture(_ args: [String: Any]) throws -> [String: Any] {
     }
     try MacFence.check()
     guard axRect(window) == r else { throw AxonError("window_moved", "The window moved during capture. Discard this observation.") }
-    let bitmap = NSBitmapImageRep(cgImage: image)
-    guard let bytes = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { throw AxonError("encode_failed", "Screenshot encoding failed.") }
+    return (image, r, window, pid)
+}
+
+func macCapture(_ args: [String: Any]) throws -> [String: Any] {
+    let maxWidth = min(1400, max(100, int(args["max_width"], 1400)))
+    // zoom: a view-only crop, taken from a sharper capture so the cut keeps
+    // detail. Same contract as the Windows host: source is the crop in screen
+    // points and the reply says zoom.
+    if let zoom = macFractions(args["zoom"]) {
+        guard zoom.count == 4, zoom[2] > 0 else { throw AxonError("bad_arguments", "zoom takes x, y, width and height. No picture was taken.") }
+        let shot = try macWindowImage(args, pixelWidth: min(4096, Int((Double(maxWidth) / zoom[2]).rounded(.up))), upscale: 2)
+        let image = try macScaled(macCrop(shot.image, zoom), maxWidth: maxWidth)
+        let r = shot.rect
+        let source = [r[0] + Int((zoom[0] * Double(r[2])).rounded(.down)), r[1] + Int((zoom[1] * Double(r[3])).rounded(.down)),
+                      max(1, Int((zoom[2] * Double(r[2])).rounded(.up))), max(1, Int((zoom[3] * Double(r[3])).rounded(.up)))]
+        let bytes = try macJpeg(image, quality: int(args["quality"], 80))
+        return ["mime": "image/jpeg", "width": image.width, "height": image.height, "source": source, "zoom": true,
+                "scale": (Double(image.width) / Double(max(1, source[2])) * 10000).rounded() / 10000,
+                "window": r, "capture": "window", "data": bytes.base64EncodedString()]
+    }
+    let shot = try macWindowImage(args, pixelWidth: maxWidth)
+    let image = shot.image, r = shot.rect
+    let bytes = try macJpeg(image, quality: 80)
     var out: [String: Any] = ["mime": "image/jpeg", "width": image.width, "height": image.height, "source": r,
                               "capture": "window", "data": bytes.base64EncodedString()]
     if bool(args["ocr"], false) {

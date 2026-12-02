@@ -1,0 +1,55 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';import fs from 'node:fs';
+import {Runtime} from '../server/runtime.mjs';
+
+const read=file=>fs.readFileSync(new URL(file,import.meta.url),'utf8');
+
+function onPlatform(name,run){
+ const platform=Object.getOwnPropertyDescriptor(process,'platform');
+ Object.defineProperty(process,'platform',{value:name});
+ return Promise.resolve().then(run).finally(()=>Object.defineProperty(process,'platform',platform));
+}
+
+function runtime(reply){
+ const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};guardian.request=async()=>({ok:true});
+ const calls=[];const driver={epoch:1,info:{pid:9},async call(op,payload){calls.push({op,payload});return {result:reply(op,payload,calls)};}};
+ const r=new Runtime({guardian,driver,sessions:{register(){},close(){},async withInput(_o,_t,run){return run();}}});
+ r.grant=async()=>({pid:20,started:1,path:'/Applications/Calculator.app',rect:[0,0,800,600]});r.check=()=>{};r.stamp=()=>({});
+ return {r,calls,guardian};
+}
+
+test('macOS watch samples the window instead of refusing, and maps a region to fractions',()=>onPlatform('darwin',async()=>{
+ const still=Buffer.alloc(8,50).toString('base64'),moved=Buffer.from([50,50,50,200,50,50,50,50]).toString('base64');
+ const {r,calls,guardian}=runtime((op,_p,all)=>op==='luma'?{grid:all.filter(c=>c.op==='luma').length<3?still:moved,grid_width:4,grid_height:2}:{});
+ r.observe=async()=>({observation_id:'o1'});
+ r.lastImageSize=new Map([[5,{width:400,height:300}]]);
+ const out=await r.watch({hwnd:5,region:[100,75,200,150],timeout_ms:5000,reason:'wait for the result'});
+ assert.equal(out.changed,true);assert.equal(out.cells_changed,1);assert.equal(out.observation_id,'o1');
+ assert.deepEqual(calls[0].payload.region,[0.25,0.25,0.5,0.5]);
+ assert.equal(guardian.messages.filter(m=>m.op==='capture_end').length,1);
+}));
+
+test('macOS zoom needs a full image first, like Windows',()=>onPlatform('darwin',async()=>{
+ const {r}=runtime(()=>({}));
+ assert.throws(()=>Runtime.prototype.zoomFractions.call(r,5,[0,0,10,10]),e=>e.code==='no_image');
+ r.lastImageSize=new Map([[5,{width:400,height:300}]]);
+ assert.deepEqual(Runtime.prototype.zoomFractions.call(r,5,[200,150,200,150]),[0.5,0.5,0.5,0.5]);
+}));
+
+test('macOS burst asks the native host for one contact sheet',()=>onPlatform('darwin',async()=>{
+ const {r,calls}=runtime(op=>op==='compose_sheet'?{data:'c2hlZXQ=',width:100,height:50,cells:2,view_only:true}:{data:'aW1n',width:400,height:300,source:[0,0,800,600],capture:'window'});
+ const out=await r.burst({hwnd:5,frames:2,interval_ms:50,reason:'check a fade'});
+ assert.deepEqual(calls.map(c=>c.op),['screenshot','screenshot','compose_sheet']);
+ assert.equal(out.sheet.view_only,true);
+}));
+
+test('the macOS host implements luma, compose_sheet and zoom with the Windows contract',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift'),runtimeSource=read('../server/runtime.mjs');
+ assert.match(host,/case "luma": return try macLuma\(a\)/);
+ assert.match(host,/case "compose_sheet": return try macComposeSheet\(a\)/);
+ assert.match(ops,/func macCapture[\s\S]*?macFractions\(args\["zoom"\]\)[\s\S]*?"zoom": true/);
+ // Same luminance weights as FrameSheet.Luma, so thresholds mean the same on both systems.
+ assert.match(ops,/\* 77 \+ Int\(pixels\[o \+ 1\]\) \* 150 \+ Int\(pixels\[o \+ 2\]\) \* 29/);
+ // OCR positions are in full-window pixels, so a zoomed picture never asks for OCR.
+ assert.match(runtimeSource,/needsOcr&&!zoom\?\{ocr:true\}/);
+ assert.doesNotMatch(runtimeSource,/available on Windows only for now/);
+});

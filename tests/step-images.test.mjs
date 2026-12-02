@@ -31,14 +31,15 @@ test('burst captures spaced frames of an approved window without input or a fram
  const out=await r.burst({hwnd:5,frames:3,interval_ms:50,reason:'check a fade'});
  assert.equal(out.frames,3);
  // Pictures only, then one view-only contact sheet; no input op is called.
- assert.deepEqual(calls,process.platform==='win32'?['screenshot','screenshot','screenshot','compose_sheet']:['screenshot','screenshot','screenshot']);
- if(process.platform==='win32')assert(out.sheet,'a contact sheet is returned');
+ const sheets=['win32','darwin'].includes(process.platform);
+ assert.deepEqual(calls,sheets?['screenshot','screenshot','screenshot','compose_sheet']:['screenshot','screenshot','screenshot']);
+ if(sheets)assert(out.sheet,'a contact sheet is returned');
  assert(out.images[2].at_ms>=90,'frames are spaced by the interval');
  assert.deepEqual(guardian.messages.filter(m=>m.op==='capture_end').length,1);
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'burst-'));
  try{const saved=compact(out,dir);assert.equal(saved.images.length,3);for(const i of saved.images){assert(fs.existsSync(i.path));assert.equal(i.data,undefined);}}
  finally{fs.rmSync(dir,{recursive:true,force:true});}
- assert.equal(content(out).filter(b=>b.type==='image').length,process.platform==='win32'?1:3);
+ assert.equal(content(out).filter(b=>b.type==='image').length,sheets?1:3);
 });
 
 test('a cropped capture still passes the moved-window check: it compares the full window rect',async()=>{
