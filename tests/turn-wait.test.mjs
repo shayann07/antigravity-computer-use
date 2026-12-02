@@ -47,7 +47,10 @@ test('the still-owned reply has a recovery step that runs ready again',()=>{
 
 function fakeService(handler){
  const dir=testDirectory('turn-wait');fs.mkdirSync(dir,{recursive:true});
- const pipe=process.platform==='win32'?`\\\\.\\pipe\\agcu-turn-${process.pid}-${Date.now()}`:path.join(dir,`s${process.pid}.sock`);
+ // macOS caps a socket path at 104 bytes and CI checkouts are deep, so the
+ // socket stays in .localdata but is named relative to the working folder.
+ const socket=path.join(dir,`s${process.pid}.sock`),relative=path.relative(process.cwd(),socket);
+ const pipe=process.platform==='win32'?`\\\\.\\pipe\\agcu-turn-${process.pid}-${Date.now()}`:relative.length<socket.length?relative:socket;
  const seen=[];
  const server=net.createServer(socket=>{let buffer='';socket.setEncoding('utf8');socket.on('data',chunk=>{buffer+=chunk;const i=buffer.indexOf('\n');if(i<0)return;const message=JSON.parse(buffer.slice(0,i));seen.push(message.command);socket.end(JSON.stringify(handler(message,seen))+'\n');});});
  return new Promise(resolve=>server.listen(pipe,()=>resolve({pipe,seen,close:()=>new Promise(r=>server.close(r))})));
