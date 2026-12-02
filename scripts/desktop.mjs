@@ -112,7 +112,8 @@ export function waitableTurn(state){
   if(state?.ok!==true||state.owner!=='other'||state.recovered_task===true||state.client_build_mismatch||state.controller_ownership_lost)return false;
   // A fresh reservation: another agent claimed and is about to run ready.
   if(state.task_open===false)return state.state==='idle';
-  return state.task_open===true&&state.state==='active'&&['active','idle'].includes(state.task_liveness);
+  // A held task reports state idle until it sends input, then active.
+  return state.task_open===true&&['idle','active'].includes(state.state)&&['active','idle'].includes(state.task_liveness);
 }
 // Wait in this process for another agent's task to end, so a killed shell
 // leaves nothing queued. Polls status (no side effects) and returns when the
@@ -137,6 +138,7 @@ export async function request(session,command,args={},timeout=100000,expectedPer
       if(claim.ok||claim.error?.code!=='task_owned'||waited>=TURN_WAIT_MS||!waitableTurn(await status()))break;
     }
     if(!claim.ok&&waited>0)claim.waited_ms=waited;
+    if(claim.ok&&waited>0)session.turn_waited_ms=waited;
     if(!claim.ok)return claim;
     if(typeof claim.task_token!=='string'||claim.task_token.length!==64||!/^[a-f0-9]{64}$/.test(claim.task_token))throw Object.assign(Error('Task reservation did not return valid context; no desktop action was requested.'),{code:'task_claim_unconfirmed'});
     session.task_token=claim.task_token;
@@ -149,7 +151,7 @@ export async function request(session,command,args={},timeout=100000,expectedPer
     const socket=net.createConnection(session.pipe);
     socket.setEncoding('utf8');
     const transportFailure=(code,message)=>Object.assign(Error(message),{code,...(connected?{delivery_unknown:true,observe_before_continuing:true,cancellation_requested:true}:{})});
-    const done=(error,result)=>{if(settled)return;settled=true;clearTimeout(deadline);socket.destroy();if(error&&session.task_token)error.task_token=session.task_token;error?reject(error):resolve(command==='ready'&&session.task_token?{...result,task_token:session.task_token}:result);};
+    const done=(error,result)=>{if(settled)return;settled=true;clearTimeout(deadline);socket.destroy();if(error&&session.task_token)error.task_token=session.task_token;error?reject(error):resolve(command==='ready'&&session.task_token?{...result,task_token:session.task_token,...(session.turn_waited_ms?{waited_ms:session.turn_waited_ms}:{})}:result);};
     // Absolute deadline: partial bytes cannot keep a hung action alive forever.
     // Closing the connection requests server cancellation, not proof of cleanup.
     const deadline=setTimeout(()=>done(transportFailure('request_timeout','Desktop request timed out. Cancellation was requested; completion is unconfirmed. Inspect status and the actual app before continuing; do not replay the action.')),timeout);

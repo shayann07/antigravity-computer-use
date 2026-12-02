@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "af9904de02cc897457847bf0e3a9c8bf16c3df3211cdad9bdeb5fe6ef7dc2469"
+      "sha256": "cdd639267c40fe97d11b6a19c86c64696e1059ad61df73022a6576beea279336"
     },
     {
       "path": "server/version.mjs",

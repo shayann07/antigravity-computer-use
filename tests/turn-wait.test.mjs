@@ -8,6 +8,7 @@ const live={ok:true,owner:'other',task_open:true,state:'active',task_liveness:'a
 test('only another agent\'s live task or fresh reservation is waited for',()=>{
  assert.equal(waitableTurn(live),true);
  assert.equal(waitableTurn({...live,task_liveness:'idle'}),true);
+ assert.equal(waitableTurn({...live,state:'idle'}),true,'a held task reports idle until it sends input');
  assert.equal(waitableTurn({ok:true,owner:'other',task_open:false,state:'idle'}),true,'reservation');
  for(const state of [
   {...live,owner:'self'},{...live,owner:'unknown'},{...live,owner:'none'},
@@ -63,10 +64,11 @@ test('ready waits for another agent, then claims once the controller is free',as
  try{
   const session={pipe:service.pipe,secret:'s',task_protocol:1};
   let waitedFor=0;
-  const result=await request(session,'ready',{},10000,undefined,{turnWait:(status,options)=>awaitTurn(status,{...options,pollMs:5,sleep:async ms=>{waitedFor+=ms;}})});
+  const result=await request(session,'ready',{},10000,undefined,{turnWait:(status,options)=>awaitTurn(status,{...options,pollMs:5,now:()=>waitedFor,sleep:async ms=>{waitedFor+=ms;}})});
   assert.equal(result.ok,true);assert.equal(result.task_token,'a'.repeat(64));
   assert.deepEqual(service.seen.filter(c=>c!=='status'),['claim','ready']);
   assert.equal(statusCalls,3);assert.ok(waitedFor>0);
+  assert.equal(result.waited_ms,10,'a ready that waited says how long');
  }finally{await service.close();}
 });
 
