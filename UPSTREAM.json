@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "01f692f7cf2f136a2e823c6833689b56f219e436d6aefcdc8b5f817fd63626ca"
+      "sha256": "c23752183cbfdafcaa9310ef9170e2a4b3d1d70c1a6baad5d995191877d84d72"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "564264bbe54ad79515bb260987ad1a4310397b062bc6b23615577b862a957179"
+      "sha256": "02be22ca65d4e75a1968b646aebf36734e300acadc0b3469a59cd6256a695bac"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
@@ -704,7 +704,7 @@
     },
     {
       "path": "scripts/windows-install-check.mjs",
-      "sha256": "82bab3638383b29bd789526b5ebfcd6138d73d5825ee160482d388b8ec1d7a4b"
+      "sha256": "5dfe3c774c485e9ea05860bf3c9df72e8b48d0a754ed67198ca664010380c952"
     },
     {
       "path": ".github/workflows/ci.yml",

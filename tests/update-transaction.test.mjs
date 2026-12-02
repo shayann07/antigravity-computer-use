@@ -52,7 +52,7 @@ test('uncertain Stop defers apply, rollback and recovery before service reservat
  }finally{f.cleanup();}
 });
 
-test('installer: macOS settles an orphan unconfirmed Stop with the ready proof; Windows and open tasks keep refusing',async()=>{
+test('installer: macOS settles an orphan unconfirmed Stop with the ready proof; open tasks and held input keep refusing',async()=>{
  const {persistRecoveryStop,readStopLatch}=await import('../server/recovery.mjs');
  const f=fixture();try{
   const data=path.join(f.target,'data');fs.mkdirSync(data,{recursive:true});
@@ -69,9 +69,37 @@ test('installer: macOS settles an orphan unconfirmed Stop with the ready proof; 
   fs.writeFileSync(state+'.inputs','{"keys":[42],"buttons":[]}');
   assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'held input keeps refusing');
   fs.writeFileSync(state+'.inputs','{"keys":[],"buttons":[]}');
-  if(process.platform!=='darwin'){assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'Windows is unchanged');return;}
+  if(process.platform!=='darwin'){assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'on Windows this macOS-format ledger is not empty');return;}
   f.adapters.install({bundle:f.fresh.bundle,target:f.target});
   const saved=readStopLatch(latch);assert.equal(saved.value,'stopped');assert.equal(saved.unconfirmed,false);assert.equal(fs.existsSync(latch+'.unconfirmed'),false);
+ }finally{f.cleanup();}
+});
+
+// Seen live: an earlier controller's orphan Stop, plus an open task of a later
+// controller that never sent input. Only the Stop's own guard evidence decides.
+test('installer: Windows settles an earlier controller\'s orphan Stop that no open task names',{skip:process.platform!=='win32'},async()=>{
+ const {persistRecoveryStop,readStopLatch}=await import('../server/recovery.mjs');
+ const f=fixture();try{
+  const data=path.join(f.target,'data');fs.mkdirSync(data,{recursive:true});
+  const guard='guard-2147483632-22e46e0c-7eec-49d9-a294-c4e573bf94f9.state',later='guard-2147483620-12345678-1234-1234-1234-123456789abc.state';
+  const state=path.join(data,guard),latch=path.join(data,'emergency.stop'),taskFile=path.join(data,'task-state.json');
+  fs.writeFileSync(state,'idle|t|9||9|');fs.writeFileSync(state+'.inputs','k:87');
+  persistRecoveryStop(latch,guard,{unconfirmed:true,nonce:'e'.repeat(32)});
+  fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:true,guard,children:[],dispatched:false,watchdogs_complete:true}));
+  fs.writeFileSync(state+'.inputs','');
+  assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'an open task naming the Stop keeps refusing');
+  fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:true,guard:later,children:[],dispatched:false,watchdogs_complete:true}));
+  fs.writeFileSync(state+'.inputs','k:87');
+  assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'a held key keeps refusing');
+  assert(readStopLatch(latch).unconfirmed);
+  fs.writeFileSync(state+'.inputs','');
+  // The orphan Stop settles on its own evidence; the open task still has to
+  // be ended through the installed controller before files change.
+  assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/task_open_finish_before_install/);
+  const saved=readStopLatch(latch);assert.equal(saved.value,'stopped');assert.equal(saved.unconfirmed,false);
+  assert.equal(JSON.parse(fs.readFileSync(taskFile,'utf8')).open,true);
+  fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+  f.adapters.install({bundle:f.fresh.bundle,target:f.target});
  }finally{f.cleanup();}
 });
 
