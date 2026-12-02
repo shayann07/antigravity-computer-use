@@ -200,8 +200,13 @@ export function queryNodes(nodes,query){
   // Chat boxes such as Antigravity's draw their placeholder as a Text node
   // next to the input, whose accessible name differs ("Message input" beside
   // "Ask anything"). A query for the visible words must also return the input.
-  const before=nodes[at-1];
-  if(node.role==='Text'&&before&&Number.isInteger(node.depth)&&before.depth===node.depth&&['Edit','ComboBox'].includes(before.role))selected.add(before.i);
+  if(node.role==='Text'&&Number.isInteger(node.depth)){
+   // The previous sibling: walk back over its descendants to the first node
+   // at this depth; a shallower node means there is no previous sibling.
+   let k=at-1;while(k>=0&&nodes[k].depth>node.depth)k--;
+   const before=nodes[k];
+   if(before&&before.depth===node.depth&&['Edit','ComboBox'].includes(before.role))for(const entry of subtreeNodes(nodes,before.i)||[before])selected.add(entry.i);
+  }
  }
  return nodes.filter(node=>selected.has(node.i));
 }

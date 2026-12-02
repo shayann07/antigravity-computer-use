@@ -264,6 +264,7 @@ test('a section query includes its real child controls without unrelated sibling
  assert.deepEqual(queryNodes(chat,'ask anything').map(n=>n.i),[65,66]);
  assert.deepEqual(queryNodes(chat,'message input').map(n=>n.i),[65]);
  assert.deepEqual(queryNodes([{i:1,depth:2,role:'Text',name:'Ask'},{i:2,depth:2,role:'Edit',name:'x'},{i:3,depth:1,role:'Edit',name:'y'},{i:4,depth:2,role:'Text',name:'Ask again'}],'ask').map(n=>n.i),[1,4],'only a sibling input just before the text counts');
+ assert.deepEqual(queryNodes([{i:1,depth:3,role:'ComboBox',name:'Message input'},{i:2,depth:4,role:'Text',name:'draft'},{i:3,depth:3,role:'Text',name:'Ask anything'}],'ask anything').map(n=>n.i),[1,2,3],'an input with children still counts');
 });
 
 test('explicit window fitting invalidates old frames and refuses a different virtual desktop before input',async()=>{
