@@ -1336,10 +1336,26 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     }
     if let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
         up.flags = flags
-        try post(up)
+        try postRelease(up)
     }
     res["sent"] = chord
     return res
+}
+
+// Ends a chord whose key-down has already landed. A release is cleanup, not new
+// input: Cmd+N or Cmd+W can move focus to another window before the key-up, and
+// the focus fence in post() would turn a delivered chord into an unknown
+// outcome. Ledger recovery posts the same release with no fence; this does it
+// in order and keeps the ledger exact.
+func postRelease(_ e: CGEvent?) throws {
+    guard let event = markedEvent(e), event.type == .keyUp else { throw AxonError("event_creation_failed", "Cannot construct native input.") }
+    guard CGPreflightPostEventAccess() else {
+        throw AxonError("mac_permissions_required", "Native input permission was revoked. No further input was sent.")
+    }
+    try MacInputLedger.withLock {
+        event.post(tap: .cghidEventTap)
+        try MacInputLedger.record(event, before: false)
+    }
 }
 
 func opScroll(_ a: [String: Any]) throws -> [String: Any] {

@@ -73,3 +73,15 @@ test('macOS timed key bursts are parsed before focus, ledgered, and always relea
  assert.match(ops,/macParseKeyBurst\("w:1200, w\+a:800,none:200"\)/);
  for(const refused of ['esc','cmd','ctrl','option','shift','fn','capslock'])assert.ok(host.includes(`"${refused}"`),refused);
 });
+
+test('a macOS chord releases its key without the focus fence, so Cmd+N is not an unknown outcome',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const opKey=host.slice(host.indexOf('func opKey('),host.indexOf('func opScroll('));
+ // The key-down still passes the full fence; only the release skips it.
+ assert.match(opKey,/down\.flags = flags\s+try post\(down\)/);
+ assert.match(opKey,/up\.flags = flags\s+try postRelease\(up\)/);
+ const release=opKey.slice(opKey.indexOf('func postRelease('));
+ assert.match(release,/event\.type == \.keyUp/,'only key-up events take the release path');
+ assert.match(release,/MacInputLedger\.record\(event, before: false\)/,'the ledger drops the key once released');
+ assert.doesNotMatch(release,/MacFence\.check\(\)/);
+});
