@@ -13,6 +13,7 @@
 - New `watch` command (Windows): waits without sending input until part of a window visibly changes, then returns a fresh observation.
 - When the 10-minute control session ends, the next call reports `session_limit` instead of a misleading `stale_observation`. Observations report `observation_expires_in_ms` and `session_ms_left`, and a refusal that sent nothing (such as `obscured`) no longer uses up the observation.
 - A timed key burst no longer waits 180 ms before its follow-up observation, and actions report `timing_ms` (before, during and after input). Filmed bursts now really hide the local controls while recording; a faulty check had skipped both.
+- A snapshot query for a chat box's visible placeholder (for example Antigravity's "Ask anything") now also returns the input beside it, whose accessible name differs (#157).
 - Windows input actions start about 80–120 ms sooner. One resident helper now holds the per-action input fence instead of a new helper process for every action. The fence still covers only the action itself, and a helper that dies mid-action still makes the outcome unknown and stops control.
 - The optional MCP adapter no longer crashes when closing fails (for example, when Stop delivery is unconfirmed). It reports the error and exits with code 1; the Stop and task records are kept as before.
 - A timed burst that is too long or malformed is refused before anything is sent, keeps its observation usable, and returns `fix_arguments_and_retry` instead of a diagnostics lockout.

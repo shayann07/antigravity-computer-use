@@ -259,6 +259,11 @@ test('a section query includes its real child controls without unrelated sibling
  const selected=queryNodes(nodes,'FORMAT');assert.deepEqual(selected.map(n=>n.i),[1,2,3]);assert.equal(selected[2],nodes[3]);assert.equal(selected[2].offscreen,true);assert.deepEqual(queryNodes(nodes,'JPEG').map(n=>n.i),[3]);
  assert.deepEqual(queryNodes([{i:1,role:'Slider',value:0},{i:2,name:'Other'}],'0').map(n=>n.i),[1]);
  assert.deepEqual(queryNodes(nodes,'missing'),[]);
+ // Antigravity's chat input (#157): the placeholder is a sibling Text node.
+ const chat=[{i:64,depth:4,role:'Button',name:'Branch'},{i:65,depth:3,role:'ComboBox',name:'Message input'},{i:66,depth:3,role:'Text',name:'Ask anything, @ to mention, / for actions'},{i:67,depth:3,role:'Button',name:'Add context'}];
+ assert.deepEqual(queryNodes(chat,'ask anything').map(n=>n.i),[65,66]);
+ assert.deepEqual(queryNodes(chat,'message input').map(n=>n.i),[65]);
+ assert.deepEqual(queryNodes([{i:1,depth:2,role:'Text',name:'Ask'},{i:2,depth:2,role:'Edit',name:'x'},{i:3,depth:1,role:'Edit',name:'y'},{i:4,depth:2,role:'Text',name:'Ask again'}],'ask').map(n=>n.i),[1,4],'only a sibling input just before the text counts');
 });
 
 test('explicit window fitting invalidates old frames and refuses a different virtual desktop before input',async()=>{

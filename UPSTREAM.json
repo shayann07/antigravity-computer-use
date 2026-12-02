@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "441b4b9cbe2dcfc4624c88cf75621828c3e7eef088e67f977bc70908e77b8e40"
+      "sha256": "2f93518257bae32b9ab4a38905d039ae97eb103ee6cae8325e826c69c494ca7c"
     },
     {
       "path": "server/mcp.mjs",
@@ -388,7 +388,7 @@
     },
     {
       "path": "tests/workflow.test.mjs",
-      "sha256": "f539fb145632df07317cede8869e9eff0720903fd0a883558865f2ee15db3da0"
+      "sha256": "61bf8bf7a612ba7636616c17701b9bfbb24e21db8c01544a9f1b2266bf03ac00"
     },
     {
       "path": "tests/ProviderFailureTarget.cs",
