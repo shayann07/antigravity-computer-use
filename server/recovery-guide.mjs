@@ -9,6 +9,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  discover_or_launch:entry(A,'apps','Controls are visible and the task is ready.'),
  observe_again:entry(A,'snapshot','Always; take a fresh observation before any further input.'),
  use_returned_frame:entry(A,null,'The reply carries a fresh frame and no input was sent; continue from its observation_id instead of taking another snapshot.','The refusal already includes the current view.'),
+ keep_window_size:entry(A,null,'Nothing was changed. The window has a fixed size; use it as it is, or minimise or restore it. Do not try to resize it another way.','The app does not allow this window to be resized.'),
  restore_before_observing:entry(A,'window_state','This task minimised the window. Run window_state --state restore on it once before observing it again; do not poll a minimised window.'),
  focus_target_then_observe:entry(A,'focus','The target window still exists; observe again after focusing.'),
  discover_apps_then_observe:entry(A,'apps','Always; pick the window again from the list before observing.'),

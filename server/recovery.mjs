@@ -439,6 +439,7 @@ export function recoveryAdvice(result,operation){
  if(code==='control_inactive')return {...extra,next_action:'inspect_status_then_human_controls',replay_allowed:false};
  // Ordinary refusals raised before the input they guard. Any reply where input
  // already ran returned inspect_effect_without_replay above.
+ if(['window_not_maximizable','window_not_resizable'].includes(code))return {...extra,next_action:'keep_window_size',replay_allowed:false};
  if(code==='obscured')return {...extra,next_action:'observe_and_retarget',replay_allowed:false};
  if(['bad_points','points_unsupported'].includes(code))return {...extra,next_action:'fix_drag_points',replay_allowed:false};
  if(code==='invalid_application')return {...extra,next_action:'fix_app_path',replay_allowed:false};

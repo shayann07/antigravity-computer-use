@@ -4279,7 +4279,7 @@ namespace Axon
             if (h == IntPtr.Zero || Native.GetAncestor(h, 2) != h) throw new AxonError("invalid_window", "Choose a top-level application window from apps.", null);
             string want = Str(Get(a, "state"));
             if (want != "minimize" && want != "maximize" && want != "restore") throw new AxonError("bad_arguments", "state must be minimize, maximize or restore.", null);
-            if (Native.IsHungAppWindow(h)) throw new AxonError("window_unresponsive", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
+            if (Native.IsHungAppWindow(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
             uint style = unchecked((uint)Native.GetWindowLongW(h, -16));
             // Only a window the user could not maximise either is refused:
             // neither a maximise box (WS_MAXIMIZEBOX) nor a sizing border (WS_THICKFRAME).

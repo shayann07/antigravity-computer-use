@@ -61,3 +61,12 @@ test('a minimise the window did not take is reported as unverified',async()=>{
   assert.equal(out.verification_required,true);
  }finally{try{fs.unlinkSync(r.guardFile);}catch{}}
 });
+
+test('a fixed-size window gets a keep-size step, not diagnostics',async()=>{
+ const {recoveryAdvice}=await import('../server/recovery.mjs');const {RECOVERY_GUIDE}=await import('../server/recovery-guide.mjs');
+ for(const code of ['window_not_maximizable','window_not_resizable']){
+  const advice=recoveryAdvice({error:{code}});
+  assert.equal(advice.next_action,'keep_window_size',code);assert.equal(advice.replay_allowed,false);
+ }
+ assert.equal(RECOVERY_GUIDE.keep_window_size.actor,'agent');
+});

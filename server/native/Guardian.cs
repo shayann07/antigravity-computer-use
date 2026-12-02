@@ -40,14 +40,64 @@ namespace Axon {
         // grant. A frame whose app cannot be found (a minimised app can move
         // its CoreWindow out) keeps the frame host's identity, which policy
         // blocks, so it is refused rather than guessed.
+        // A minimised frame's CoreWindow becomes a top-level window of the app's
+        // own process. It is linked back by the package identity (AppUserModelID)
+        // the frame carries and the process holds; an unpackaged process cannot
+        // claim one. Exactly one such process is required, never a title match.
         internal static int WindowProcess(IntPtr hwnd) {
             int pid; GetWindowThreadProcessId(hwnd, out pid);
             StringBuilder cls = new StringBuilder(64); Native.GetClassName(hwnd, cls, cls.Capacity);
             if (cls.ToString() != "ApplicationFrameWindow") return pid;
             IntPtr core = FindWindowEx(hwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
-            if (core == IntPtr.Zero) return pid;
+            if (core == IntPtr.Zero) return DetachedCoreProcess(hwnd, pid);
             int hosted; GetWindowThreadProcessId(core, out hosted);
             return hosted > 0 ? hosted : pid;
+        }
+        delegate bool TopProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumWindows(TopProc cb, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+        [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant v);
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore { int GetCount(out uint c); int GetAt(uint i, out PropKey k); int GetValue(ref PropKey k, out PropVariant v); int SetValue(ref PropKey k, ref PropVariant v); int Commit(); }
+        [StructLayout(LayoutKind.Sequential)] struct PropKey { public Guid fmtid; public uint pid; }
+        [StructLayout(LayoutKind.Sequential)] struct PropVariant { public ushort vt; ushort r1, r2, r3; public IntPtr p; IntPtr p2; }
+        static string WindowAppId(IntPtr hwnd) {
+            try {
+                Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"); IPropertyStore store;
+                if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) != 0 || store == null) return null;
+                try {
+                    PropKey key = new PropKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; PropVariant v;
+                    if (store.GetValue(ref key, out v) != 0) return null;
+                    try { return v.vt == 31 && v.p != IntPtr.Zero ? Marshal.PtrToStringUni(v.p) : null; } finally { PropVariantClear(ref v); }
+                } finally { Marshal.ReleaseComObject(store); }
+            } catch { return null; }
+        }
+        static string ProcessAppId(int pid) {
+            IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return null;
+            try { uint n = 512; StringBuilder s = new StringBuilder(512); return GetApplicationUserModelId(h, ref n, s) == 0 ? s.ToString() : null; }
+            finally { CloseHandle(h); }
+        }
+        static int DetachedCoreProcess(IntPtr frame, int hostPid) {
+            string appId = WindowAppId(frame);
+            if (string.IsNullOrEmpty(appId)) return hostPid;
+            HashSet<int> owners = new HashSet<int>();
+            try {
+                EnumWindows(delegate(IntPtr h, IntPtr l) {
+                    StringBuilder c = new StringBuilder(64); GetClassNameW(h, c, c.Capacity);
+                    if (c.ToString() != "Windows.UI.Core.CoreWindow") return true;
+                    int owner; GetWindowThreadProcessId(h, out owner);
+                    if (owner > 0 && owner != hostPid && !owners.Contains(owner) && string.Equals(ProcessAppId(owner), appId, StringComparison.OrdinalIgnoreCase)) owners.Add(owner);
+                    return true;
+                }, IntPtr.Zero);
+            } catch { return hostPid; }
+            if (owners.Count != 1) return hostPid;
+            foreach (int owner in owners) return owner;
+            return hostPid;
         }
         internal static Dictionary<string, object> Identity(long hwnd) {
             int pid = WindowProcess(new IntPtr(hwnd));
