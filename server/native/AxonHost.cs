@@ -2460,7 +2460,8 @@ namespace Axon
             {
                 string after = ReadElementText(el);
                 if (ConfirmsTextEdit(before, after, expected)) return true;
-                if (after == null || timer.ElapsedMilliseconds >= 750) break;
+                // Chromium publishes contenteditable text to UI Automation late.
+                if (after == null || timer.ElapsedMilliseconds >= 1500) break;
                 System.Threading.Thread.Sleep(50);
             }
             throw new AxonError("input_outcome_unknown", "The target field did not confirm the submitted text.",
@@ -3738,6 +3739,11 @@ namespace Axon
                 }
                 delay();
             }
+            // Chromium editors (contenteditable boxes) often accept SetValue and
+            // ignore it. Still unknown, since a late apply cannot be ruled out,
+            // but say the field kept its old text so the agent has a safe path.
+            if (before != null && after == before)
+                throw new AxonError("input_outcome_unknown", "The field still shows its earlier text after the write; this control probably ignores set_value.", "Observe the field. If it still shows the earlier text, click it and enter the text once with type or a paste; do not repeat set_value.");
             throw new AxonError("input_outcome_unknown", "The field provider did not confirm the value after dispatch.", "Observe the field before continuing. Do not automatically repeat the write or type a fallback.");
         }
 
