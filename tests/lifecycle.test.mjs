@@ -324,3 +324,20 @@ test('recovered End under an earlier controller\'s orphan Stop settles both only
   assert.equal(readStopLatch(latch).value,'stopped');assert(!readStopLatch(latch).unconfirmed);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('shutdown after a human Esc closes the controls without a second Stop; an unconfirmed Stop is still retried',async()=>{
+ const make=()=>{
+  const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};
+  guardian.request=async()=>({state:'active',controls_visible:true});guardian.closes=[];guardian.close=async o=>{guardian.closes.push(o);};
+  Object.defineProperty(guardian,'requiresStopAcknowledgement',{get:()=>true});
+  guardian.acks=0;guardian.stopAcknowledged=async()=>{guardian.acks++;throw Object.assign(Error('No original native controls can acknowledge Stop.'),{code:'guardian_stop_unconfirmed'});};
+  const driver={aborts:0,async abort(){this.aborts++;},info:{pid:999},inputMayBeHeld:false};
+  return new Runtime({guardian,driver,sessions:{register(){},close(){}}});
+ };
+ const r=make();await r.ready();r.state='active';r.guardian.emit('state','stopped','escape');
+ assert.equal(r.status().task_open,true);
+ await r.close();
+ assert.equal(r.guardian.acks,0,'a confirmed human Stop is not repeated');
+ assert.deepEqual(r.guardian.closes,[{normal:false}]);assert.ok(r.driver.aborts>=1);
+ const u=make();await u.ready();u.state='stopped';u.lastControlReason='guardian_stop_unconfirmed';
+ await assert.rejects(u.close());assert.equal(u.guardian.acks,1,'an unconfirmed Stop is attempted again');assert.deepEqual(u.guardian.closes,[]);
+});

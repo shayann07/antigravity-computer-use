@@ -231,7 +231,9 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
     idleReleased=true;busy=true;
     Promise.resolve().then(()=>runtime.finish({preserveTask:true})).catch(()=>runtime.stop()).catch(()=>{}).finally(()=>{busy=false;});
   },idleCheckMs);expiry.unref();
-  const onSignal=()=>shutdown().catch(()=>{});
+  // A failed shutdown is reported, never swallowed: the once-listener is spent,
+  // so a silent failure made the first SIGTERM look ignored.
+  const onSignal=()=>shutdown().catch(error=>{try{process.stderr.write(`Desktop service shutdown failed: ${error?.code||'error'}: ${error?.message||error}\n`);}catch{}});
   process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
   server.once('close',()=>{process.removeListener('SIGTERM',onSignal);process.removeListener('SIGINT',onSignal);});
   return {shutdown,server,file,ownership,status:()=>({...runtime.status(),listener_idle_policy:idlePolicy,controller_ownership_lost:ownershipLost})};
