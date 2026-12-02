@@ -679,7 +679,7 @@ func macContractTest() throws {
     do { _ = try MacFenceState("active|tier|1000||2000|0|%%%"); throw AxonError("contract_test_failed", "Malformed access tier state accepted.") }
     catch let error as AxonError { if error.code == "contract_test_failed" { throw error } }
     for (op, args) in [("click", [:]), ("click", ["button": "left"]), ("click", ["modifiers": [String]()]), ("click", ["button": NSNull()]),
-                       ("move", [:]), ("scroll", [:]), ("focus", [:]), ("fit_window", [:]), ("resize_window", [:])] as [(String, [String: Any])] {
+                       ("move", [:]), ("scroll", [:]), ("focus", [:]), ("fit_window", [:]), ("resize_window", [:]), ("window_state", [:])] as [(String, [String: Any])] {
         guard MacTier.clickAllows(op, args) else { throw AxonError("contract_test_failed", "Click tier refused \(op).") }
     }
     for (op, args) in [("click", ["button": "right"]), ("click", ["button": "middle"]), ("click", ["modifiers": ["cmd"]]), ("click", ["modifiers": "shift"]),
@@ -1286,6 +1286,30 @@ func macPaste(_ args: [String: Any]) throws -> [String: Any] {
     do { try macChord(9, .maskCommand); Thread.sleep(forTimeInterval: 0.12) }
     catch { _ = try? restore(); throw error }
     return ["method": "clipboard_paste", "clipboard_restored": try restore(), "verification_required": true]
+}
+
+// Minimise or restore through the window's own AXMinimized attribute, so a
+// custom title bar makes no difference. Maximise is refused for now: the zoom
+// button can enter full screen, which this runtime never controls.
+func macWindowState(_ args: [String: Any]) throws -> [String: Any] {
+    let want = str(args["state"]) ?? ""
+    guard ["minimize", "maximize", "restore"].contains(want) else { throw AxonError("bad_arguments", "state must be minimize, maximize or restore.") }
+    if want == "maximize" { throw AxonError("unsupported_action", "Maximise is not available on macOS yet. Use fit_window to fill the screen; nothing was changed.") }
+    let (window, pid, title, _) = try resolveWindow(args)
+    let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
+    if state.fullscreen { throw AxonError("window_fullscreen", state.errorMessage ?? "Exit macOS full-screen mode yourself first. No Space was switched.") }
+    if state.otherDesktop && !state.minimized { throw AxonError("other_desktop", state.errorMessage ?? "Bring the window onto the current Space yourself first. No Space was switched.") }
+    let before = state.minimized ? "minimized" : "normal", target = want == "minimize" ? "minimized" : "normal"
+    if before != target || (want == "restore" && state.hidden) {
+        try MacFence.dispatched()
+        if want == "restore" && state.hidden { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
+        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, (want == "minimize" ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline && ((axBool(window, kAXMinimizedAttribute as String) ?? false) != (want == "minimize")) { Thread.sleep(forTimeInterval: 0.03) }
+        Thread.sleep(forTimeInterval: 0.12)
+    }
+    let after = (axBool(window, kAXMinimizedAttribute as String) ?? false) ? "minimized" : "normal"
+    return ["state_before": before, "state": after, "requested": target, "matched": after == target]
 }
 
 func macFitWindow(_ args: [String: Any]) throws -> [String: Any] {

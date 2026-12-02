@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "e4d474a9a4d9d440e16ed17f4de3a0be20c277d845b200be581d0c0b351bb16a",
+      "local_sha256": "7bcef57af4a44e676f785fa894ed80248a5b89d910bdff38366be5634cdcf5ad",
       "modified": true
     },
     {
@@ -30,7 +30,7 @@
     {
       "path": "server/policy.mjs",
       "upstream_sha256": "673a749426c458b254d991d7f6fc75e7e5415f32b64e05011476a90803d7001b",
-      "local_sha256": "e41ae86b32a50f96a9a97f439bae16546935cad88fcea3e429774c5610571260",
+      "local_sha256": "daa3fbb186810d52fc7e3680d9297b3a3c193b7ab82d5c4b04add48b3fdad21d",
       "modified": true
     },
     {
@@ -60,13 +60,13 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "2c13769681f6acad2fc86d4e598f23878a6bb7ad23416e1ac2a9f27447eac05e",
+      "local_sha256": "d6e96ab8e49f95b20d5f49116461e3af54f50b7031483e1cf6337764568b3372",
       "modified": true
     },
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "c93291cf77009bc98ce88c08a6b4236d92b7fbfc598335eb3d581ff4fc38da25",
+      "local_sha256": "df1ca19a17b3b32f08816e7e420cfffa7e8a55c3eb8207c4075a892ff8969f7e",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "c6ce9dc56d464f1ac2cdba4ecc4a54d6c52e7cd864431090499ecfcf62203e9d"
+      "sha256": "6ae41b5f75f53d4c798ccd40f292e3f62dac248de7cde14dbd57ad21fb11cf18"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "fe8ccbe0b5517cf47504b81e575109b7cbe06ec1a38dc29b384815ace38ee6b3"
+      "sha256": "2fadb74e66cd9be5dd859a220a577b349e8c4f960840696be7d8eea1e9924f05"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "eda18da6091f582f5f3bbeee9c710d2eb5c01916303bc1056aca4f4080715bdd"
+      "sha256": "fb0a61878bd95a02a624e1b591f345380c9e2bfbc0f4618814423dd4facef17e"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -580,7 +580,7 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "e1783803395397416ba9d8964002726ef3163a96a43506bdd2294f4c3d5a3175"
+      "sha256": "4e0da7373f8da5127d9fc8ae9c69d58b5d2017ffb3b6b2b906b194957fffb2d6"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "2b98e724b766ba227163736559dde54e33126bcb5222449eecf599e33ff7ab5f"
+      "sha256": "09968c9ec08a211825637dfba2536d1796cd39db9126904e2f96a789bfe27850"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",

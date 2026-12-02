@@ -20,7 +20,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -757,7 +757,9 @@ export class Runtime {
     // Per-app access tier, enforced against the target before any input.
     if(w){const refusal=accessRefusal(accessTier(w,Runtime.prototype.callerPolicy.call(this)),op,args);if(refusal)throw Object.assign(Error(refusal.message),{code:refusal.code,tier:accessTier(w,Runtime.prototype.callerPolicy.call(this))});}
     if(op==='resize_window'&&process.platform==='darwin')fail('unsupported_action','resize_window is not available on macOS yet. No window was changed.');
-    if(op==='focus'||op==='fit_window'||op==='resize_window'){
+    if(op==='window_state'&&!['minimize','maximize','restore'].includes(args.state))fail('bad_arguments','state must be minimize, maximize or restore. No window was changed.');
+    if(op==='window_state'&&args.state==='maximize'&&process.platform==='darwin')fail('unsupported_action','Maximise is not available on macOS yet. Use fit_window to fill the screen; no window was changed.');
+    if(op==='focus'||op==='fit_window'||op==='resize_window'||op==='window_state'){
       if(w?.fullscreen)throw Object.assign(Error('Bring the approved window out of macOS full-screen mode yourself before focusing or fitting it. No Space switch was performed.'),{code:'window_fullscreen',recovery_attempts_remaining:0});
       if(w?.other_desktop)throw Object.assign(Error('Bring the approved window to the current virtual desktop before fitting or focusing it. No desktop switch was performed.'),{code:'other_desktop',recovery_attempts_remaining:0});
       const failures=(this.windowFailures??=new Map());
@@ -766,7 +768,7 @@ export class Runtime {
         if(prior.recoveryTried)throw Object.assign(Error(`Bounded recovery attempt already used for this window (${prior.code}). Wait for human recovery instead of polling repeatedly.`),{code:prior.code,repeated_failure:true,recovery_attempts_remaining:0});
         prior.recoveryTried=true;prior.recoveryCleared=true;
       }
-      if(op==='fit_window'||op==='resize_window')this.frames.clear();
+      if(op==='fit_window'||op==='resize_window'||op==='window_state')this.frames.clear();
     }
     const generation=this.generation;let observed=null;
     const payload={...args,...this.stamp(),mode:'take',__risk:args.risk==='routine'?'routine':'sensitive'};
@@ -774,7 +776,7 @@ export class Runtime {
     delete payload.risk;delete payload.reason;delete payload.observation_id;delete payload.observe;
     if(w){
       payload.hwnd=Number(w.hwnd);payload.__pid=w.pid;payload.__started=w.started;
-      if(!['focus','fit_window','resize_window','close_window'].includes(op)){
+      if(!['focus','fit_window','resize_window','window_state','close_window'].includes(op)){
         const f=requireObservation(this.frames,args.observation_id,w.hwnd);observed=f;
         if(f.workerEpoch!==this.driver.epoch)fail('stale_observation','The native worker restarted. Observe again; old element indexes cannot be reused.');
         payload.__worker_epoch=f.workerEpoch;
@@ -878,6 +880,8 @@ export class Runtime {
       this.check();
       if(generation!==this.generation)fail('control_changed','Control changed during execution. Inspect the result; do not replay this action.');
       if(op==='close_window')return {result,input_completed:true,verification_required:true,refresh_apps:true};
+      // A minimised window cannot be observed; say what happened and what next.
+      if(op==='window_state'&&result?.state==='minimized'){this.windowFailures?.delete(Number(w.hwnd));return {result,input_completed:true,verification_required:result.matched!==true,next_action:'restore_before_observing',timing_ms:{before_input:Math.round((tInput??performance.now())-t0)}};}
       // A contact sheet is view-only; it travels beside the result, never as a frame.
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
       // A timed key burst already spent its own time on screen; settle only

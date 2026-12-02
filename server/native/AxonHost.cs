@@ -676,6 +676,7 @@ namespace Axon
                 case "focus": return OpFocus(a);
                 case "fit_window": return OpFitWindow(a);
                 case "resize_window": return OpResizeWindow(a);
+                case "window_state": return OpWindowState(a);
                 case "close_window": return OpCloseWindow(a);
                 case "wait_for": return OpWaitFor(a);
                 case "screenshot": return OpScreenshot(a);
@@ -4266,6 +4267,40 @@ namespace Axon
             return new Dictionary<string,object>{{"before",new int[]{before.Left,before.Top,before.Right-before.Left,before.Bottom-before.Top}},{"rect",new int[]{actual.X,actual.Y,actual.Width,actual.Height}},{"work_area",new int[]{work.X,work.Y,work.Width,work.Height}},{"fully_visible",work.Contains(actual)},{"fresh_observation_required",true},{"hint",work.Contains(actual)?"Inspect the new layout before acting.":"The app may enforce a minimum size larger than this display. Use accessible controls or an app-supported layout; do not click an unreachable point."}};
         }
 
+        [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int command);
+
+        // Minimise, maximise or restore a top-level window with the system's own
+        // window command, so a custom-drawn title bar makes no difference. The
+        // asynchronous call cannot block on a hung target; the state reached is
+        // read back and reported, never assumed.
+        static object OpWindowState(Dictionary<string, object> a)
+        {
+            IntPtr h = HwndArg(a);
+            if (h == IntPtr.Zero || Native.GetAncestor(h, 2) != h) throw new AxonError("invalid_window", "Choose a top-level application window from apps.", null);
+            string want = Str(Get(a, "state"));
+            if (want != "minimize" && want != "maximize" && want != "restore") throw new AxonError("bad_arguments", "state must be minimize, maximize or restore.", null);
+            if (Native.IsHungAppWindow(h)) throw new AxonError("window_unresponsive", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
+            uint style = unchecked((uint)Native.GetWindowLongW(h, -16));
+            // Only a window the user could not maximise either is refused:
+            // neither a maximise box (WS_MAXIMIZEBOX) nor a sizing border (WS_THICKFRAME).
+            if (want == "maximize" && (style & 0x00010000) == 0 && (style & 0x00040000) == 0)
+                throw new AxonError("window_not_maximizable", "This window has a fixed size, so it was not maximised.", "Use fit_window or leave its size as it is. Nothing was changed.");
+            Func<string> current = () => Native.IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "normal";
+            string before = current(), target = want == "minimize" ? "minimized" : want == "maximize" ? "maximized" : "normal";
+            ControlFence.Check();
+            if (before != target)
+            {
+                if (!ShowWindowAsync(h, want == "minimize" ? 6 : want == "maximize" ? 3 : 9)) { if (!Native.IsWindow(h)) throw new AxonError("window_gone", "The selected window closed.", null); }
+                var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+                while (current() != target && DateTime.UtcNow < deadline) { System.Threading.Thread.Sleep(30); if (!Native.IsWindow(h)) throw new AxonError("window_gone", "The window closed while changing state.", null); }
+                // Let the window finish drawing before the follow-up observation.
+                System.Threading.Thread.Sleep(120);
+            }
+            ControlFence.Check();
+            string after = current();
+            return new Dictionary<string, object> { { "state_before", before }, { "state", after }, { "requested", target }, { "matched", after == target } };
+        }
+
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Native.RECT r);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
@@ -5400,7 +5435,7 @@ namespace Axon
             switch (op)
             {
                 case "move": case "click": case "type": case "set_value": case "key": case "scroll":
-                case "focus": case "fit_window": case "resize_window": case "close_window": case "drag": case "paste":
+                case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }
             return false;
