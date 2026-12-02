@@ -13,7 +13,7 @@ function runtime(reply){
  const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};guardian.request=async()=>({ok:true});
  const calls=[];const driver={epoch:1,info:{pid:9},async call(op,payload){calls.push({op,payload});return {result:reply(op,payload,calls)};}};
  const r=new Runtime({guardian,driver,sessions:{register(){},close(){},async withInput(_o,_t,run){return run();}}});
- r.grant=async()=>({pid:20,started:1,path:'/Applications/Calculator.app',rect:[0,0,800,600]});r.check=()=>{};r.stamp=()=>({});
+ r.grant=async()=>({pid:20,started:1,path:'/Applications/Calculator.app',rect:[0,0,800,600]});r.check=()=>{};r.stamp=()=>({__session:'s'});
  return {r,calls,guardian};
 }
 
@@ -40,6 +40,8 @@ test('macOS burst asks the native host for one contact sheet',()=>onPlatform('da
  const out=await r.burst({hwnd:5,frames:2,interval_ms:50,reason:'check a fade'});
  assert.deepEqual(calls.map(c=>c.op),['screenshot','screenshot','compose_sheet']);
  assert.equal(out.sheet.view_only,true);
+ // The macOS fence refuses any op without the session stamp, so the sheet carries it.
+ assert.equal(calls.at(-1).payload.__session,'s');
 }));
 
 test('the macOS host implements luma, compose_sheet and zoom with the Windows contract',()=>{

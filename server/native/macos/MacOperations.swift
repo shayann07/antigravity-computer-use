@@ -1605,7 +1605,7 @@ func macCapture(_ args: [String: Any]) throws -> [String: Any] {
     // points and the reply says zoom.
     if let zoom = macFractions(args["zoom"]) {
         guard zoom.count == 4, zoom[2] > 0 else { throw AxonError("bad_arguments", "zoom takes x, y, width and height. No picture was taken.") }
-        let shot = try macWindowImage(args, pixelWidth: min(4096, Int((Double(maxWidth) / zoom[2]).rounded(.up))), upscale: 2)
+        let shot = try macWindowImage(args, pixelWidth: Int(min(4096.0, (Double(maxWidth) / zoom[2]).rounded(.up))), upscale: 2)
         let image = try macScaled(macCrop(shot.image, zoom), maxWidth: maxWidth)
         let r = shot.rect
         let source = [r[0] + Int((zoom[0] * Double(r[2])).rounded(.down)), r[1] + Int((zoom[1] * Double(r[3])).rounded(.down)),

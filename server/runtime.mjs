@@ -915,7 +915,7 @@ export class Runtime {
     }finally{this.guardian.send({op:'capture_end'});}
     // One labelled contact sheet, so a single viewed image shows the motion.
     let sheet;
-    if(args.sheet!==false&&['win32','darwin'].includes(process.platform)){try{sheet=(await this.driver.call('compose_sheet',{images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
+    if(args.sheet!==false&&['win32','darwin'].includes(process.platform)){try{sheet=(await this.driver.call('compose_sheet',{...this.stamp(),images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
     return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames,...(sheet?{sheet}:{})};
   }
   zoomFractions(handle,zoom){
