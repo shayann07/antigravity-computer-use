@@ -214,7 +214,7 @@ final class MacGuardian: NSObject {
     // Set while a previous task's input cleanup is unverified: the bar is
     // visible and Stop works, but clear_stop, resume and activation refuse.
     // Starts locked when the runtime recovered an unverified prior task.
-    var rearmLocked = ProcessInfo.processInfo.environment["AGCU_REARM_LOCKED"] == "1"
+    var recoveryLocked = ProcessInfo.processInfo.environment["AGCU_RECOVERY_LOCKED"] == "1"
     let hostManaged = ProcessInfo.processInfo.environment["AGCU_PERMISSION_MODE"] == "host-managed"
     func run() throws -> Never {
         _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
@@ -310,7 +310,7 @@ final class MacGuardian: NSObject {
     func clearStop() -> [String: Any] {
         var cleared = false, why: String?
         if state != "stopped" { cleared = state == "idle"; if !cleared { why = "not_stopped" } }
-        else if rearmLocked { why = "recovered_cleanup_unverified" }
+        else if recoveryLocked { why = "recovered_cleanup_unverified" }
         else if !macWaitForWorkers() || !MacInputLedger.recover() { why = "input_cleanup_unverified" }
         else {
             // The watchdog ignores Esc while the fence reads stopped, but any
@@ -384,12 +384,12 @@ final class MacGuardian: NSObject {
                 reply(["controls_visible": visuals.visible, "cursor": state == "active", "takeover_mode": "manual", "material_backend": "ink_surface",
                        "record_visuals": visuals.recordVisuals, "line1": visuals.barView?.model.line1 ?? "", "line2": visuals.barView?.model.line2 ?? "",
                        "dock": visuals.dock, "glow_level": visuals.windowGlow.level.rawValue])
-            case "show_controls": rearmLocked = (message["rearm_locked"] as? Bool) ?? false; visuals.ended = false; visuals.show(state); controlsUntil = .distantFuture; reply(["controls_visible": visuals.visible, "rearm_locked": rearmLocked, "material_backend": "ink_surface"])
+            case "show_controls": recoveryLocked = (message["recovery_locked"] as? Bool) ?? false; visuals.ended = false; visuals.show(state); controlsUntil = .distantFuture; reply(["controls_visible": visuals.visible, "recovery_locked": recoveryLocked, "material_backend": "ink_surface"])
             case "dismiss_controls": if ["active", "paused"].contains(state) { stop("dismiss") }; visuals.hide(); reply(["controls_visible": false])
             case "attach": reply(["registered": true]) // worker self-registers before reporting ready
             case "remember_foreground": rememberFront()
             case "activate":
-                guard !rearmLocked, state != "stopped", state != "paused", MacInputLedger.recover() else { reply(["allowed": false]); return }
+                guard !recoveryLocked, state != "stopped", state != "paused", MacInputLedger.recover() else { reply(["allowed": false]); return }
                 try ensureWatchdog(); let nextToken = str(message["token"]) ?? "", requested = Int64(str(message["deadline"]) ?? "0") ?? 0
                 let nextBoot = MacDeadline.create(requested: requested, wallNow: MacFenceState.now, bootNow: MacDeadline.now, maximumMs: MacContract.value["session_ms"] as? Int ?? 600_000)
                 guard !nextToken.isEmpty, nextBoot > 0 else { reply(["allowed": false]); return }

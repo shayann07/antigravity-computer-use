@@ -252,7 +252,7 @@ export class Runtime {
     // macOS: the controller's own start time, so recovery can tell a reused
     // controller pid apart from this process (recovery.mjs macStopSettles).
     if(!driver&&!guardian&&process.platform==='darwin')try{writeMacControllerMarker(this.guardFile);}catch{}
-    const env={AGCU_GUARD_FILE:this.guardFile,AGCU_CONTRACT_FILE:fileURLToPath(new URL('./control-contract.json',import.meta.url)),AGCU_STOP_LATCH:this.latchFile||'',AGCU_PARENT_PID:String(process.pid),AGCU_REARM_LOCKED:priorTask?'1':'0',AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual',AGCU_REAL_CURSOR:'1',CU_OVERLAY:'off',CU_PRESENCE:'off',CU_MODE:'take'};
+    const env={AGCU_GUARD_FILE:this.guardFile,AGCU_CONTRACT_FILE:fileURLToPath(new URL('./control-contract.json',import.meta.url)),AGCU_STOP_LATCH:this.latchFile||'',AGCU_PARENT_PID:String(process.pid),AGCU_RECOVERY_LOCKED:priorTask?'1':'0',AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual',AGCU_REAL_CURSOR:'1',CU_OVERLAY:'off',CU_PRESENCE:'off',CU_MODE:'take'};
     this.driver=driver||new Driver({env,onEvent:event=>{if(event.event==='input_cleanup_failed')this.stop().catch(()=>{});}});this.guardian=guardian||new Guardian(env);
     this.sessions=sessions||new Sessions({sessionId:randomUUID(),onInputLeaseLost:()=>this.stop().catch(()=>{})});this.sessions.register();
     this.grants=new Map();this.frames=new Map();this.generation=0;this.state='idle';this.token='';this.taskOpen=priorTask;this.recoveredTask=priorTask;this.priorGuard=priorTask?prior.guard:null;this.priorChildren=priorTask?prior.children:null;this.priorDispatched=priorTask?prior.dispatched:null;this.priorWatchdogsComplete=priorTask?prior.watchdogs_complete:null;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;this.remaining=contract.action_budget;
@@ -268,7 +268,7 @@ export class Runtime {
       if(s==='stopped'&&HUMAN_STOP_REASONS.has(reason))this.humanStop={reason,at:Date.now()};
       const previousState=this.state;
       // A delayed idle/active notification must never undo an emergency Stop.
-      // Native human re-arm is acknowledged separately by the resume event.
+      // A human Resume from Pause is acknowledged separately by the resume event.
       if(previousState==='stopped'&&s!=='stopped')return;
       // A late, uncorrelated stopped event cannot prove that the Stop we just
       // attempted reached the native guardian. Preserve the uncertain state.
@@ -337,12 +337,12 @@ export class Runtime {
   }
   async showControls(){
     if(this.recoveredTask){
-      // Show the bar so the human always has Stop, but with re-arm, resume and
+      // Show the bar so the human always has Stop, but with resume and
       // activation locked: this process's empty ledger proves nothing about
       // the previous one. A guardian that does not confirm the lock is hidden.
-      const result=await this.guardian.request({op:'show_controls',rearm_locked:true});
-      if(result.rearm_locked!==true){try{await this.guardian.request({op:'dismiss_controls'});}catch{}fail('recovered_cleanup_unverified','Local controls could not lock re-arm, so they were not shown. Verify the previous task\'s input cleanup first.');}
-      return {...result,rearm_locked:true};
+      const result=await this.guardian.request({op:'show_controls',recovery_locked:true});
+      if(result.recovery_locked!==true){try{await this.guardian.request({op:'dismiss_controls'});}catch{}fail('recovered_cleanup_unverified','Local controls could not lock re-arm, so they were not shown. Verify the previous task\'s input cleanup first.');}
+      return {...result,recovery_locked:true};
     }
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Native Stop delivery is unconfirmed. Inspect diagnostics and input cleanup before showing controls; do not replay.');
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))fail(this.lastControlReason,'Control storage failed. Inspect private storage before showing controls.');
@@ -424,7 +424,7 @@ export class Runtime {
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&this.driver?.inputMayBeHeld===true)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_input_cleanup',replay_allowed:false,error:{code:'input_cleanup_failed',message:'Input cleanup and native Stop delivery are unconfirmed. Inspect diagnostics; do not restart or replay.'}};
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_stop_persistence_without_restart',replay_allowed:false,error:{code:this.lastControlReason,message:'Control is stopped because native control storage failed. Inspect private storage; do not restart or send input.'}};
     // A replacement process cannot use its own empty ledger as evidence that
-    // the previous process released input. Do not lead the agent toward re-arm
+    // the previous process released input. Do not lead the agent toward a new task
     // or start a new guardian before the recovered task has passed cleanup.
     if(this.recoveredTask&&this.taskFile){
       // Read-only: a leftover that provably never sent input can be ended once.
@@ -509,7 +509,7 @@ export class Runtime {
     const latch=this.latchFile?readStopLatch(this.latchFile):null;
     if(latch?.unconfirmed){this.lastControlReason='guardian_stop_unconfirmed';return refuse('guardian_stop_unconfirmed','inspect_input_cleanup','Stop delivery is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.');}
     if(latch?.invalid){this.lastControlReason='stop_persistence_failed';return refuse('stop_persistence_failed','inspect_stop_persistence_without_restart','The Stop marker cannot be read. Inspect private storage; do not send input.');}
-    // Cleanup proof replaces the human re-arm: the live guardian confirms its
+    // Cleanup proof, not a human step, starts the next task: the live guardian confirms its
     // workers exited and no key or button is held, or this process proves its
     // own recorded actors exited. A Stop that never dispatched needs neither.
     if(this.guardian?.proc&&this.guardian.initialized&&typeof this.guardian.stopAcknowledged==='function'){

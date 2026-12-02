@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "d3319bf7cb41e9c694385f1aaaa463c86986d486658140a486aadd62afe9564a"
+      "sha256": "470e7484c280f58025091e57ba7225761e64fedc0b61687e9d8595d44115c027"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "935341e6932c4a2ffa1a77bac9ceb25cb32cfb3c8a7154c94e073ce77784d140"
+      "sha256": "cf25d39631efeda6b4a272102f28522320a58652bcc27d869449b2f84dbe844b"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "e5b1f000dc9cd50958b784da945c2bc75f32c30fd4a55586e3e2a7dcfae4f8b8"
+      "sha256": "2192d1652afa0cbb63ca12abfdb384fe93e9a35e2ba4341081e1b5d2588f074a"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -324,7 +324,7 @@
     },
     {
       "path": "tests/desktop-service.test.mjs",
-      "sha256": "19e1d4a7b9d39ee3ee59007722714a9345af1c33db814d1f67e0c17eaffaeef6"
+      "sha256": "406f501ddfb0758b8649bac470d00ef6bf6c9dc97f9aa6a69e9f7b9dd9e0c4b0"
     },
     {
       "path": "tests/installed-direct-smoke.mjs",
@@ -584,7 +584,7 @@
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "33a9d330f153c37a874c2220f6c799a80e3f811b594eb1fd18758a82ee317dc0"
+      "sha256": "348cf1d22aa224c8bb3908187e46d56ba5c61a9fa86b50817059709b91daa51c"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
@@ -672,7 +672,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "a770e93c6fc5b0d6253b38fcc5631b49c6df73cebdb25cd53fd51d8618876345"
+      "sha256": "4909d667111d6a2911d4597d8c062715d2ebd1ad74f80417d8b9298c676660a3"
     },
     {
       "path": "server/native/GuardCleanup.cs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "e1b7d59451cc3546f1594a6b6151a2aae71548bfa5f75e10d7ac9716e9814e91"
+      "sha256": "ecafaf3c638eee5a817efe1e3adcc2055431486ed7045c320ae063fb703dfe69"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

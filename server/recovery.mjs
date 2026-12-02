@@ -1,5 +1,5 @@
 // Recovery guidance, bounded evidence inspection and monotonic Stop persistence.
-// These helpers never replay input, clear Stop or perform human re-arm.
+// These helpers never replay input or clear Stop.
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
 import {writeAtomicText} from './atomic-json.mjs';
 
@@ -76,7 +76,7 @@ export function persistStopLatch(file,{unconfirmed=false,nonce,io=fs}={}){
  return saved;
 }
 // Internal settlement after a validated current-process receipt and independent
-// driver cleanup. The primary Stop remains; this never re-arms control.
+// driver cleanup. The primary Stop remains; this never restores control.
 export function settleFreshStopLatch(file,nonce,rootIdentity,{io=fs}={}){
  if(!path.isAbsolute(file)||typeof nonce!=='string'||nonce.length!==32||!/^[a-f0-9]{32}$/.test(nonce))throw Error('Invalid Stop settlement');
  const directory=path.dirname(file),pendingFile=file+'.unconfirmed',value='unconfirmed:'+nonce;
@@ -130,7 +130,7 @@ export function currentStopNonce(file,guard){
  return null;
 }
 // Requires native old-actor/ledger verification again at this boundary. It
-// settles only uncertainty, retaining ordinary Stop for local human re-arm.
+// settles only uncertainty, retaining an ordinary Stop that the next ready clears after cleanup proof.
 export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,allowActive=false}={}){
  const directory=path.dirname(file);
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,fs));
@@ -180,7 +180,7 @@ export function readRecoveryFile(file,limit,io=fs){
 // is accepted only when every actor the old task recorded is gone and the
 // ledger is a plain, single-link, readable file holding the empty ledger, which
 // is the evidence the Windows guardian relies on (no held input, all workers
-// exited). Settling still only writes an ordinary "stopped" for a human re-arm;
+// exited). Settling still only writes an ordinary "stopped", which the next ready clears after cleanup proof;
 // it never resumes the old task or lets a queued action run.
 //
 // "Gone" for an actor with a recorded start time: no process at that pid, or a

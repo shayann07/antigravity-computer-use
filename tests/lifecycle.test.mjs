@@ -161,9 +161,9 @@ test('durable unconfirmed Stop remains distinct across controller restart',async
  try{assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');const ready=await r.ready();assert.equal(ready.error.code,'guardian_stop_unconfirmed');assert.equal(ready.next_action,'inspect_diagnostics');assert.equal(ready.replay_allowed,false);assert.equal(requests,0);guardian.emit('resume','idle','human_resume');assert.equal(r.state,'stopped');}
  finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
-test('explicit controls lock re-arm after an unverified restart and refuse Stop failures before starting guardian',async()=>{
+test('explicit controls lock resume after an unverified restart and refuse Stop failures before starting guardian',async()=>{
  const r=fixture();let requests=0;const ops=[];r.guardian.request=async m=>{requests++;ops.push(m);return {controls_visible:true};};
- r.recoveredTask=true;await assert.rejects(r.showControls(),e=>e.code==='recovered_cleanup_unverified');assert.deepEqual(ops.map(m=>[m.op,m.rearm_locked]),[['show_controls',true],['dismiss_controls',undefined]]);requests=0;
+ r.recoveredTask=true;await assert.rejects(r.showControls(),e=>e.code==='recovered_cleanup_unverified');assert.deepEqual(ops.map(m=>[m.op,m.recovery_locked]),[['show_controls',true],['dismiss_controls',undefined]]);requests=0;
  r.recoveredTask=false;r.state='stopped';r.lastControlReason='guardian_stop_unconfirmed';await assert.rejects(r.showControls(),e=>e.code==='guardian_stop_unconfirmed');
  r.lastControlReason='stop_persistence_failed';await assert.rejects(r.showControls(),e=>e.code==='stop_persistence_failed');
  r.lastControlReason='guard_persistence_failed';await assert.rejects(r.showControls(),e=>e.code==='guard_persistence_failed');assert.equal(requests,0);
@@ -271,13 +271,13 @@ test('Stop survives service replacement until the next ready; ordinary idle shut
   const old=await replacement.ready();assert.equal(old.ready,false);assert.equal(old.error.code,'native_latch_still_enforced');assert.equal(old.next_action,'native_update_required');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
-test('a guardian created for a recovered unverified task starts with re-arm locked',()=>{
- const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-rearm-env-')),file=path.join(dir,'task-state.json');const previous=process.env.AGCU_DATA_DIR;process.env.AGCU_DATA_DIR=dir;
+test('a guardian created for a recovered unverified task starts with resume locked',()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-recovery-lock-env-')),file=path.join(dir,'task-state.json');const previous=process.env.AGCU_DATA_DIR;process.env.AGCU_DATA_DIR=dir;
  const make=()=>new Runtime({driver:{async abort(){}},sessions:{register(){},close(){}},taskFile:file});
  try{
-  fs.writeFileSync(file,JSON.stringify({schema:1,open:false}));assert.equal(make().guardian.env.AGCU_REARM_LOCKED,'0');
+  fs.writeFileSync(file,JSON.stringify({schema:1,open:false}));assert.equal(make().guardian.env.AGCU_RECOVERY_LOCKED,'0');
   fs.writeFileSync(file,JSON.stringify({schema:1,open:true,guard:'guard-2147483647-12345678-1234-1234-1234-123456789abc.state',children:[],dispatched:false,watchdogs_complete:true}));
-  const recovered=make();assert.equal(recovered.status().recovered_task,true);assert.equal(recovered.guardian.env.AGCU_REARM_LOCKED,'1');
+  const recovered=make();assert.equal(recovered.status().recovered_task,true);assert.equal(recovered.guardian.env.AGCU_RECOVERY_LOCKED,'1');
  }finally{if(previous===undefined)delete process.env.AGCU_DATA_DIR;else process.env.AGCU_DATA_DIR=previous;fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('recovered End closes an undispatched task under an unconfirmed Stop, settles it to ordinary Stop and still refuses a live watchdog',{skip:process.platform!=='win32'},async t=>{

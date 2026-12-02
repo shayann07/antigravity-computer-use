@@ -226,7 +226,7 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
     if(state.state==='paused')return;
     if(idlePolicy==='shutdown'){shutdown().catch(()=>{});return;}
     // A local sidecar may keep its private listener, never its control grants.
-    // Preserve a human Pause/Stop; this is not an automatic Resume/re-arm.
+    // Preserve a human Pause/Stop; this is not an automatic Resume.
     if(idleReleased||state.state==='stopped')return;
     idleReleased=true;busy=true;
     Promise.resolve().then(()=>runtime.finish({preserveTask:true})).catch(()=>runtime.stop()).catch(()=>{}).finally(()=>{busy=false;});

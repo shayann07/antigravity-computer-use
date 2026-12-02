@@ -508,10 +508,10 @@ namespace Axon {
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         volatile string state = "idle"; string token = "";
         // Set while a previous task's input cleanup is unverified: the bar is
-        // visible and Stop works, but re-arm, resume and activation refuse.
+        // visible and Stop works, but resume and activation refuse.
         // Starts locked when the runtime recovered an unverified prior task, so
-        // no path that shows the bar before show_controls can offer re-arm.
-        volatile bool rearmLocked=Environment.GetEnvironmentVariable("AGCU_REARM_LOCKED")=="1";
+        // no path that shows the bar before show_controls can offer resume.
+        volatile bool recoveryLocked=Environment.GetEnvironmentVariable("AGCU_RECOVERY_LOCKED")=="1";
         readonly object stateLock=new object();
         readonly HashSet<string> grants = new HashSet<string>();
         // Granted apps whose tier is click only. Written to the guard file so
@@ -1539,9 +1539,9 @@ namespace Axon {
             File.WriteAllText(temp, state+"|"+token+"|"+deadline.ToString()+"|"+Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join("\n",grants)))+"|"+bootDeadline.ToString()+"|"+Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join("\n",clickGrants))));
             AtomicFile.Publish(temp,f);
         } }
-        void SetState(string next,string reason=null,bool updateVisibility=true,long humanRearmEpoch=-1) {
-            long capturedStop=humanRearmEpoch>=0?humanRearmEpoch:Interlocked.Read(ref stopEpoch);
-            if (state == "stopped" && next != "stopped" && humanRearmEpoch<0) return;
+        void SetState(string next,string reason=null,bool updateVisibility=true,long humanResumeEpoch=-1) {
+            long capturedStop=humanResumeEpoch>=0?humanResumeEpoch:Interlocked.Read(ref stopEpoch);
+            if (state == "stopped" && next != "stopped" && humanResumeEpoch<0) return;
             if(next=="stopped")ControlFence.LatchStop();
             if(next=="stopped"&&state!="stopped")stoppedAt=DateTime.UtcNow;
             if(next=="stopped"&&reason!=null)lastReason=reason;
@@ -1679,10 +1679,10 @@ namespace Axon {
                 Emit(new {id=id,started=body!=null});return;
             }
             if(op=="show_controls") {
-                rearmLocked=m.ContainsKey("rearm_locked")&&Convert.ToBoolean(m["rearm_locked"]);
+                recoveryLocked=m.ContainsKey("recovery_locked")&&Convert.ToBoolean(m["recovery_locked"]);
                 var context=DesktopContext.Inspect();
                 if(!(bool)context["interactive"]) {DismissControls();Emit(new {id=id,state=state,controls_visible=false,desktop_context=context,error=new {code="desktop_context_unavailable",message="Controls cannot be shown on the visible input desktop. Use the installed local launcher; no desktop was switched."}});return;}
-                ended=false;ShowControls(0);RefreshHud();Emit(new {id=id,state=state,controls_visible=BarShown,desktop_context=context,human_rearm_required=false,rearm_locked=rearmLocked});return;
+                ended=false;ShowControls(0);RefreshHud();Emit(new {id=id,state=state,controls_visible=BarShown,desktop_context=context,recovery_locked=recoveryLocked});return;
             }
             if(op=="dismiss_controls") {if(state=="active"||state=="paused")Emergency("dismiss");DismissControls();Emit(new {id=id,state=state,controls_visible=BarShown});return;}
             if(op=="activity" && state=="active") {
@@ -1726,7 +1726,7 @@ namespace Axon {
                 // unconfirmed Stop or an unreadable marker is never cleared.
                 bool cleared=false;string why=null;
                 if(state!="stopped") {cleared=state=="idle";if(!cleared)why="not_stopped";}
-                else if(rearmLocked)why="recovered_cleanup_unverified";
+                else if(recoveryLocked)why="recovered_cleanup_unverified";
                 else {
                     long epoch=Interlocked.Read(ref stopEpoch);
                     try {ControlFence.Recover();}catch {}
@@ -1783,7 +1783,7 @@ namespace Axon {
             if (op == "capture_end") { captureHidden=false;captureReturn=true;SyncVisibility();captureReturn=false;return; }
             if (op == "activate") {
                 bool accepted=false;
-                if (!rearmLocked && state != "stopped" && state != "paused" && !InputLedger.HasHeld()) {
+                if (!recoveryLocked && state != "stopped" && state != "paused" && !InputLedger.HasHeld()) {
                     string nextToken=Convert.ToString(m["token"]);long requested=Convert.ToInt64(m["deadline"]);
                     ulong nextBoot=NativeDeadline.Create(requested,DateTime.UtcNow.Ticks,NativeDeadline.GetTickCount64(),ControlContract.Number("session_ms",600000));
                     if(!String.IsNullOrEmpty(nextToken)&&nextBoot>0){token=nextToken;deadline=requested;bootDeadline=nextBoot;SetState("active");accepted=state=="active";}
