@@ -1316,6 +1316,10 @@ export class Runtime {
   }
   status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
+    // A Stop still being confirmed decides first: stop() marks the state
+    // stopped before its acknowledgement arrives, and a failure there changes
+    // the reason to an unconfirmed one, which is then retried below.
+    if(this.stopping)await this.stopping.catch(()=>{});
     const normal=this.state==='idle';
     // A Stop the native controls already confirmed (Esc, the bar, the hotkey or
     // a confirmed requested Stop) is not run again on shutdown: a second Stop

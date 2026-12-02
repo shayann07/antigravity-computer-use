@@ -341,3 +341,21 @@ test('shutdown after a human Esc closes the controls without a second Stop; an u
  const u=make();await u.ready();u.state='stopped';u.lastControlReason='guardian_stop_unconfirmed';
  await assert.rejects(u.close());assert.equal(u.guardian.acks,1,'an unconfirmed Stop is attempted again');assert.deepEqual(u.guardian.closes,[]);
 });
+test('shutdown during a Stop waits for its confirmation and retries a Stop that failed',async()=>{
+ const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};
+ guardian.request=async()=>({state:'active',controls_visible:true});guardian.closes=[];guardian.close=async o=>{guardian.closes.push(o);};
+ Object.defineProperty(guardian,'requiresStopAcknowledgement',{get:()=>true});
+ let release;const gate=new Promise(r=>release=r);guardian.acks=0;
+ guardian.stopAcknowledged=async()=>{guardian.acks++;await gate;throw Object.assign(Error('No original native controls can acknowledge Stop.'),{code:'guardian_stop_unconfirmed'});};
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-mid-stop-close-'));
+ try{
+ const r=new Runtime({guardian,driver:{async abort(){},info:{pid:999},inputMayBeHeld:false},sessions:{register(){},close(){}},latchFile:path.join(dir,'emergency.stop')});
+ await r.ready();r.state='active';
+ const stopping=r.stop().catch(e=>e);await new Promise(res=>setImmediate(res));
+ assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'requested_stop','reason is set before the acknowledgement');
+ const closing=r.close().then(()=>'closed',e=>e);await new Promise(res=>setImmediate(res));
+ assert.deepEqual(guardian.closes,[],'controls are not closed while the Stop is unconfirmed');
+ release();await stopping;const result=await closing;
+ assert.ok(guardian.acks>=2,'the failed Stop is attempted again');assert.notEqual(result,'closed');assert.deepEqual(guardian.closes,[]);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "470e7484c280f58025091e57ba7225761e64fedc0b61687e9d8595d44115c027"
+      "sha256": "9a3fd10183609fec3273b13cd6930f72ce761b621ea9d58990e9695b706fff5c"
     },
     {
       "path": "server/mcp.mjs",
@@ -672,7 +672,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "4909d667111d6a2911d4597d8c062715d2ebd1ad74f80417d8b9298c676660a3"
+      "sha256": "a9c95dfc140cc23d6ce8a2c047ab570f8f0dc524fe01a3c575c2e8dbd40c48f1"
     },
     {
       "path": "server/native/GuardCleanup.cs",
