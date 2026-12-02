@@ -405,14 +405,25 @@ export function blindTreeNote(snap) {
     return '';
   }
 
-  if (content.some(describable)) return '';
+  // The title bar (system menu and caption buttons) belongs to the window
+  // frame, which Windows describes for every window, so it is no evidence
+  // that the app itself is readable. A game or canvas window with an ordinary
+  // title bar is blind all the same.
+  const chrome = new Set();
+  for (let k = 0; k < content.length; k++) {
+    if (content[k].role !== 'TitleBar') continue;
+    chrome.add(content[k].i);
+    for (let m = k + 1; m < content.length && content[m].depth > content[k].depth; m++) chrome.add(content[m].i);
+  }
+  const body = content.filter((n) => !chrome.has(n.i));
+  if (body.some(describable)) return '';
 
-  const surface = content.find((n) => SURFACE_ROLES.has(n.role));
+  const surface = body.find((n) => SURFACE_ROLES.has(n.role));
   if (surface) {
     return `BLIND TREE: [${surface.i}] ${surface.role} is all this window has, with no name, no value and nothing to act on - the shape of a canvas, WebGL, DirectX, video or remote-desktop surface that accessibility cannot describe. `
       + `A custom control whose author never implemented accessibility looks exactly the same from here, so this cannot tell the two apart. ${SCREENSHOT}\n\n`;
   }
-  return `BLIND TREE: ${content.length === 1 ? 'the one element under this window has' : content.length ? `${content.length} elements came back and not one has` : 'nothing came back beneath the window itself, so nothing has'} `
+  return `BLIND TREE: ${body.length === 1 ? 'the one element under this window has' : body.length ? `${body.length} elements came back and not one has` : chrome.size ? 'only the title bar came back, so nothing in the window itself has' : 'nothing came back beneath the window itself, so nothing has'} `
     + `a name, a value or anything to act on - this window is either drawn without accessibility or still loading, and nothing here can say which. ${SCREENSHOT}\n\n`;
 }
 

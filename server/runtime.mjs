@@ -9,7 +9,7 @@ import {Guardian} from './guardian.mjs';
 import {Sessions} from './sessions.mjs';
 import {dataDir,ensureHost} from './build.mjs';
 import {classify,TIER,accessTier,accessRefusal,resolveCallerHost} from './policy.mjs';
-import {renderSnapshot,subtreeNodes} from './render.mjs';
+import {renderSnapshot,subtreeNodes,blindTreeNote} from './render.mjs';
 import {targetImageSize} from './upstream-utils.mjs';
 import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
@@ -720,7 +720,7 @@ export class Runtime {
       try {
         if(args.require_native_budget===true&&Number.isFinite(args.native_snapshot_deadline)&&performance.now()>=args.native_snapshot_deadline)fail('wait_observation_timeout','The wait budget expired before the screenshot could start. Inspect the app; do not replay prior input.');
         const captureBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now()))):null;
-        const needsOcr=process.platform==='darwin'&&(nodes.length<=2||rendered.includes('BLIND TREE'));
+        const needsOcr=['darwin','win32'].includes(process.platform)&&(nodes.length<=2||rendered.includes('BLIND TREE')||blindTreeNote(tree)!=='');
         image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(zoom?{zoom}:{}),...(needsOcr&&!zoom?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
       }
       catch(error){

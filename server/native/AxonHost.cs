@@ -4596,6 +4596,13 @@ namespace Axon
             }
             res["bytes"] = bytes.Length;
             res["capture"] = capture;
+            // Screen text for a blind tree, in the pixels of this image. A
+            // zoomed picture is view-only, so it never carries positions.
+            if (Bool(Get(a, "ocr"), false) && Get(a, "zoom") == null)
+            {
+                List<Dictionary<string, object>> lines = WindowsOcr.Read(bytes, 3000);
+                if (lines != null) res["screen_text"] = lines;
+            }
             res["data"] = Convert.ToBase64String(bytes);
             return res;
         }

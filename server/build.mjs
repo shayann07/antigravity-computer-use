@@ -39,6 +39,7 @@ const WIN_SOURCES = [
   path.join(HERE, 'native', 'ApprovalMemory.cs'),
   path.join(HERE, 'native', 'BarBody.cs'),
   path.join(HERE, 'native', 'FrameSheet.cs'),
+  path.join(HERE, 'native', 'WindowsOcr.cs'),
 ];
 const MAC_SOURCES = [path.join(HERE, 'native', 'AxonHost.swift'), ...['PrivateStorage.swift','MacControl.swift','MacDesign.swift','MacAccessPrompt.swift','MacGlow.swift','MacGuardian.swift','MacBar.swift','MacVisuals.swift','MacPhosphorIcons.swift','MacOperations.swift','MacCallerGate.swift'].map(name=>path.join(HERE,'native','macos',name))];
 
@@ -86,6 +87,18 @@ function findCsc() {
   ];
   for (const c of candidates) if (fs.existsSync(c)) return c;
   return null;
+}
+
+// The in-box pieces Windows OCR compiles against: the system's per-namespace
+// WinRT metadata, the Rect projection and the System.Runtime facade. Null when
+// any is missing.
+export function windowsOcrReferences() {
+  const win = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
+  const metadata = ['Foundation', 'Media', 'Graphics', 'Storage', 'Globalization'].map((n) => path.join(win, 'System32', 'WinMetadata', 'Windows.' + n + '.winmd'));
+  const bridge = path.join(win, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'System.Runtime.WindowsRuntime.dll');
+  const runtime = findGacAssembly('System.Runtime');
+  const all = [...metadata, bridge, runtime];
+  return all.every((p) => p && fs.existsSync(p)) ? all : null;
 }
 
 // UIAutomation and WindowsBase live only in the GAC on a stock Windows box -
@@ -165,6 +178,10 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
     );
   }
 
+  // Windows OCR uses only the system's own WinRT metadata. Where any piece is
+  // missing (a stripped image), the host still builds, without OCR.
+  const ocrRefs = windowsOcrReferences();
+  if (ocrRefs) refs.push(...ocrRefs);
   const stamp = computeStamp(csc, refs);
   const exe = exeFor(stamp);
 
@@ -188,6 +205,7 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
     '-platform:anycpu',
     '-out:' + temp,
     ...refs.map((r) => '-r:' + r),
+    ...(ocrRefs ? ['-define:WINRT_OCR'] : []),
     '-r:System.Web.Extensions.dll',
     '-r:System.Drawing.dll',
     '-r:System.Windows.Forms.dll',
