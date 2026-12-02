@@ -770,6 +770,21 @@ func macContractTest() throws {
     guard macStrokeHops(longStroke, steps: 12).reduce(0, +) <= macMaxStrokeHops else {
         throw AxonError("contract_test_failed", "A long stroke exceeds the hop budget.")
     }
+    // Timed key bursts: the Windows shape and limits, and no held Esc,
+    // modifier or Caps Lock. Parsing alone; nothing is pressed here.
+    let parsed = try macParseKeyBurst("w:1200, w+a:800,none:200")
+    guard parsed.count == 3, parsed[0].keys == [13], parsed[1].keys == [13, 0], parsed[2].keys.isEmpty,
+          parsed.map({ $0.ms }) == [1200, 800, 200],
+          (try macParseKeyBurst(Array(repeating: "w:1", count: 32).joined(separator: ","))).count == 32,
+          (try macParseKeyBurst("w:9999,w:5001")).count == 2 else {
+        throw AxonError("contract_test_failed", "A valid key burst was misread.")
+    }
+    for refused in ["esc:100", "escape:100", "cmd+w:100", "w+ctrl:100", "option+w:100", "shift+w:100", "fn:100", "capslock:100",
+                    "w:100,", "w:12345", "w+:100", "w:100,a", "nokey:100", "w:9999,w:5002",
+                    Array(repeating: "w:1", count: 33).joined(separator: ",")] {
+        do { _ = try macParseKeyBurst(refused); throw AxonError("contract_test_failed", "A key burst that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
     // Exercise the actual native fence in isolated project-local storage.
     // Refusals only: no fake live permission, application grant or input event.
     try MacFence.initialize()
@@ -1526,6 +1541,10 @@ func macComposeSheet(_ args: [String: Any]) throws -> [String: Any] {
         guard let text = item as? String, let data = Data(base64Encoded: text), let rep = NSBitmapImageRep(data: data), let image = rep.cgImage else { continue }
         frames.append((macScaled(image, maxWidth: cell), i < labels.count ? (labels[i] as? String ?? "\(i + 1)") : "\(i + 1)"))
     }
+    return try macComposeImages(frames, quality: int(args["quality"], 70))
+}
+
+func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [String: Any] {
     guard let first = frames.first?.0 else {
         throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
     }
@@ -1556,15 +1575,15 @@ func macComposeSheet(_ args: [String: Any]) throws -> [String: Any] {
         label.draw(at: NSPoint(x: CGFloat(x) + 4, y: CGFloat(y + ch) - size.height - 2), withAttributes: attributes)
     }
     guard let sheet = ctx.makeImage() else { throw AxonError("encode_failed", "The contact sheet could not be drawn.") }
-    let bytes = try macJpeg(sheet, quality: int(args["quality"], 70))
+    let bytes = try macJpeg(sheet, quality: quality)
     return ["data": bytes.base64EncodedString(), "mime": "image/jpeg", "width": sw, "height": sh,
             "cells": frames.count, "columns": cols, "view_only": true]
 }
 
-// The approved window's own pixels, scaled to pixelWidth (never above its
-// on-screen size, or upscale times it for a zoom), with the same permission, Space and moved checks
-// as a screenshot. No covering-app pixels are ever returned.
-func macWindowImage(_ args: [String: Any], pixelWidth: Int, upscale: Int = 1) throws -> (image: CGImage, rect: [Int], window: AXUIElement, pid: pid_t) {
+// The approved window as a capture filter, after the same permission and
+// Space checks as a screenshot. Resolved once, so a burst recorder can take
+// pictures from another thread without touching accessibility.
+func macCaptureTarget(_ args: [String: Any]) throws -> (filter: SCContentFilter, rect: [Int], window: AXUIElement, pid: pid_t) {
     let hasPermission = CGPreflightScreenCaptureAccess()
     guard hasPermission else { throw AxonError("mac_permissions_required", "Screen Recording permission needs human setup in System Settings > Privacy & Security.") }
     let (window, pid, title, _) = try resolveWindow(args)
@@ -1576,26 +1595,43 @@ func macWindowImage(_ args: [String: Any], pixelWidth: Int, upscale: Int = 1) th
     guard let r = r, let number = state.windowID else {
         throw AxonError("window_capture_unavailable", "The approved window is not unambiguously available on the current Space. No desktop fallback was captured.")
     }
-    let signal = DispatchSemaphore(value: 0); var captured: CGImage?; var failure: Error?
+    let signal = DispatchSemaphore(value: 0); var found: SCWindow?; var failure: Error?
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
-        guard let target = content?.windows.first(where: { $0.windowID == number && $0.owningApplication?.processID == pid }) else {
-            failure = error; signal.signal(); return
-        }
-        let configuration = SCStreamConfiguration()
-        let width = min(max(1, r[2]) * max(1, upscale), max(100, pixelWidth))
-        let ratio = Double(width) / Double(max(1, r[2]))
-        configuration.width = max(1, Int(Double(r[2]) * ratio)); configuration.height = max(1, Int(Double(r[3]) * ratio))
-        configuration.showsCursor = false
-        SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration) { image, error in
-            captured = image; failure = error; signal.signal()
-        }
+        found = content?.windows.first(where: { $0.windowID == number && $0.owningApplication?.processID == pid })
+        failure = error; signal.signal()
     }
-    guard signal.wait(timeout: .now()+10) == .success, let image = captured else {
+    guard signal.wait(timeout: .now()+10) == .success, let target = found else {
         throw AxonError("window_capture_unavailable", "Window capture failed: \(String(describing: failure)). No covering-app pixels were returned.")
     }
+    return (SCContentFilter(desktopIndependentWindow: target), r, window, pid)
+}
+
+// One picture through a prepared filter, scaled to pixelWidth (never above
+// the window's on-screen size, or upscale times it for a zoom). Nil on failure.
+func macCaptureFiltered(_ filter: SCContentFilter, rect r: [Int], pixelWidth: Int, upscale: Int = 1, timeout: Double = 10) -> CGImage? {
+    let configuration = SCStreamConfiguration()
+    let width = min(max(1, r[2]) * max(1, upscale), max(100, pixelWidth))
+    let ratio = Double(width) / Double(max(1, r[2]))
+    configuration.width = max(1, Int(Double(r[2]) * ratio)); configuration.height = max(1, Int(Double(r[3]) * ratio))
+    configuration.showsCursor = false
+    let signal = DispatchSemaphore(value: 0); var captured: CGImage?
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
+        captured = image; signal.signal()
+    }
+    guard signal.wait(timeout: .now() + timeout) == .success else { return nil }
+    return captured
+}
+
+// The approved window's own pixels with the screenshot's checks, including
+// the moved-window check. No covering-app pixels are ever returned.
+func macWindowImage(_ args: [String: Any], pixelWidth: Int, upscale: Int = 1) throws -> (image: CGImage, rect: [Int], window: AXUIElement, pid: pid_t) {
+    let target = try macCaptureTarget(args)
+    guard let image = macCaptureFiltered(target.filter, rect: target.rect, pixelWidth: pixelWidth, upscale: upscale) else {
+        throw AxonError("window_capture_unavailable", "Window capture failed. No covering-app pixels were returned.")
+    }
     try MacFence.check()
-    guard axRect(window) == r else { throw AxonError("window_moved", "The window moved during capture. Discard this observation.") }
-    return (image, r, window, pid)
+    guard axRect(target.window) == target.rect else { throw AxonError("window_moved", "The window moved during capture. Discard this observation.") }
+    return (image, target.rect, target.window, target.pid)
 }
 
 func macCapture(_ args: [String: Any]) throws -> [String: Any] {

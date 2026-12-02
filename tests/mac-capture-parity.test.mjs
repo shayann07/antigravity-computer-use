@@ -55,3 +55,21 @@ test('the macOS host implements luma, compose_sheet and zoom with the Windows co
  assert.match(runtimeSource,/needsOcr&&!zoom\?\{ocr:true\}/);
  assert.doesNotMatch(runtimeSource,/available on Windows only for now/);
 });
+
+test('macOS timed key bursts are parsed before focus, ledgered, and always released',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift');
+ assert.doesNotMatch(host,/burst_unsupported/);
+ const opKey=host.slice(host.indexOf('func opKey('));
+ // Refusals come before anything is focused, so "no input was sent" is true.
+ assert.ok(opKey.indexOf('macParseKeyBurst(chord)')<opKey.indexOf('macBringToFront(a)'));
+ const run=host.slice(host.indexOf('func macRunKeyBurst('),host.indexOf('func opKey('));
+ // Every key event goes through the ledgered, fenced post(); anything post()
+ // cannot release after a Stop is released from the ledger.
+ assert.doesNotMatch(run,/\.post\(tap:/);
+ assert.match(run,/if !released \|\| failure != nil \{ released = MacInputLedger\.recover\(\) \}/);
+ assert.match(run,/macFrontmostPid\(\) != pid/);
+ assert.match(run,/min\(15, scheduled - elapsed\(\)\)/,'the hold loop sleeps in short slices');
+ // The parser and its refusals run in the CI contract self-test.
+ assert.match(ops,/macParseKeyBurst\("w:1200, w\+a:800,none:200"\)/);
+ for(const refused of ['esc','cmd','ctrl','option','shift','fn','capslock'])assert.ok(host.includes(`"${refused}"`),refused);
+});
