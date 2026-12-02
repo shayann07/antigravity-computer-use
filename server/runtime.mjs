@@ -303,6 +303,8 @@ export class Runtime {
     if(this.finishing)fail('cleanup_in_progress','Task cleanup is still pending. Wait for its result before starting another task.');
     if(this.taskOpen&&this.taskDurable)return;
     this.taskOpen=true;this.taskDurable=false;this.taskOpenedAt=Date.now();this.lastActivityAt=this.taskOpenedAt;
+    // Windows this task focused, launched or sent input to (#158).
+    this.taskWindows??=new Set();
     try{
       if(this.taskFile){
         // An empty native ledger is evidence that a task that only moved the
@@ -464,6 +466,9 @@ export class Runtime {
       if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))return {...this.status(),ready:false,controls_visible:controls.controls_visible??null,next_action:'inspect_stop_persistence_without_restart',replay_allowed:false,error:{code:this.lastControlReason,message:'Control is stopped because native control storage failed. Inspect private storage; do not restart or send input.'}};
       const visible=controls.controls_visible===true;
       if(!visible)throw Object.assign(Error('Local controls did not report a visible bar.'),{code:'guardian_controls_not_visible'});
+      // The guardian notes, natively, the window the human had in front as the
+      // task opens. The agent never names or sees it; End may bring it back.
+      if(taskStarted&&process.platform==='win32')try{this.guardian.send({op:'remember_foreground'});}catch{}
       return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
@@ -843,6 +848,7 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
+      if(w)this.taskWindows?.add(Number(w.hwnd));
       Runtime.prototype.recordDispatch.call(this);
       // Count an attempted dispatch, including uncertain delivery, but not a
       // rejected lease or a cancellation that never reached the native worker.
@@ -1044,16 +1050,28 @@ export class Runtime {
   }
   async finish(options={}){
     if(this.finishing)return this.finishing;
+    const taskWindows=[...(this.taskWindows||[])].filter(Number.isSafeInteger);this.taskWindows=null;
     this.generation++;this.frames.clear();this.grants.clear();this.token='';this.sessionExpired=false;
-    this.finishing=Promise.resolve().then(()=>Runtime.prototype.finishTransaction.call(this,options));
+    this.finishing=Promise.resolve().then(()=>Runtime.prototype.finishTransaction.call(this,{...options,taskWindows}));
     try{return await this.finishing;}finally{this.finishing=null;}
   }
-  async finishTransaction({preserveTask=false}={}){
+  async finishTransaction({preserveTask=false,taskWindows=[]}={}){
+    let focusReturned;
     try{
       await this.driver.abort?.();
       if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
-        const receipt=await this.guardian.endAcknowledged(randomBytes(16).toString('hex'));
+        // Only a clean End of a task this controller ran asks the guardian to
+        // return focus; it does so only if one of these windows is in front.
+        const restore=process.platform==='win32'&&!preserveTask&&!this.recoveredTask&&this.state==='active'&&taskWindows.length?{restore_windows:taskWindows.slice(-64)}:{};
+        // Changing the foreground window is input-like, so it waits briefly for
+        // the shared input fence; a busy fence just means focus stays put.
+        const nonce=randomBytes(16).toString('hex');let receipt;
+        if(restore.restore_windows&&typeof this.sessions?.withInput==='function'){
+          try{receipt=await this.sessions.withInput('return_focus',null,()=>this.guardian.endAcknowledged(nonce,restore),{waitMs:300});}
+          catch(error){if(!['another_session_busy','input_lease_unavailable'].includes(error?.code)||error?.cause?.code==='guardian_end_unconfirmed')throw error;restore.restore_windows=null;receipt=await this.guardian.endAcknowledged(nonce);}
+        }else receipt=await this.guardian.endAcknowledged(nonce,restore);
+        if(restore.restore_windows)focusReturned=receipt.focus_returned===true;else if(taskWindows.length&&restore.restore_windows===null)focusReturned=false;
         if(this.driver.inputMayBeHeld===true)fail('guardian_end_unconfirmed','Input cleanup remains uncertain.');
         if(receipt.state==='stopped'||receipt.state==='paused')this.state=receipt.state;
       }else this.guardian.send({op:'end'});
@@ -1114,7 +1132,7 @@ export class Runtime {
       if(stopped?.unconfirmed||this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed',`Stop remains unconfirmed${this.priorStopCheck?` (${this.priorStopCheck})`:''}. Keep the task recovery record; inspect prior actors and input cleanup without replay.`);
       if(stopped?.invalid||persistenceFailure(this.lastControlReason))fail('stop_persistence_failed','Stop storage is unverified. Keep the task recovery record and inspect private storage.');
       try{if(this.taskFile)writeAtomicJSON(this.taskFile,{schema:1,open:false});this.taskOpen=false;this.callerHost=null;this.recoveredTask=false;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;}catch{this.taskOpen=true;this.taskDurable=false;throw Object.assign(Error('Input cleanup finished, but task state could not be saved. Updates remain deferred.'),{code:'task_state_write_failed'});}
-    }return {ended:true,state:this.state,restart_required:false,session_handle:this.sessionHandle??null};}
+    }return {ended:true,state:this.state,restart_required:false,session_handle:this.sessionHandle??null,...(focusReturned!==undefined?{focus_returned:focusReturned}:{})};}
   async feedback(args){
     // Revalidate at the persistence boundary too; never store model text,
     // application content, screenshots, paths or arbitrary error messages.
@@ -1192,6 +1210,7 @@ export class Runtime {
               await this.action('focus',{hwnd:Number(chosen.hwnd),reason:args.reason,risk:'routine'});
               await Runtime.prototype.settleWindow.call(this,Number(chosen.hwnd),generation);
             }catch(error){if(['control_stopped','control_changed','session_limit','recovered_task_requires_end'].includes(error.code))throw error;}
+            this.taskWindows?.add(Number(chosen.hwnd));
             const observed=await this.observe({hwnd:Number(chosen.hwnd),reason:args.reason});
             return {...observed,result,input_completed:true};
           }

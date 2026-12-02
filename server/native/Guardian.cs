@@ -457,6 +457,38 @@ namespace Axon {
         string ApprovalFile {get {return Path.Combine(Path.GetDirectoryName(ControlFence.FileName),"guardian-approvals.json");}}
         ApprovalMemory Approvals() {if(remembered==null)remembered=ApprovalMemory.Load(ApprovalFile,ApprovalMemory.Now());return remembered;}
         void ClearGrants() {grants.Clear();clickGrants.Clear();}
+        // The human's window when a task began, kept only in this process. A
+        // clean End brings it back only while a window the task drove is still
+        // in front, so a window the human switched to themselves is never taken
+        // away. Foreground only: no input, no restore from minimised (#158).
+        IntPtr frontBefore=IntPtr.Zero;uint frontBeforePid;DateTime frontBeforeStart;
+        void RememberFront() {
+            frontBefore=IntPtr.Zero;
+            try{
+                IntPtr fg=Native.GetForegroundWindow();if(fg==IntPtr.Zero)return;
+                IntPtr root=Native.GetAncestor(fg,2);if(root==IntPtr.Zero)root=fg;
+                uint pid;Native.GetWindowThreadProcessId(root,out pid);
+                if(pid==0||pid==(uint)Process.GetCurrentProcess().Id||Overlay.IsAnyOverlayWindow(root))return;
+                using(var p=Process.GetProcessById((int)pid)){frontBeforeStart=p.StartTime;}
+                frontBeforePid=pid;frontBefore=root;
+            }catch{frontBefore=IntPtr.Zero;}
+        }
+        bool ReturnFront(object[] drove) {
+            try{
+                IntPtr previous=frontBefore;if(previous==IntPtr.Zero||drove==null)return false;
+                var ours=new HashSet<long>();foreach(object o in drove)ours.Add(Convert.ToInt64(o));
+                IntPtr fg=Native.GetForegroundWindow();if(fg==IntPtr.Zero)return false;
+                // An owned dialog (Save As) of a driven window counts as that window.
+                if(!ours.Contains((long)fg)&&!ours.Contains((long)Native.GetAncestor(fg,2))&&!ours.Contains((long)Native.GetAncestor(fg,3)))return false;
+                if(ours.Contains((long)previous))return false;
+                if(!Native.IsWindow(previous)||!Native.IsWindowVisible(previous)||Native.IsIconic(previous)||Native.IsCloaked(previous))return false;
+                uint pid;Native.GetWindowThreadProcessId(previous,out pid);if(pid!=frontBeforePid)return false;
+                using(var p=Process.GetProcessById((int)pid)){if(p.StartTime!=frontBeforeStart)return false;}
+                // The human may have just switched; check again at the last moment.
+                if(Native.GetForegroundWindow()!=fg)return false;
+                return Native.ForceForeground(previous);
+            }catch{return false;}
+        }
         Form activePrompt; bool captureHidden; bool captureExcluded; bool recordVisuals;
         bool controlsRequested, initialized; DateTime controlsUntil=DateTime.MaxValue;
         long visibilityEpoch,stopEpoch;
@@ -1660,6 +1692,7 @@ namespace Axon {
                 return;
             }
             if (op == "shutdown") { normalClose=state=="idle";Close();return; }
+            if (op == "remember_foreground") { RememberFront(); return; }
             if (op == "end") {
                 ClearGrants(); SetState(state=="stopped"||state=="paused"?state:"idle");DismissControls();
                 string nonce=m.ContainsKey("end_nonce")?Convert.ToString(m["end_nonce"]):null;
@@ -1667,8 +1700,10 @@ namespace Axon {
                     bool exited=WorkersExited(2000),clean=false;
                     try{clean=exited&&!InputLedger.HasHeld()&&AtomicFile.ReadAllText(ControlFence.FileName).StartsWith(state+"|",StringComparison.Ordinal)&&state!="active"&&!BarShown;}catch{}
                     if(!clean){Emergency();DismissControls();}
-                    Emit(new {id=id,state=state,end_nonce=nonce,guardian_pid=Process.GetCurrentProcess().Id,guard_file=Path.GetFileName(ControlFence.FileName),workers_stopped=exited,input_cleanup_confirmed=clean,controls_visible=BarShown});
-                }else Emit(new {id=id,state=state,controls_visible=BarShown});
+                    bool returned=clean&&state=="idle"&&m.ContainsKey("restore_windows")&&ReturnFront(m["restore_windows"] as object[]);
+                    frontBefore=IntPtr.Zero;
+                    Emit(new {id=id,state=state,end_nonce=nonce,guardian_pid=Process.GetCurrentProcess().Id,guard_file=Path.GetFileName(ControlFence.FileName),workers_stopped=exited,input_cleanup_confirmed=clean,controls_visible=BarShown,focus_returned=returned});
+                }else {frontBefore=IntPtr.Zero;Emit(new {id=id,state=state,controls_visible=BarShown});}
                 return;
             }
             if (op == "capture") {
