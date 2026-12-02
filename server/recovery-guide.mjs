@@ -31,6 +31,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  end_owned_task_then_shutdown:entry(A,'end','This session owns the open task.'),
  end_unsent_task:entry(A,'end','The reply reports prior_stop_check "A task is open" for your own task that sent no input; run end once, then ready.'),
  end_recovered_task:entry(A,'end','The reply reports the leftover task never sent input and its owner is gone; run end once.'),
+ wait_for_turn_then_ready:entry(A,'ready','Another agent is still using the desktop and nothing was sent. Run ready again to keep waiting your turn; never end or stop the other task.'),
  wait_for_controller_then_observe:entry(A,'status','Wait until status shows no other task, then observe again.'),
  wait_for_task_end:entry(A,'status','Wait until status shows task_open false before updating.'),
  inspect_recovered_task:entry(A,'end','Run end once; if it is refused, follow the recovery in that reply.'),

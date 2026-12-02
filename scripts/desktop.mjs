@@ -105,9 +105,38 @@ export async function callerGateNonce(session,timeout,expectedPermissionMode,con
   }catch{return undefined;}
 }
 
-export async function request(session,command,args={},timeout=100000,expectedPermissionMode){
+// Another agent's task that is live and will end on its own. Anything else
+// (Stop, pause, recovery, unverified owner, update, build or policy mismatch,
+// an orphan) is not waited for: claim answers it at once as before.
+export function waitableTurn(state){
+  if(state?.ok!==true||state.owner!=='other'||state.recovered_task===true||state.client_build_mismatch||state.controller_ownership_lost)return false;
+  // A fresh reservation: another agent claimed and is about to run ready.
+  if(state.task_open===false)return state.state==='idle';
+  return state.task_open===true&&state.state==='active'&&['active','idle'].includes(state.task_liveness);
+}
+// Wait in this process for another agent's task to end, so a killed shell
+// leaves nothing queued. Polls status (no side effects) and returns when the
+// controller looks free or the budget is spent. The whole ready must fit
+// under the 100 s request deadline and common 120 s agent shell limits.
+export const TURN_WAIT_MS=45000;
+export async function awaitTurn(status,{budgetMs=TURN_WAIT_MS,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now(),pollMs=1000}={}){
+  const start=now();let state=await status();
+  while(waitableTurn(state)&&now()-start<budgetMs){await sleep(Math.min(pollMs,Math.max(0,budgetMs-(now()-start))));state=await status();}
+  return {waited_ms:Math.max(0,now()-start),still_owned:waitableTurn(state)};
+}
+
+export async function request(session,command,args={},timeout=100000,expectedPermissionMode,{turnWait=awaitTurn}={}){
   if(session.task_protocol===1&&command==='ready'&&!session.task_token){
-    const claim=await request(session,'claim',{},timeout,expectedPermissionMode);
+    const status=()=>request(session,'status',{},5000,expectedPermissionMode).catch(()=>null);
+    let waited=0,claim;
+    for(;;){
+      const turn=await turnWait(status,{budgetMs:Math.max(0,TURN_WAIT_MS-waited)});waited+=turn.waited_ms;
+      if(turn.still_owned)return {ok:false,error:{code:'task_owned',message:`Another agent's task is still running after waiting ${Math.round(waited/1000)} s. No input was sent. Run ready again to keep waiting your turn; do not end or stop the other task.`},waited_ms:waited,next_action:'wait_for_turn_then_ready'};
+      claim=await request(session,'claim',{},timeout,expectedPermissionMode);
+      // Lost a race to another claimer: keep waiting only while its task is live.
+      if(claim.ok||claim.error?.code!=='task_owned'||waited>=TURN_WAIT_MS||!waitableTurn(await status()))break;
+    }
+    if(!claim.ok&&waited>0)claim.waited_ms=waited;
     if(!claim.ok)return claim;
     if(typeof claim.task_token!=='string'||claim.task_token.length!==64||!/^[a-f0-9]{64}$/.test(claim.task_token))throw Object.assign(Error('Task reservation did not return valid context; no desktop action was requested.'),{code:'task_claim_unconfirmed'});
     session.task_token=claim.task_token;

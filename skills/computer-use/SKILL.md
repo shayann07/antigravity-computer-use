@@ -30,10 +30,9 @@ all subsequent task commands, including `ready` after a human handoff and
 
 `{{DESKTOP_COMMAND}} snapshot --task <task_token> --hwnd <observed-window>`
 
-On `task_owned`, wait for the owning task to finish. Never fetch another
-conversation's token or issue End on its behalf. Status, app discovery and
-emergency Stop remain available without the task token. After successful End,
-discard the old token; a new task starts with `ready` without `--task`.
+`ready` waits up to 45 s for another agent's task (allow 60 s); on `task_owned`,
+run `ready` again. Never use another task's token or End it. Status, apps and
+Stop need no token. After End, drop the token; the next `ready` starts fresh.
 If your own task is orphaned with zero grants and no input held, and you lost its token, use `stop` or the bar’s Stop.
 A lost response does not justify replaying an input action.
 

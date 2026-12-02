@@ -381,9 +381,28 @@ namespace Axon {
                 text=System.Text.RegularExpressions.Regex.Replace(text,@"(\\+)$","$1$1");
                 args.Add("\""+text+"\"");
             }
-            ProcessStartInfo info=new ProcessStartInfo(file,String.Join(" ",args));info.UseShellExecute=false;
-            Process p=Process.Start(info);return new Dictionary<string,object>{{"pid",p.Id},{"path",file}};
+            // No handle inheritance: Process.Start without the shell passes this
+            // worker's stdio pipes to the app, and an Electron app then crashed
+            // writing its log once the worker exited (EPIPE in Antigravity).
+            string commandLine="\""+file+"\""+(args.Count>0?" "+String.Join(" ",args):"");
+            LaunchStartup startup=new LaunchStartup();startup.cb=Marshal.SizeOf(typeof(LaunchStartup));
+            LaunchProcessInfo started;
+            // CREATE_NEW_CONSOLE: a console program gets its own console, as from Explorer,
+            // instead of a copy of this worker's standard handles. Window apps ignore it.
+            if(!CreateProcessW(file,new StringBuilder(commandLine),IntPtr.Zero,IntPtr.Zero,false,0x10,IntPtr.Zero,null,ref startup,out started)){
+                int error=Marshal.GetLastWin32Error();
+                if(error==740)throw new AxonError("launch_failed","This application needs administrator rights, so it was not started.","Ask the human to start it.");
+                throw new AxonError("launch_failed",new System.ComponentModel.Win32Exception(error).Message,null);
+            }
+            CloseHandle(started.hThread);CloseHandle(started.hProcess);
+            return new Dictionary<string,object>{{"pid",started.dwProcessId},{"path",file}};
         }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct LaunchStartup { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct LaunchProcessInfo { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateProcessW(string app, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref LaunchStartup startup, out LaunchProcessInfo info);
     }
 
     internal static class NativeStopReceipt {

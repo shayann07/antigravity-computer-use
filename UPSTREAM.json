@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "54cf14a8595e3237139fa0af1cf17dfb8e6f75a77bfa19fee429af44ef9bb562"
+      "sha256": "935341e6932c4a2ffa1a77bac9ceb25cb32cfb3c8a7154c94e073ce77784d140"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "8ddc4d72a3b8a7457239984480713bb592af7935ab186bc4f2e0d7e9bbd15d85"
+      "sha256": "af9904de02cc897457847bf0e3a9c8bf16c3df3211cdad9bdeb5fe6ef7dc2469"
     },
     {
       "path": "server/version.mjs",
@@ -380,7 +380,7 @@
     },
     {
       "path": "tests/install.test.mjs",
-      "sha256": "1e42fef6484e764b10e11d45157fa4dd611c651a595636398581cb15c85984fb"
+      "sha256": "2163e77b484943f366adac7c3600c54acad8044e2828c662a57f778b62f29ba2"
     },
     {
       "path": "tests/core.test.mjs",
@@ -616,7 +616,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "9ecb66b7fa2e300d3bbb7b1bdf8e658bdfd2c5667ffdbb39a3fbaeb45ecc0bd4"
+      "sha256": "66a2bbc354520b4a5acb0585a46dcfe5d1d58f2bc3e1c72f79ed29df9ad4950d"
     },
     {
       "path": "docs/MACOS.md",
@@ -928,7 +928,7 @@
     },
     {
       "path": "docs/TASK-OWNERSHIP.md",
-      "sha256": "b4c138bb6dbf41fdb1e5430c159771371b730f050084b0587ed1cc14daa035e1"
+      "sha256": "e903ffcfeec2f2e6b23a4659c5e99ae92360df4b5106cf5a9229fb3d4f73516b"
     },
     {
       "path": "tests/hud-avoidance.test.mjs",
