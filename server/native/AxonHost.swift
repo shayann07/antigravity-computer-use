@@ -23,6 +23,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 // Marks every event Axon posts. Real hardware input carries 0 here, so the
 // presence tracker can tell the user apart from Axon - the macOS counterpart of

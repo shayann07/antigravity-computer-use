@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "c69ee249a6e91b0a50652ed750e3af633370ab3bfa3e6c93c58767d5e9497abd",
+      "local_sha256": "807ca6b7843ec54e2871ec0257e732a3f5dfdbc2d35d48b48f97c67ed77581f4",
       "modified": true
     },
     {
