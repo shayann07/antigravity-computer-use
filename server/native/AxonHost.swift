@@ -1461,6 +1461,7 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
         return ["motion": try macMoveCursor(CGPoint(x: point[0], y: point[1]), a), "clicked": false]
     case "fit_window": return try macFitWindow(a)
     case "window_state": return try macWindowState(a)
+    case "resize_window": return try macResizeWindow(a)
     case "paste": return try macPaste(a)
     case "file_dialog": return try macFileDialog(a)
     case "open": return try macOpen(a)

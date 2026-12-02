@@ -1288,28 +1288,102 @@ func macPaste(_ args: [String: Any]) throws -> [String: Any] {
     return ["method": "clipboard_paste", "clipboard_restored": try restore(), "verification_required": true]
 }
 
-// Minimise or restore through the window's own AXMinimized attribute, so a
-// custom title bar makes no difference. Maximise is refused for now: the zoom
-// button can enter full screen, which this runtime never controls.
+// Window state through Accessibility, so a custom title bar makes no
+// difference. Maximise fills the display's working area with AXSize and
+// AXPosition instead of pressing the zoom button, which can enter full
+// screen, a mode this runtime never controls. The frame before maximise is
+// kept for this session so restore can put it back.
+var macFramesBeforeMaximise: [(window: AXUIElement, frame: CGRect)] = []
+func macSavedFrame(_ window: AXUIElement) -> CGRect? { macFramesBeforeMaximise.last(where: { CFEqual($0.window, window) })?.frame }
+func macForgetFrame(_ window: AXUIElement) { macFramesBeforeMaximise.removeAll(where: { CFEqual($0.window, window) }) }
+func macDisplayFor(_ rect: CGRect) -> CGRect? {
+    macDisplayRects().max(by: { $0.intersection(rect).width * $0.intersection(rect).height < $1.intersection(rect).width * $1.intersection(rect).height })
+}
+func macSetFrame(_ window: AXUIElement, _ frame: CGRect) throws {
+    var size = frame.size, point = frame.origin
+    guard let sizeValue = AXValueCreate(.cgSize, &size), let pointValue = AXValueCreate(.cgPoint, &point) else { throw AxonError("window_geometry_failed", "Cannot represent window bounds.") }
+    guard AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, pointValue) == .success,
+          AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) == .success else {
+        throw AxonError("input_outcome_unknown", "The app did not confirm its new geometry. Observe before retrying.")
+    }
+}
+func macSizable(_ window: AXUIElement) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &settable) == .success && settable.boolValue
+}
+func macFrameState(_ window: AXUIElement) -> String {
+    if axBool(window, kAXMinimizedAttribute as String) ?? false { return "minimized" }
+    guard let r = axRect(window) else { return "normal" }
+    let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    guard let display = macDisplayFor(rect) else { return "normal" }
+    let work = macWorkRect(display)
+    return abs(rect.minX-work.minX) <= 2 && abs(rect.minY-work.minY) <= 2 && abs(rect.width-work.width) <= 2 && abs(rect.height-work.height) <= 2 ? "maximized" : "normal"
+}
 func macWindowState(_ args: [String: Any]) throws -> [String: Any] {
     let want = str(args["state"]) ?? ""
     guard ["minimize", "maximize", "restore"].contains(want) else { throw AxonError("bad_arguments", "state must be minimize, maximize or restore.") }
-    if want == "maximize" { throw AxonError("unsupported_action", "Maximise is not available on macOS yet. Use fit_window to fill the screen; nothing was changed.") }
     let (window, pid, title, _) = try resolveWindow(args)
     let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
     if state.fullscreen { throw AxonError("window_fullscreen", state.errorMessage ?? "Exit macOS full-screen mode yourself first. No Space was switched.") }
     if state.otherDesktop && !state.minimized { throw AxonError("other_desktop", state.errorMessage ?? "Bring the window onto the current Space yourself first. No Space was switched.") }
-    let before = state.minimized ? "minimized" : "normal", target = want == "minimize" ? "minimized" : "normal"
+    if want == "maximize" && !macSizable(window) { throw AxonError("window_not_maximizable", "This window cannot be resized, so it was not maximised. Nothing was changed.") }
+    let before = macFrameState(window)
+    let target = want == "minimize" ? "minimized" : want == "maximize" ? "maximized" : "normal"
+    func waitMinimized(_ value: Bool) {
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline && ((axBool(window, kAXMinimizedAttribute as String) ?? false) != value) { Thread.sleep(forTimeInterval: 0.03) }
+    }
     if before != target || (want == "restore" && state.hidden) {
         try MacFence.dispatched()
-        if want == "restore" && state.hidden { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
-        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, (want == "minimize" ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline && ((axBool(window, kAXMinimizedAttribute as String) ?? false) != (want == "minimize")) { Thread.sleep(forTimeInterval: 0.03) }
+        if want != "minimize" && state.hidden { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
+        if want == "minimize" {
+            _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            waitMinimized(true)
+        } else {
+            if before == "minimized" { _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse); waitMinimized(false); Thread.sleep(forTimeInterval: 0.15) }
+            if want == "maximize", let r = axRect(window) {
+                let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+                guard let display = macDisplayFor(rect) else { throw AxonError("display_unavailable", "No display is available.") }
+                if macFrameState(window) != "maximized" {
+                    macForgetFrame(window); macFramesBeforeMaximise.append((window, rect))
+                    if macFramesBeforeMaximise.count > 64 { macFramesBeforeMaximise.removeFirst() }
+                    try macSetFrame(window, macWorkRect(display))
+                }
+            } else if want == "restore", macFrameState(window) == "maximized", let saved = macSavedFrame(window) {
+                try macSetFrame(window, saved); macForgetFrame(window)
+            }
+        }
         Thread.sleep(forTimeInterval: 0.12)
     }
-    let after = (axBool(window, kAXMinimizedAttribute as String) ?? false) ? "minimized" : "normal"
-    return ["state_before": before, "state": after, "requested": target, "matched": after == target]
+    let after = macFrameState(window)
+    var result: [String: Any] = ["state_before": before, "state": after, "requested": target, "matched": after == target]
+    if want == "restore" && after == "maximized" { result["note"] = "This window was maximised outside this session, so its earlier size is unknown. Use resize_window or fit_window." }
+    return result
+}
+
+// macOS exposes no content-area size for another app's window, so the size
+// applies to the whole window frame in points (logical) or pixels (physical).
+func macResizeWindow(_ args: [String: Any]) throws -> [String: Any] {
+    let wantW = (args["client_width"] as? NSNumber)?.doubleValue ?? 0, wantH = (args["client_height"] as? NSNumber)?.doubleValue ?? 0
+    let units = str(args["units"]) ?? "logical"
+    guard ["logical", "physical"].contains(units) else { throw AxonError("bad_arguments", "units must be physical or logical.") }
+    guard wantW >= 120, wantH >= 80, wantW <= 16384, wantH <= 16384 else { throw AxonError("bad_arguments", "client_width must be 120 to 16384 and client_height 80 to 16384.") }
+    let (window, pid, title, _) = try resolveWindow(args)
+    let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
+    if state.fullscreen { throw AxonError("window_fullscreen", state.errorMessage ?? "Exit macOS full-screen mode yourself first. No Space was switched.") }
+    if state.otherDesktop || state.minimized || state.hidden { throw AxonError("window_minimized", "Restore the window before resizing it. Nothing was changed.") }
+    guard macSizable(window) else { throw AxonError("window_not_resizable", "This window cannot be resized. Nothing was changed.") }
+    guard let r = axRect(window) else { throw AxonError("window_gone", "The selected window closed.") }
+    let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    let scale = NSScreen.screens.first(where: { $0.frame.intersects(rect) })?.backingScaleFactor ?? 1
+    let size = units == "physical" ? CGSize(width: wantW/Double(scale), height: wantH/Double(scale)) : CGSize(width: wantW, height: wantH)
+    try MacFence.dispatched()
+    try macSetFrame(window, CGRect(origin: rect.origin, size: size))
+    Thread.sleep(forTimeInterval: 0.15)
+    guard let a = axRect(window) else { throw AxonError("window_gone", "The window closed while it was resized.") }
+    macForgetFrame(window)
+    return ["applies_to": "window_frame", "requested": [wantW, wantH], "units": units, "size_logical": [a[2], a[3]], "size_physical": [Int((Double(a[2])*Double(scale)).rounded()), Int((Double(a[3])*Double(scale)).rounded())],
+            "rect": a, "scale": scale, "matched": abs(Double(a[2])-size.width) <= 1 && abs(Double(a[3])-size.height) <= 1]
 }
 
 func macFitWindow(_ args: [String: Any]) throws -> [String: Any] {

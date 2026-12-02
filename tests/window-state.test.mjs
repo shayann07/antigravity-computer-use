@@ -31,13 +31,17 @@ test('an unknown state is refused before any window change',async()=>{
  }finally{try{fs.unlinkSync(r.guardFile);}catch{}}
 });
 
-test('macOS refuses maximise before any window change',async()=>{
- const {r,calls}=runtime({});const platform=Object.getOwnPropertyDescriptor(process,'platform');
+test('macOS passes maximise and resize to the native host instead of refusing them',async()=>{
+ const platform=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  await assert.rejects(r.action('window_state',{hwnd:5,state:'maximize',reason:'fixture'}),e=>e.code==='unsupported_action');
-  assert.equal(calls.filter(c=>c.op==='window_state').length,0);
- }finally{Object.defineProperty(process,'platform',platform);try{fs.unlinkSync(r.guardFile);}catch{}}
+  for(const [op,args] of [['window_state',{state:'maximize'}],['resize_window',{client_width:800,client_height:600}]]){
+   const {r,calls}=runtime({state_before:'normal',state:'maximized',requested:'maximized',matched:true});
+   try{await r.action(op,{hwnd:5,reason:'fixture',...args});}catch(e){assert.notEqual(e.code,'unsupported_action',op);}
+   finally{try{fs.unlinkSync(r.guardFile);}catch{}}
+   assert.equal(calls.filter(c=>c.op===op).length,1,op);
+  }
+ }finally{Object.defineProperty(process,'platform',platform);}
 });
 
 test('minimise clears old frames, needs no observation and asks for a restore before observing',async()=>{

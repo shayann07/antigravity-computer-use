@@ -468,7 +468,7 @@ export class Runtime {
       if(!visible)throw Object.assign(Error('Local controls did not report a visible bar.'),{code:'guardian_controls_not_visible'});
       // The guardian notes, natively, the window the human had in front as the
       // task opens. The agent never names or sees it; End may bring it back.
-      if(taskStarted&&process.platform==='win32')try{this.guardian.send({op:'remember_foreground'});}catch{}
+      if(taskStarted&&['win32','darwin'].includes(process.platform))try{this.guardian.send({op:'remember_foreground'});}catch{}
       return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
@@ -756,9 +756,7 @@ export class Runtime {
     this.check();if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired or action budget exhausted. Renew the task (end, then ready) and continue from a fresh observation.');
     // Per-app access tier, enforced against the target before any input.
     if(w){const refusal=accessRefusal(accessTier(w,Runtime.prototype.callerPolicy.call(this)),op,args);if(refusal)throw Object.assign(Error(refusal.message),{code:refusal.code,tier:accessTier(w,Runtime.prototype.callerPolicy.call(this))});}
-    if(op==='resize_window'&&process.platform==='darwin')fail('unsupported_action','resize_window is not available on macOS yet. No window was changed.');
     if(op==='window_state'&&!['minimize','maximize','restore'].includes(args.state))fail('bad_arguments','state must be minimize, maximize or restore. No window was changed.');
-    if(op==='window_state'&&args.state==='maximize'&&process.platform==='darwin')fail('unsupported_action','Maximise is not available on macOS yet. Use fit_window to fill the screen; no window was changed.');
     if(op==='focus'||op==='fit_window'||op==='resize_window'||op==='window_state'){
       if(w?.fullscreen)throw Object.assign(Error('Bring the approved window out of macOS full-screen mode yourself before focusing or fitting it. No Space switch was performed.'),{code:'window_fullscreen',recovery_attempts_remaining:0});
       if(w?.other_desktop)throw Object.assign(Error('Bring the approved window to the current virtual desktop before fitting or focusing it. No desktop switch was performed.'),{code:'other_desktop',recovery_attempts_remaining:0});
@@ -850,7 +848,8 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
-      if(w)this.taskWindows?.add(Number(w.hwnd));
+      // macOS window handles are the worker's own, so the guardian gets app pids there.
+      if(w)this.taskWindows?.add(Number(process.platform==='darwin'?w.pid:w.hwnd));
       Runtime.prototype.recordDispatch.call(this);
       // Count an attempted dispatch, including uncertain delivery, but not a
       // rejected lease or a cancellation that never reached the native worker.
@@ -1067,7 +1066,7 @@ export class Runtime {
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
         // Only a clean End of a task this controller ran asks the guardian to
         // return focus; it does so only if one of these windows is in front.
-        const restore=process.platform==='win32'&&!preserveTask&&!this.recoveredTask&&this.state==='active'&&taskWindows.length?{restore_windows:taskWindows.slice(-64)}:{};
+        const restore=['win32','darwin'].includes(process.platform)&&!preserveTask&&!this.recoveredTask&&this.state==='active'&&taskWindows.length?{restore_windows:taskWindows.slice(-64)}:{};
         // Changing the foreground window is input-like, so it waits briefly for
         // the shared input fence; a busy fence just means focus stays put.
         const nonce=randomBytes(16).toString('hex');let receipt;
@@ -1214,7 +1213,7 @@ export class Runtime {
               await this.action('focus',{hwnd:Number(chosen.hwnd),reason:args.reason,risk:'routine'});
               await Runtime.prototype.settleWindow.call(this,Number(chosen.hwnd),generation);
             }catch(error){if(['control_stopped','control_changed','session_limit','recovered_task_requires_end'].includes(error.code))throw error;}
-            this.taskWindows?.add(Number(chosen.hwnd));
+            this.taskWindows?.add(Number(process.platform==='darwin'?chosen.pid:chosen.hwnd));
             const observed=await this.observe({hwnd:Number(chosen.hwnd),reason:args.reason});
             return {...observed,result,input_completed:true};
           }
