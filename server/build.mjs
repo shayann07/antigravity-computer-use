@@ -40,6 +40,7 @@ const WIN_SOURCES = [
   path.join(HERE, 'native', 'BarBody.cs'),
   path.join(HERE, 'native', 'FrameSheet.cs'),
   path.join(HERE, 'native', 'WindowsOcr.cs'),
+  path.join(HERE, 'native', 'AssemblyInfo.cs'),
 ];
 const MAC_SOURCES = [path.join(HERE, 'native', 'AxonHost.swift'), ...['PrivateStorage.swift','MacControl.swift','MacDesign.swift','MacAccessPrompt.swift','MacGlow.swift','MacGuardian.swift','MacBar.swift','MacVisuals.swift','MacPhosphorIcons.swift','MacOperations.swift','MacCallerGate.swift'].map(name=>path.join(HERE,'native','macos',name))];
 
