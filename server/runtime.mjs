@@ -48,6 +48,8 @@ async function observeAfterInput(runtime,args){
 const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior actors remain','Prior guard was not idle or stopped','Prior ledger is not empty','Prior actors or ledger remain unverified','Stop episode changed','Stop storage ownership changed','Stop settlement was not preserved'];
 // Refusals raised before any input reached the app, in JS or by the native
 // worker's own pre-send checks; the observation they cite stays usable.
+// A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
+export const TIMED_BURST=/:\d/;
 const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
 const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
@@ -840,7 +842,7 @@ export class Runtime {
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
       // from capture, exactly as burst does, and always show them again.
-      const filming=op==='key'&&Number(payload.frames)>0&&/:d/.test(String(payload.keys));
+      const filming=op==='key'&&Number(payload.frames)>0&&TIMED_BURST.test(String(payload.keys));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
@@ -864,7 +866,7 @@ export class Runtime {
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
       // A timed key burst already spent its own time on screen; settle only
       // for ordinary actions unless the caller asks.
-      const settle=op==='move'||(op==='key'&&/:d/.test(String(args.keys)))?0:180;
+      const settle=op==='move'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
       const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
       const tEnd=performance.now();
       return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};

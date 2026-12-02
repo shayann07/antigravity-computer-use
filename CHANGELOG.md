@@ -12,7 +12,7 @@
 - On Windows, a `set_value` that leaves a field showing its earlier text (common in Chromium editors) says so and suggests one `type` or paste after observing. Typed and pasted text in such editors gets 1.5 seconds to show up before the outcome is reported as unknown (#157).
 - New `watch` command (Windows): waits without sending input until part of a window visibly changes, then returns a fresh observation.
 - When the 10-minute control session ends, the next call reports `session_limit` instead of a misleading `stale_observation`. Observations report `observation_expires_in_ms` and `session_ms_left`, and a refusal that sent nothing (such as `obscured`) no longer uses up the observation.
-- A timed key burst no longer waits 180 ms before its follow-up observation, and actions report `timing_ms` (before, during and after input).
+- A timed key burst no longer waits 180 ms before its follow-up observation, and actions report `timing_ms` (before, during and after input). Filmed bursts now really hide the local controls while recording; a faulty check had skipped both.
 - The optional MCP adapter no longer crashes when closing fails (for example, when Stop delivery is unconfirmed). It reports the error and exits with code 1; the Stop and task records are kept as before.
 - A timed burst that is too long or malformed is refused before anything is sent, keeps its observation usable, and returns `fix_arguments_and_retry` instead of a diagnostics lockout.
 - On Windows, keys now carry their scan code, so browsers, WebView2 apps and games that read the physical key (`event.code`) receive them.
