@@ -649,7 +649,11 @@ export class Runtime {
       const prior=failures.get(handle);
       if(prior&&prior.code===code&&!prior.recoveryCleared){
         prior.attempts+=1;
-        throw Object.assign(Error(`Repeated poll of unavailable window refused (${code}). ${message}`),{code,repeated_failure:true,recovery_attempts_remaining:0});
+        // Polling cannot restore the window, but the one bounded focus attempt
+        // is still unused: keep pointing to it for a couple of polls before
+        // handing the window to the human.
+        const focusLeft=prior.recoverable&&!prior.recoveryTried&&prior.attempts<=3;
+        throw Object.assign(Error(focusLeft?`Observing again cannot restore this window (${code}). Run focus on it once, then observe.`:`Repeated poll of unavailable window refused (${code}). ${message}`),{code,repeated_failure:true,recovery_attempts_remaining:focusLeft?1:0});
       }
       if(prior&&prior.code===code&&prior.recoveryCleared){
         prior.attempts+=1;prior.recoveryCleared=false;

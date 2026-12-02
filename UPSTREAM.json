@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "72f13297c4968955158859cd7a01fb3f77363f1d1765169000526d221b8fa34f"
+      "sha256": "06bb40177497686ee9b7871dfbf9f75474c1a0a39e9f936075cd8f15df1c7db4"
     },
     {
       "path": "server/mcp.mjs",
@@ -388,7 +388,7 @@
     },
     {
       "path": "tests/workflow.test.mjs",
-      "sha256": "76bd3502646e51dd0ae473e8b27da056fd8331ecbbb87e2f74ebc92df7a3deab"
+      "sha256": "f539fb145632df07317cede8869e9eff0720903fd0a883558865f2ee15db3da0"
     },
     {
       "path": "tests/ProviderFailureTarget.cs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "a40b7248f4b50d9878e90defb3beba5b4aea9ed0429fcdc5f67c487f44873286"
+      "sha256": "fc17872829af904dd55d804b5c2ae03053bb657ffbf8063373622ad97a95acc3"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

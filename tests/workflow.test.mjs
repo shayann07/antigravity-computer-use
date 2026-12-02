@@ -392,10 +392,20 @@ test('minimized and hidden windows allow one bounded focus recovery attempt and 
   assert.equal(reply.replay_allowed,false);
   return true;
  });
- // Polling observe again without focusing refuses as repeated_failure.
- await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
+ // Polling observe again without focusing refuses as repeated_failure, but
+ // the unused focus attempt stays on offer for two more polls (issue 159:
+ // agents that polled twice were sent to the human although focus was allowed).
+ for(let poll=2;poll<=3;poll++)await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
   const reply=failureReply(err);
   assert.equal(reply.error.code,'window_minimized');
+  assert.equal(reply.repeated_failure,true);
+  assert.equal(reply.recovery_attempts_remaining,1,'poll '+poll);
+  assert.equal(reply.next_action,'focus_target_then_observe');
+  assert.match(reply.error.message,/Run focus on it once/);
+  return true;
+ });
+ await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
+  const reply=failureReply(err);
   assert.equal(reply.repeated_failure,true);
   assert.equal(reply.recovery_attempts_remaining,0);
   assert.equal(reply.next_action,'await_human_window_recovery');
