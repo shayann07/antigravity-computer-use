@@ -44,3 +44,14 @@ for(const blocked of ['definition','enable flag'])test(`a failed same-build repa
   assert.equal(fs.existsSync(definition),false,'no definition is left behind');
  }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
 });
+test('quick install passes Codex and Claude Code to the full installer, even on the same build',async()=>{
+ const f=fixture();try{
+  const fresh=await quickInstall({bundle:f.bundle,home:f.home,alsoCodex:true,alsoClaudeCode:true,dependencies:f.dependencies});
+  assert.equal(fresh.already_installed,false);assert.equal(fresh.options.alsoCodex,true);assert.equal(fresh.options.alsoClaudeCode,true);
+  f.installed();
+  const again=await quickInstall({bundle:f.bundle,home:f.home,alsoCodex:true,dependencies:f.dependencies});
+  assert.equal(again.already_installed,false,'adding a skill folder is never the sidecar-only repair');assert.equal(again.options.alsoCodex,true);assert.equal(again.options.alsoClaudeCode,undefined);
+  const plain=await quickInstall({bundle:f.bundle,home:f.home,dependencies:f.dependencies});
+  assert.equal(plain.options?.alsoCodex,undefined);
+ }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
+});

@@ -2,6 +2,8 @@
 
 <p align="center"><b>Desktop computer use for agents on Windows and macOS.</b><br>Your agent sees the screen and drives real apps on Windows and macOS: desktop automation with your real mouse and keyboard.</p>
 
+<p align="center">Works with <b>Antigravity</b>, <b>Claude Code</b> and <b>Codex</b>.</p>
+
 <p align="center">
   <a href="https://github.com/shayann07/antigravity-computer-use/releases/latest"><img src="https://img.shields.io/github/v/release/shayann07/antigravity-computer-use?label=release&amp;color=80abcf" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS-697e92" alt="Windows and macOS">
