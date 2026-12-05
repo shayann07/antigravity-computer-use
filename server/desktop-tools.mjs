@@ -87,7 +87,14 @@ export async function call(r,name,a){
  if(name==='computer_status')return r.status();
  if(name==='computer_controls')return r.showControls();
  if(name==='computer_ready')return r.ready(a);
- if(name==='computer_apps')return {windows:(await r.driver.call('list_apps',{include_hidden:a.include_hidden===true})).result.windows.filter(w=>![r.guardian.pid,r.driver.info?.pid,process.pid,process.ppid].includes(w.pid))};
+ if(name==='computer_apps'){
+  const windows=(await r.driver.call('list_apps',{include_hidden:a.include_hidden===true})).result.windows.filter(w=>![r.guardian.pid,r.driver.info?.pid,process.pid,process.ppid].includes(w.pid));
+  // The stale refusal tells the agent to run apps once. A handle apps lists
+  // again is usable again: its next use still re-checks identity against the
+  // process it was first seen with, so a reused handle stays refused.
+  for(const w of windows)r.staleHandles?.delete(Number(w.hwnd));
+  return {windows};
+ }
  if(name==='computer_grant')return {approved:await r.grant(a.hwnd,a.reason)};
  if(name==='computer_request_access')return r.requestAccess(a);
  if(name==='computer_snapshot')return r.observe(a);

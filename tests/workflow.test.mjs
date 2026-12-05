@@ -1,7 +1,7 @@
 import {testDirectory} from './paths.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {Runtime,savedTakeoverMode,appKey,queryNodes} from '../server/runtime.mjs';
 import {Driver} from '../server/driver.mjs';
-import {failureReply} from '../scripts/desktop.mjs';
+import {failureReply} from '../scripts/desktop.mjs';import {call as callTool} from '../server/desktop-tools.mjs';
 import {EventEmitter} from 'node:events';import fs from 'node:fs';
 import path from 'node:path';import {dataDir} from '../server/build.mjs';
 import {spawn} from 'node:child_process';
@@ -479,6 +479,17 @@ test('stale window handles and missing capture permissions classify precisely an
   return true;
  });
  assert.equal(identityCalls,2);
+ // A handle wrongly flagged (Mac: a busy app briefly failed its liveness read)
+ // must recover the way the refusal says: once apps lists it again.
+ alive=true;
+ await assert.rejects(Runtime.prototype.app.call(r,33),{repeated_failure:true});
+ const listed=await callTool(r,'computer_apps',{});assert.deepEqual(listed.windows.map(w=>w.hwnd),[33]);
+ assert.equal((await Runtime.prototype.app.call(r,33)).hwnd,33);
+ // A listed handle now held by another process stays refused at its next use.
+ let reused=true;const original=r.driver.call;r.driver.call=async(op,args)=>op==='identity'&&reused?{result:{hwnd:33,pid:71,started:'birth-2',path:'/Applications/Calculator.app',title:'Calculator',rect:[0,0,230,400]}}:op==='list_apps'&&reused?{result:{windows:[{hwnd:33,pid:71,title:'Calculator',path:'/Applications/Calculator.app'}]}}:original(op,args);
+ await assert.rejects(Runtime.prototype.app.call(r,33),{code:'identity_changed'});
+ await callTool(r,'computer_apps',{});await assert.rejects(Runtime.prototype.app.call(r,33),{code:'identity_changed'});
+ reused=false;r.driver.call=original;alive=false;r.staleHandles.add(33);
 
  // Screen Recording permission unavailable classification:
  const permRuntime={generation:1,frames:new Map(),async grant(){return {hwnd:44,pid:80,started:'one',path:'/Applications/Safari.app',rect:[0,0,800,600]};},check(){},stamp(){return {};},
