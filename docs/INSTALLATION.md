@@ -12,6 +12,21 @@ for signed updates; installing a skill file alone cannot upgrade its runtime.
 See [implementation and qualification status](RELIABILITY-IMPLEMENTATION.md)
 for the distinction between automated checks and real-device acceptance.
 
+## Linux
+
+Linux is not supported yet. The installers and the controller run only on
+Windows x64 and macOS. A port would need four Linux pieces in place of the
+native hosts:
+
+- an accessibility tree reader (AT-SPI), for the window and element lists;
+- screen capture (X11, or PipeWire on Wayland), for snapshots;
+- input injection for the mouse and keyboard, limited to approved apps;
+- a guardian process with the on-screen controls and an Esc stop that works
+  even when the agent is busy.
+
+There is no date for it. If you'd like to work on it, see
+[CONTRIBUTING.md](../CONTRIBUTING.md); a pull request is welcome.
+
 ## Verified download (recommended)
 
 Download the ZIP and `SHA256SUMS.txt`, check the hash, then install from the folder: see the [README](../README.md#install) for the exact commands and [Windows portable bundle](#windows-portable-bundle-manual) below for the options.
@@ -131,7 +146,7 @@ End/shutdown control. Remove only this project's MCP entry if present and its gl
 - Elevated app/UAC/security surface: human handoff. No normal-user bypass is supported.
 - Cursor roles: common arrow/link/text/app-starting roles are temporary custom cursors; app-owned and resize shapes remain app-controlled.
 
-Specific real Agent Manager tasks and installed human Stop/re-arm checks now have records. Broader application, hardware and release qualification remain open. See VALIDATION.md; passing an installer or fixture test does not prove ordinary-task reliability.
+Specific real Agent Manager tasks and installed human Stop checks now have records. Broader application, hardware and release qualification remain open. See VALIDATION.md; passing an installer or fixture test does not prove ordinary-task reliability.
 
 ## Windows desktop startup
 

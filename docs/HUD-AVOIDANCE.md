@@ -49,7 +49,7 @@ Before a release includes this change, qualify on the actual desktop:
    with no click and no later batch steps executed.
 5. Verify a sensitive target still obtains its required approval after the move.
 6. Physically press Esc during a moving/queued action; verify Stop, held-input
-   cleanup, skipped work and persistence. Human re-arm must remain human-only.
+   cleanup, skipped work and persistence. Only the next `ready` starts a new task.
 7. End, verify restored cursor/hidden visuals, then complete a second task.
 
 Keep all captures and receipts under ignored `.localdata/`. Do not replace the

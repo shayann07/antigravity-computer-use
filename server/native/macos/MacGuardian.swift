@@ -214,7 +214,7 @@ final class MacGuardian: NSObject {
     // Set while a previous task's input cleanup is unverified: the bar is
     // visible and Stop works, but clear_stop, resume and activation refuse.
     // Starts locked when the runtime recovered an unverified prior task.
-    var rearmLocked = ProcessInfo.processInfo.environment["AGCU_REARM_LOCKED"] == "1"
+    var recoveryLocked = ProcessInfo.processInfo.environment["AGCU_RECOVERY_LOCKED"] == "1"
     let hostManaged = ProcessInfo.processInfo.environment["AGCU_PERMISSION_MODE"] == "host-managed"
     func run() throws -> Never {
         _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
@@ -253,7 +253,9 @@ final class MacGuardian: NSObject {
     }
     func ensureWatchdog() throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
-            throw AxonError("mac_permissions_required", "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
+            throw AxonError("mac_permissions_required", macGrantsAreSettingsOnly
+                ? "Control has not started. " + macSettingsOnlySteps
+                : "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
         }
         if watchdog?.isRunning == true { return }
         watchdog = try MacWorkers.start(["--mac-watchdog", String(getpid()), try macProcessStart(getpid())])
@@ -310,7 +312,7 @@ final class MacGuardian: NSObject {
     func clearStop() -> [String: Any] {
         var cleared = false, why: String?
         if state != "stopped" { cleared = state == "idle"; if !cleared { why = "not_stopped" } }
-        else if rearmLocked { why = "recovered_cleanup_unverified" }
+        else if recoveryLocked { why = "recovered_cleanup_unverified" }
         else if !macWaitForWorkers() || !MacInputLedger.recover() { why = "input_cleanup_unverified" }
         else {
             // The watchdog ignores Esc while the fence reads stopped, but any
@@ -351,6 +353,29 @@ final class MacGuardian: NSObject {
             if state != "idle" { stop("parent_exited") }; visuals.hide(); exit(0)
         }
     }
+    // The app in front when the task began (#158). On a clean End it comes
+    // back only while an app this task drove is still in front, so an app the
+    // person switched to is never taken away. restore_windows carries the
+    // task's app pids on macOS.
+    var frontBefore: (pid: pid_t, launched: Date?)?
+    func rememberFront() {
+        let pid = macFrontmostPid()
+        guard pid > 0, pid != getpid(), let app = NSRunningApplication(processIdentifier: pid) else { frontBefore = nil; return }
+        frontBefore = (pid, app.launchDate)
+    }
+    func returnFront(_ drove: [Any]?) -> Bool {
+        guard let previous = frontBefore, let drove = drove else { return false }
+        let taskPids = Set(drove.compactMap { ($0 as? NSNumber).map { pid_t(truncating: $0) } })
+        guard !taskPids.isEmpty, !taskPids.contains(previous.pid),
+              case let frontPid = macFrontmostPid(), frontPid > 0, taskPids.contains(frontPid),
+              let app = NSRunningApplication(processIdentifier: previous.pid), !app.isTerminated, !app.isHidden,
+              app.launchDate == previous.launched else { return false }
+        // A minimised-only app has no on-screen window; leave it as it is.
+        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        guard windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == previous.pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }) else { return false }
+        guard macFrontmostPid() == frontPid else { return false }
+        return app.activate(options: [])
+    }
     func receive(_ message: [String: Any]) {
         let op = str(message["op"]) ?? "", id = message["id"] ?? NSNull()
         func reply(_ extra: [String: Any] = [:]) { emit(extra.merging(["id": id, "state": state]) { _, new in new }) }
@@ -361,11 +386,12 @@ final class MacGuardian: NSObject {
                 reply(["controls_visible": visuals.visible, "cursor": state == "active", "takeover_mode": "manual", "material_backend": "ink_surface",
                        "record_visuals": visuals.recordVisuals, "line1": visuals.barView?.model.line1 ?? "", "line2": visuals.barView?.model.line2 ?? "",
                        "dock": visuals.dock, "glow_level": visuals.windowGlow.level.rawValue])
-            case "show_controls": rearmLocked = (message["rearm_locked"] as? Bool) ?? false; visuals.ended = false; visuals.show(state); controlsUntil = .distantFuture; reply(["controls_visible": visuals.visible, "rearm_locked": rearmLocked, "material_backend": "ink_surface"])
+            case "show_controls": recoveryLocked = (message["recovery_locked"] as? Bool) ?? false; visuals.ended = false; visuals.show(state); controlsUntil = .distantFuture; reply(["controls_visible": visuals.visible, "recovery_locked": recoveryLocked, "material_backend": "ink_surface"])
             case "dismiss_controls": if ["active", "paused"].contains(state) { stop("dismiss") }; visuals.hide(); reply(["controls_visible": false])
             case "attach": reply(["registered": true]) // worker self-registers before reporting ready
+            case "remember_foreground": rememberFront()
             case "activate":
-                guard !rearmLocked, state != "stopped", state != "paused", MacInputLedger.recover() else { reply(["allowed": false]); return }
+                guard !recoveryLocked, state != "stopped", state != "paused", MacInputLedger.recover() else { reply(["allowed": false]); return }
                 try ensureWatchdog(); let nextToken = str(message["token"]) ?? "", requested = Int64(str(message["deadline"]) ?? "0") ?? 0
                 let nextBoot = MacDeadline.create(requested: requested, wallNow: MacFenceState.now, bootNow: MacDeadline.now, maximumMs: MacContract.value["session_ms"] as? Int ?? 600_000)
                 guard !nextToken.isEmpty, nextBoot > 0 else { reply(["allowed": false]); return }
@@ -407,7 +433,11 @@ final class MacGuardian: NSObject {
                     let clean = exited && native?.state == state && native?.cleanupPending == false && state != "active" && !visuals.visible &&
                         (journal?["keys"] as? [Int])?.isEmpty == true && (journal?["buttons"] as? [Int])?.isEmpty == true
                     if !clean { stop("end_cleanup_unconfirmed"); visuals.hide() }
-                    reply(["end_nonce":nonce,"guardian_pid":Int(getpid()),"guard_file":(MacFence.file as NSString).lastPathComponent,"workers_stopped":exited,"input_cleanup_confirmed":clean,"controls_visible":visuals.visible])
+                    let returned = clean && state == "idle" && returnFront(message["restore_windows"] as? [Any])
+                    frontBefore = nil
+                    var endReply: [String: Any] = ["end_nonce":nonce,"guardian_pid":Int(getpid()),"guard_file":(MacFence.file as NSString).lastPathComponent,"workers_stopped":exited,"input_cleanup_confirmed":clean,"controls_visible":visuals.visible]
+                    if message["restore_windows"] != nil { endReply["focus_returned"] = returned }
+                    reply(endReply)
                 } else { reply(["controls_visible": visuals.visible]) }
             case "capture": visuals.hideForCapture(); reply(["allowed": true])
             case "capture_end": visuals.finishCapture(state)

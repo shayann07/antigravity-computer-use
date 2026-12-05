@@ -315,9 +315,9 @@ export function formatComparisonMarkdown(comp) {
 
 | Metric | Before | After | Delta |
 | --- | ---: | ---: | ---: |
-| Total Wall Time | ${comp.before.wall_ms.toLocaleString()} ms (${(comp.before.wall_ms / 1000).toFixed(1)}s) | ${comp.after.wall_ms.toLocaleString()} ms (${(comp.after.wall_ms / 1000).toFixed(1)}s) | ${sign(comp.deltas.wall_ms)} ms${pctStr(comp.deltas.wall_pct)} |
+| Total Wall Time | ${comp.before.wall_ms.toLocaleString('en-US')} ms (${(comp.before.wall_ms / 1000).toFixed(1)}s) | ${comp.after.wall_ms.toLocaleString('en-US')} ms (${(comp.after.wall_ms / 1000).toFixed(1)}s) | ${sign(comp.deltas.wall_ms)} ms${pctStr(comp.deltas.wall_pct)} |
 | Controller Calls | ${comp.before.calls} | ${comp.after.calls} | ${sign(comp.deltas.calls)}${pctStr(comp.deltas.calls_pct)} |
-| Controller Service Time | ${comp.before.service_ms.toLocaleString()} ms | ${comp.after.service_ms.toLocaleString()} ms | ${sign(comp.deltas.service_ms)} ms${pctStr(comp.deltas.service_pct)} |
+| Controller Service Time | ${comp.before.service_ms.toLocaleString('en-US')} ms | ${comp.after.service_ms.toLocaleString('en-US')} ms | ${sign(comp.deltas.service_ms)} ms${pctStr(comp.deltas.service_pct)} |
 | Median Service Time | ${comp.before.median_service_ms ?? 'N/A'} ms | ${comp.after.median_service_ms ?? 'N/A'} ms | - |
 | Median Decision Gap | ${comp.before.median_gap_ms ?? 'N/A'} ms | ${comp.after.median_gap_ms ?? 'N/A'} ms | ${comp.deltas.median_gap_ms != null ? sign(comp.deltas.median_gap_ms) + ' ms' + pctStr(comp.deltas.median_gap_pct) : 'N/A'} |
 | Tool Failures | ${comp.before.tool_failures} | ${comp.after.tool_failures} | ${sign(comp.after.tool_failures - comp.before.tool_failures)} |

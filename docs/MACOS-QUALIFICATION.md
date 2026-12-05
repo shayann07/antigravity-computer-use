@@ -364,7 +364,7 @@ support the next report.
 3. Exercise real smooth pointer clicks, right/double click, drag and both scroll
    directions, screenshot coordinate fallback and several approved apps/dialogs.
 4. Physically press Esc during held/queued input, verify cleanup and skipped
-   steps, retain Stop across restart, then perform human-only re-arm and a second
+   steps, retain Stop across restart, then let the next `ready` start a second
    complete app task without restarting Antigravity.
 5. Verify soft pause/resume freshness, worker/guardian crash and cursor restoration,
    permission revocation, sleep/wake and available Retina/display configurations.

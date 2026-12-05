@@ -5,9 +5,9 @@ import {SIDECAR_ID,sidecarDefinition,mergeSidecarConfig} from './sidecar.mjs';
 import {nativePlatform} from '../server/platform.mjs';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState} from '../server/atomic-json.mjs';
+import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState,readTaskRecord} from '../server/atomic-json.mjs';
 import {deploymentPinned} from '../server/update-core.mjs';
-import {preserveStopLatch,readStopLatch,settleOrphanMacStop,serviceStopHint} from '../server/recovery.mjs';
+import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
  for(let attempt=1;;attempt++){
@@ -165,8 +165,11 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
    const latch=path.join(root,'data','emergency.stop');let stop=readStopLatch(latch);
    // macOS: the same proof ready uses settles an unconfirmed Stop that no open
    // task names, so a newer build can install over it. It leaves a confirmed
-   // Stop. Windows, an open task and any failed proof keep refusing.
+   // Stop. An open task and any failed proof keep refusing.
    if(process.platform==='darwin'&&stop?.unconfirmed&&!stop.invalid&&!readTaskState(path.join(root,'data','task-state.json'))){try{settleOrphanMacStop(latch);}catch{}stop=readStopLatch(latch);}
+   // Windows: the same orphan check ready uses, for a Stop that no open task
+   // names (an earlier controller's). An open task is carried over unchanged.
+   if(process.platform==='win32'&&stop?.unconfirmed&&!stop.invalid){try{const task=readTaskRecord(path.join(root,'data','task-state.json'));if(!task.open||typeof task.guard==='string'&&otherStopGuard(latch,task.guard))settleOrphanWindowsStop(latch);}catch{}stop=readStopLatch(latch);}
    if(stop?.unconfirmed||stop?.invalid)throw Error('stop_recovery_required_before_install');
   }
   let dataPrepared=false;

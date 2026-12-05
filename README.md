@@ -2,6 +2,8 @@
 
 <p align="center"><b>Desktop computer use for agents on Windows and macOS.</b><br>Your agent sees the screen and drives real apps on Windows and macOS: desktop automation with your real mouse and keyboard.</p>
 
+<p align="center">Works with <b>Antigravity</b>, <b>Claude Code</b> and <b>Codex</b>.</p>
+
 <p align="center">
   <a href="https://github.com/shayann07/antigravity-computer-use/releases/latest"><img src="https://img.shields.io/github/v/release/shayann07/antigravity-computer-use?label=release&amp;color=80abcf" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS-697e92" alt="Windows and macOS">
@@ -70,6 +72,25 @@ tar -xzf AntigravityComputerUse-*-macos-*.tar.gz
 ```
 
 Run `macos-bundle/install.command`, then `Setup.Mac.Permissions.command`. [Mac guide](docs/MACOS.md)
+
+</details>
+
+<details>
+<summary><b>Windows Defender flagged it?</b></summary>
+
+Defender can flag `AxonHost.exe` as `Trojan:Win32/Wacatac.B!ml`. The `!ml` means a
+machine-learning guess, not a known threat: AxonHost is unsigned, and it does what
+remote-control malware also does (reads windows, takes screenshots, sends mouse and
+keyboard input). Code signing through the SignPath Foundation is in progress ([#149](https://github.com/shayann07/antigravity-computer-use/issues/149)).
+
+1. Check that your copy is ours: compare the archive's SHA-256 with `SHA256SUMS.txt`
+   from the release page (see "Or by hand" above).
+2. If it matches, restore the file in Windows Security > Virus & threat protection >
+   Protection history, and choose **Allow on device**.
+3. It helps everyone if you report the false positive too:
+   [microsoft.com/wdsi/filesubmission](https://www.microsoft.com/wdsi/filesubmission).
+
+Only allow a copy whose hash matches. If it doesn't match, delete it and download again from the release page.
 
 </details>
 

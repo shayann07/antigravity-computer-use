@@ -47,4 +47,14 @@ export class TaskCoordinator {
   if(readTaskRecord(path.join(this.directory,'task-state.json')).open)refuse('global_owner_unverified','Task cleanup is not complete.');
   await lease.publishTaskOwner(Buffer.from(JSON.stringify({...this.record,closed:true})));await lease.release();this.held=null;this.record=null;
  }
+ // Leaves shared ownership exactly as a crash would: the owner record stays
+ // open and the open task stays as recovery evidence, so no other installation
+ // can take over until this one's task is recovered. Only the process-lifetime
+ // lease is let go, so a signalled controller can exit instead of hanging on a
+ // release that must refuse while the task is open.
+ async abandon(){
+  if(this.releasing)await this.releasing.catch(()=>{});
+  const lease=this.held;this.held=null;this.record=null;
+  if(lease)await lease.release();
+ }
 }

@@ -5,23 +5,24 @@ const str={type:'string'},num={type:'integer'},bool={type:'boolean'};
 const nodeCount={...num,minimum:1,maximum:500};
 const settle={...num,minimum:0,maximum:2000};
 const selectorText={type:'string',minLength:1,maxLength:1000};
-const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,query:str,max_nodes:nodeCount,settle_ms:settle},additionalProperties:false}};
+const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,max_width:{...num,minimum:100,maximum:1400},query:str,max_nodes:nodeCount,settle_ms:settle},additionalProperties:false}};
 const tool=(name,description,properties={},required=[])=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}});
 export const TOOLS=[
  tool('computer_apps','List desktop apps and opaque window handles. Set include_hidden to discover minimized windows and apps on other virtual desktops; do not confuse them with closed apps.',{include_hidden:bool}),
  tool('computer_grant','Select application instance for this task under the host permission policy. Native identity checks apply; model approval flags are rejected.',{hwnd:num,reason:str},['hwnd','reason']),
  tool('computer_request_access','Ask the human to approve up to 8 apps for this task, one local dialog each. Returns the access tier of each app: full, or click for terminals and IDEs (left click and scroll only). Input goes only to approved apps. Stop revokes every approval.',{hwnds:{type:'array',items:num,minItems:1,maxItems:8},reason:str},['hwnds','reason']),
- tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},max_nodes:nodeCount,query:str,settle_ms:settle,reason:str},['hwnd']),
+ tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},zoom:{type:'array',items:num,minItems:4,maxItems:4},max_nodes:nodeCount,query:str,settle_ms:settle,reason:str},['hwnd']),
  tool('computer_move','Move the real pointer to screenshot pixels without clicking; use to hover and inspect.',{...target},['hwnd','observation_id','x','y','reason']),
  tool('computer_click','Click an index, uniquely observed exact name/role/automation_id, or screenshot pixels. Clicks move the real cursor by default; physical:false explicitly requests a semantic action for an indexed control. Names resolve only in the current observation; ambiguity refuses. Pixel clicks always move the cursor; park_cursor:true puts it back where it was after the click, so hover menus close before the next screenshot.',{...target,button:{type:'string',enum:['left','right','middle']},clicks:{...num,minimum:1,maximum:3},physical:bool,park_cursor:bool},['hwnd','observation_id','reason']),
  tool('computer_type','Type up to 400 UTF-16 units into the observed focus/element. For larger text use explicit paste and verify the result.',{...target,text:{...str,maxLength:400}},['hwnd','observation_id','text','reason']),
  tool('computer_paste','Explicit clipboard operation: paste text into the observed editor, then restore saved clipboard formats unless another app changed it. Verify actual contents afterward.',{...target,text:{...str,maxLength:20000}},['hwnd','observation_id','text','reason']),
  tool('computer_set_value','Set an observed field by index or exact unique name/role/automation_id. Supply exactly one of text or numeric value. Inspect the result.',{...target,text:str,value:{type:'number'}},['hwnd','observation_id','reason']),
- tool('computer_key','Press a chord: ctrl+a, enter, tab, etc. Optional index focuses and verifies that control first; otherwise uses current focus. Native sensitive checks apply.',{...target,keys:str},['hwnd','observation_id','keys','reason']),
+ tool('computer_key','Press a chord: ctrl+a, enter, tab, etc. Optional index focuses and verifies that control first; otherwise uses current focus. Native sensitive checks apply.',{...target,keys:str,frames:{type:'integer',minimum:0,maximum:8},frame_width:{type:'integer',minimum:160,maximum:800}},['hwnd','observation_id','keys','reason']),
  tool('computer_scroll','Scroll element or screenshot point. Negative amount scrolls down.',{...target,amount:{...num,minimum:-20,maximum:20},horizontal:bool,into_view:bool},['hwnd','observation_id','reason']),
  tool('computer_drag','Drag real cursor; from/to are screenshot pixels. Or pass points (2-400 [x,y] screenshot points) for one continuous stroke through every point, such as a curve on a canvas.',{...target,from:{type:'array',items:num,minItems:2,maxItems:2},to:{type:'array',items:num,minItems:2,maxItems:2},points:{type:'array',items:{type:'array',items:num,minItems:2,maxItems:2},minItems:2,maxItems:400},steps:{...num,minimum:2,maximum:120},button:str},['hwnd','observation_id','reason']),
  tool('computer_focus','Activate an approved app.',{hwnd:num,reason:str,risk:{type:'string',enum:['routine','sensitive']}},['hwnd','reason']),
- tool('computer_resize_window','Set the client area of an approved, resizable top-level window to an exact size (DPI aware) for responsive-layout checks. Refuses windows without a sizing border. Replies with the resulting client size in physical and logical pixels; matched:false means the app enforced its own size limit. Clears old observations and returns fresh state.',{hwnd:num,client_width:{type:'integer',minimum:120,maximum:16384},client_height:{type:'integer',minimum:80,maximum:16384},units:{type:'string',enum:['physical','logical']},reason:str,risk:{type:'string',enum:['routine','sensitive']},observe:target.observe},['hwnd','client_width','client_height','reason']),
+ tool('computer_resize_window','Set the client area of an approved, resizable top-level window to an exact size (DPI aware) for responsive-layout checks. On macOS the size applies to the whole window frame (applies_to: window_frame). Refuses windows without a sizing border. Replies with the resulting client size in physical and logical pixels; matched:false means the app enforced its own size limit. Clears old observations and returns fresh state.',{hwnd:num,client_width:{type:'integer',minimum:120,maximum:16384},client_height:{type:'integer',minimum:80,maximum:16384},units:{type:'string',enum:['physical','logical']},reason:str,risk:{type:'string',enum:['routine','sensitive']},observe:target.observe},['hwnd','client_width','client_height','reason']),
+ tool('computer_window_state','Minimise, maximise or restore an approved top-level window with the system window command, so custom title bars do not matter. Replies with state_before, state and matched (false means the app kept its state). After minimize nothing is observed; restore it before observing. Maximise is Windows-only for now.',{hwnd:num,state:{type:'string',enum:['minimize','maximize','restore']},reason:str,risk:{type:'string',enum:['routine','sensitive']},observe:target.observe},['hwnd','state','reason']),
  tool('computer_fit_window','Explicitly restore and fit an approved window onto its nearest display working area, shrinking only as needed. Clears old observations and returns fresh state. Never moves between virtual desktops.',{hwnd:num,reason:str,risk:{type:'string',enum:['routine','sensitive']},observe:target.observe},['hwnd','reason']),
  tool('computer_close_window','Ask window to close under the host permission policy. Can discard unsaved work.',{hwnd:num,reason:str},['hwnd','reason']),
  tool('computer_clipboard','Explicit clipboard read/write. Explain the data and effect under the host permission policy.',{text:str,reason:str},['reason']),
@@ -30,7 +31,8 @@ export const TOOLS=[
  tool('computer_file_dialog','Fill and confirm an ALREADY OPEN native file picker. Use owner hwnd, fresh frame and exact path. entry_method clipboard explicitly uses temporary clipboard-preserving paste for atomic filename entry; keyboard is the compatibility default. Never confirms a mismatched filename.',{...target,path:str,action:{type:'string',enum:['open','save']},entry_method:{type:'string',enum:['keyboard','clipboard']}},['hwnd','observation_id','path','reason']),
  tool('computer_run','Run 1-8 predictable actions or observed waits sequentially. images:"all" returns a screenshot after every step, not only the last. Combined polling budgets are at most30seconds; slow observations can extend actual elapsed time. Stop on first failure or unmet wait; do not replay completed steps.',{hwnd:num,observation_id:str,steps:{type:'array',minItems:1,maxItems:contract.batch_steps,items:{type:'object'}},images:{type:'string',enum:['last','all']},reason:str},['hwnd','observation_id','steps','reason']),
  tool('computer_wait','Wait for expected UI text without repeating input: until waits for text to appear; until_gone waits for text you observed (such as a Cancel or progress label) to disappear, and the text must be visible when the wait starts. Supply exactly one. Optional abort_on strings stop early on a known failure; failures win if success and failure appear together. Do not combine abort_on with query: filtering may hide failures. Returns a fresh observation; with_image controls screenshot capture.',{hwnd:num,until:selectorText,until_gone:selectorText,abort_on:{type:'array',minItems:1,maxItems:8,items:selectorText},timeout_ms:{...num,minimum:100,maximum:30000},query:str,with_image:bool,reason:str},['hwnd','reason']),
- tool('computer_burst','Capture 2-10 screenshots of an approved window at a fixed interval (50-1000 ms), for checking a short animation or transition. Pictures only: no accessibility tree, no input, no observation_id.',{hwnd:num,frames:{...num,minimum:2,maximum:10},interval_ms:{...num,minimum:50,maximum:1000},max_width:{...num,minimum:100,maximum:1400},reason:str},['hwnd','reason']),
+ tool('computer_burst','Capture 2-10 screenshots of an approved window at a fixed interval (50-1000 ms), for checking a short animation or transition. Pictures only: no accessibility tree, no input, no observation_id.',{hwnd:num,frames:{...num,minimum:2,maximum:10},interval_ms:{...num,minimum:50,maximum:1000},max_width:{...num,minimum:100,maximum:1400},sheet:bool,reason:str},['hwnd','reason']),
+ tool('computer_watch','Wait, without sending input, until part of an approved window visibly changes (a region given as x,y,width,height in the pixels of your last full image of that window, or the whole window). Returns changed, after_ms and a fresh observation when it changed.',{hwnd:num,region:{type:'array',items:num,minItems:4,maxItems:4},timeout_ms:{...num,minimum:100,maximum:30000},threshold:{...num,minimum:1,maximum:255},with_image:bool,max_width:{...num,minimum:100,maximum:1400},reason:str},['hwnd','reason']),
  tool('computer_wait_change','Wait for the accessible text tree to differ from a fresh observation. Returns a fresh text-only observation. A change is not proof of success, and pixel-only changes may be invisible.',{hwnd:num,observation_id:str,timeout_ms:{...num,minimum:100,maximum:30000},reason:str},['hwnd','observation_id','reason']),
  tool('computer_feedback','Record an agent-observed concern as bounded, unverified local metadata. Automatic GitHub submission requires the installation reporting preference and authentication. No free text, screenshots, paths or task content are accepted.',{category:{type:'string',enum:['cursor_visual','focus','observation','workflow','performance','missing_capability','unexpected_pause','other']},operation:{type:'string',enum:['observe','click','type','scroll','drag','keyboard','launch','wait','update','other']},evidence:{type:'string',enum:['suspected','observed','reproduced']}},['category','operation','evidence']),
  tool('computer_end','Finish normally; no Antigravity restart needed.'),
@@ -39,7 +41,7 @@ export const TOOLS=[
  tool('computer_stop','Stop: halt input at once, release inputs, end the task and revoke app approvals. Report and wait for the human; never retry immediately.'),
  tool('computer_status','Read status without permission prompts or screenshots.')
 ];
-const OPS={computer_move:'move',computer_click:'click',computer_type:'type',computer_paste:'paste',computer_key:'key',computer_scroll:'scroll',computer_drag:'drag',computer_focus:'focus',computer_fit_window:'fit_window',computer_resize_window:'resize_window',computer_close_window:'close_window',computer_set_value:'set_value',computer_clipboard:'clipboard',computer_open:'open',computer_file_dialog:'file_dialog'};
+const OPS={computer_move:'move',computer_click:'click',computer_type:'type',computer_paste:'paste',computer_key:'key',computer_scroll:'scroll',computer_drag:'drag',computer_focus:'focus',computer_fit_window:'fit_window',computer_resize_window:'resize_window',computer_window_state:'window_state',computer_close_window:'close_window',computer_set_value:'set_value',computer_clipboard:'clipboard',computer_open:'open',computer_file_dialog:'file_dialog'};
 // Schema and argument errors are raised before any input is sent, so they carry
 // bad_arguments and route to fix_arguments_and_retry instead of diagnostics.
 export function validate(name,args){
@@ -85,13 +87,21 @@ export async function call(r,name,a){
  if(name==='computer_status')return r.status();
  if(name==='computer_controls')return r.showControls();
  if(name==='computer_ready')return r.ready(a);
- if(name==='computer_apps')return {windows:(await r.driver.call('list_apps',{include_hidden:a.include_hidden===true})).result.windows.filter(w=>![r.guardian.pid,r.driver.info?.pid,process.pid,process.ppid].includes(w.pid))};
+ if(name==='computer_apps'){
+  const windows=(await r.driver.call('list_apps',{include_hidden:a.include_hidden===true})).result.windows.filter(w=>![r.guardian.pid,r.driver.info?.pid,process.pid,process.ppid].includes(w.pid));
+  // The stale refusal tells the agent to run apps once. A handle apps lists
+  // again is usable again: its next use still re-checks identity against the
+  // process it was first seen with, so a reused handle stays refused.
+  for(const w of windows)r.staleHandles?.delete(Number(w.hwnd));
+  return {windows};
+ }
  if(name==='computer_grant')return {approved:await r.grant(a.hwnd,a.reason)};
  if(name==='computer_request_access')return r.requestAccess(a);
  if(name==='computer_snapshot')return r.observe(a);
  if(name==='computer_wait')return r.wait(a);
  if(name==='computer_wait_change')return r.waitChange(a);
  if(name==='computer_burst')return r.burst(a);
+ if(name==='computer_watch')return r.watch(a);
  if(name==='computer_feedback')return r.feedback(a);
  if(name==='computer_end')return r.finish();
  if(name==='computer_stop')return r.stop();
@@ -178,7 +188,8 @@ function stepImages(clean){
 }
 export function content(v){
  const image=v?.image;const clean={...v};const steps=stepImages(clean);
- if(Array.isArray(clean.images)){for(const shot of clean.images)if(shot?.data)steps.push({type:'image',data:shot.data,mimeType:shot.mime||'image/jpeg'});clean.images=clean.images.map(shot=>({width:shot?.width,height:shot?.height,source:shot?.source,scale:shot?.scale,at_ms:shot?.at_ms}));}
+ // A contact sheet already shows every frame; send it instead of each one.
+ if(Array.isArray(clean.images)){for(const shot of clean.images)if(shot?.data&&!v?.sheet?.data)steps.push({type:'image',data:shot.data,mimeType:shot.mime||'image/jpeg'});clean.images=clean.images.map(shot=>({width:shot?.width,height:shot?.height,source:shot?.source,scale:shot?.scale,at_ms:shot?.at_ms}));}
  if(v?.metadata){
   clean.metadata={...v.metadata};
   // The rendered tree already contains the observation-scoped control indexes.
@@ -187,5 +198,6 @@ export function content(v){
   delete clean.metadata.image;
  }
  if(image)clean.image={width:image.width,height:image.height,source:image.source,scale:image.scale,client:image.client};
- return [{type:'text',text:JSON.stringify(clean)},...steps,...(image?.data?[{type:'image',data:image.data,mimeType:image.mime||'image/jpeg'}]:[])];
+ const sheet=v?.sheet?.data?v.sheet:null;if(sheet)clean.sheet={width:sheet.width,height:sheet.height,cells:sheet.cells,view_only:true};
+ return [{type:'text',text:JSON.stringify(clean)},...steps,...(sheet?[{type:'image',data:sheet.data,mimeType:sheet.mime||'image/jpeg'}]:[]),...(image?.data?[{type:'image',data:image.data,mimeType:image.mime||'image/jpeg'}]:[])];
 }
