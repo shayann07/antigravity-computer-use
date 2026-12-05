@@ -91,9 +91,21 @@ test('a macOS chord releases its key without the focus fence, so Cmd+N is not an
  assert.doesNotMatch(release,/MacFence\.check\(\)/);
 });
 
+test('#154: macOS 27.3+ setup and errors point to the settings panes; older macOS keeps the prompt flow',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift'),host=read('../server/native/AxonHost.swift'),guardian=read('../server/native/macos/MacGuardian.swift');
+ assert.match(ops,/func macSettingsOnlyGrants\(major: Int, minor: Int\) -> Bool \{ major > 27 \|\| \(major == 27 && minor >= 3\) \}/);
+ assert.match(ops,/The macOS 27\.3 settings-only switch reads the wrong versions/,'version gate is in the CI self-test');
+ const setup=ops.slice(ops.indexOf('func macSetup()'),ops.indexOf('func macContractTest()'));
+ const gated=setup.slice(setup.indexOf('if macGrantsAreSettingsOnly {'),setup.indexOf('return\n    }'));
+ assert.doesNotMatch(gated,/AXIsProcessTrustedWithOptions|CGRequestScreenCaptureAccess/,'no dead prompts on 27.3+');
+ assert.match(gated,/Privacy_ScreenCapture/);
+ assert.match(setup.slice(setup.indexOf('return\n    }')),/AXIsProcessTrustedWithOptions\(\[kAXTrustedCheckOptionPrompt/,'older macOS still prompts');
+ assert.match(host,/macGrantsAreSettingsOnly \? macSettingsOnlySteps/);
+ assert.match(guardian,/macGrantsAreSettingsOnly\s+\? "Control has not started\. " \+ macSettingsOnlySteps/);
+});
 test('the macOS access card hands the keyboard back to the app that had it',()=>{
  const card=read('../server/native/macos/MacAccessPrompt.swift');
- const show=card.slice(card.indexOf('let previous = NSWorkspace.shared.frontmostApplication'));
+ const show=card.slice(card.indexOf("let front = macFrontmostPid()"));
  assert.ok(show.indexOf('let previous')<show.indexOf('NSApp.activate()'),'remembered before the card takes activation');
  assert.match(show,/panel\.orderOut\(nil\); onPanel\(nil\)[\s\S]*?macYieldActivation\(to: previous\)\s+NSApp\.deactivate\(\)/);
  const yieldFn=card.slice(card.indexOf('func macYieldActivation('),card.indexOf('enum MacAccessPrompt'));

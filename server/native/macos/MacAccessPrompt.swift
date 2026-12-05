@@ -364,7 +364,8 @@ enum MacAccessPrompt {
         onPanel(panel)
         // The app the person was using, to hand the keyboard back to after the
         // card (see below).
-        let previous = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
+        let front = macFrontmostPid()
+        let previous = front > 0 && front != getpid() ? NSRunningApplication(processIdentifier: front) : nil
         // Ask to become the active app so Return and Esc reach the card. macOS
         // may refuse a background helper; the card is shown regardless and a
         // click on it gives it the keyboard.
