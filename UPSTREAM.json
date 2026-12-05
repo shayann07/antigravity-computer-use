@@ -504,7 +504,7 @@
     },
     {
       "path": "docs/PERFORMANCE.md",
-      "sha256": "d3c0b852ce2d810131a9cd718e28af731d9d1e8fb84c5d6abaf329d8ed4c881c"
+      "sha256": "d926091ea0828bd0e8f16e1f7557e510e06fd16b56be835232606329168fca4f"
     },
     {
       "path": "docs/internal/HANDOFF.md",
@@ -776,7 +776,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "b5aa0efd505e81830fa923331b906e374f2323b8c464901097fb3c4b4fe6e6cc"
+      "sha256": "3c52297623dc0411d43f5e76d090e5319d1612418e67baf30e040f2db8ac889e"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",
@@ -852,7 +852,7 @@
     },
     {
       "path": "scripts/compare-runs.mjs",
-      "sha256": "428de5857301dfd614ad750593275fd9402b44d603ef877ae8b56e2d89c4639a",
+      "sha256": "8c3f87160414130df4d65997d4adb78ad421b5032df9ddde50d3da91f6244264",
       "origin_revision": "a44e532a74fe6863e8c31fd612af99a80ee1273a",
       "modifications": "Qualification, trace validation and evidence preservation repairs"
     },
@@ -876,7 +876,7 @@
     },
     {
       "path": "docs/qualification.md",
-      "sha256": "6c106ef780da4501f02c2a063094f98cbd0f0f54f76f4c41f48432df859d6ee9"
+      "sha256": "4ac9bd03bb204e63f29749b3a598b24fcf6ca716f1bd0e253d1cb44b2dc6b736"
     },
     {
       "path": "tests/ready-shortcuts.test.mjs",
@@ -936,7 +936,7 @@
     },
     {
       "path": "docs/HUD-AVOIDANCE.md",
-      "sha256": "34afd568ac139720491bfa073ef72f92a32de5018706d085c52143854ddb3021"
+      "sha256": "0871e8d58512ae08772f3fcbfc662012c5ef04f5095f7ea32c8c8e8b0e9d1386"
     },
     {
       "path": "package.json",
@@ -952,7 +952,7 @@
     },
     {
       "path": "docs/MACOS-GLASS-MATERIAL.md",
-      "sha256": "b1ed6ab42fef3d33a9cc83a79cc9afe7e867af19d17ab509f96ea2e2a0dd92a4"
+      "sha256": "af890ad3dd43f5cb3cd68ec8545bceb6003a86246a33ad5df458f0393e4c04e6"
     },
     {
       "path": "tests/macos-compiler-lease.test.mjs",
@@ -960,7 +960,7 @@
     },
     {
       "path": "docs/MACOS-CONSENT-TAKEOVER.md",
-      "sha256": "c79f78ca8a6ecd5ab4457b75346d58eeaf8a331cfa3b3fafacf291c8fbef4d46"
+      "sha256": "d6093729989f7d41e2941e5c605d36933820522cf9374401d077169570ae6fd7"
     }
   ],
   "external_files": [
