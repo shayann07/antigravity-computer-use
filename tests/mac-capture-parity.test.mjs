@@ -91,6 +91,17 @@ test('a macOS chord releases its key without the focus fence, so Cmd+N is not an
  assert.doesNotMatch(release,/MacFence\.check\(\)/);
 });
 
+test('#161: only a full-display MenuBarAgent layer from /System is skipped by the macOS occlusion check',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const rule=ops.slice(ops.indexOf('func macIsPassThroughOverlay('),ops.indexOf('func macIsOwnChrome('));
+ assert.match(rule,/ownerName == "MenuBarAgent", let ownerPath, ownerPath\.hasPrefix\("\/System\/"\), layer > 0/);
+ assert.match(rule,/bounds\.contains\(\$0\)/,'it must span a whole display');
+ const verdict=ops.slice(ops.indexOf('func macTopWindowVerdict('),ops.indexOf('func macBringToFront('));
+ assert.match(verdict,/row\.own \|\| row\.passThrough \|\|/);
+ assert.match(ops,/rows\.first\(where: \{ !\$0\.own && !\$0\.passThrough &&/,'the popover exception ignores it too');
+ // The contract self-test runs on every Mac CI job.
+ assert.match(ops,/The MenuBarAgent overlay rule passes the wrong windows/);
+});
 test('a macOS window handle is retired only when the window is proven gone, not when its app is busy',()=>{
  const host=read('../server/native/AxonHost.swift');
  const gone=host.slice(host.indexOf('func axWindowGone('),host.indexOf('// The element under a screen point'));
