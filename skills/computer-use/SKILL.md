@@ -63,7 +63,7 @@ H/F/N are the observed handle, frame and index. Brackets mark optional flags.
 | `move` | `--hwnd H --observation-id F --x X --y Y --risk routine --reason TEXT`; hover without clicking |
 | `drag` | `--hwnd H --observation-id F --from X,Y --to X,Y --risk routine --reason TEXT` (write an array once: `X,Y` or JSON `'[X,Y]'`) |
 | `drag` (curve) | `--points '[[X,Y],[X,Y],...]'` in place of from/to: 2–400 points from the viewed image, one continuous stroke through every point |
-| `key` | `--hwnd H --observation-id F --keys CHORD --risk routine --reason TEXT [--index N] [--image]`; the flag is `--keys`, also inside `run --step key`; games: a timed burst `--keys "w:1200,w+a:800,none:200"` holds keys for those ms (15 s max, Windows) |
+| `key` | `--hwnd H --observation-id F --keys CHORD --risk routine --reason TEXT [--index N] [--image]`; the flag is `--keys`, also inside `run --step key`; games: a timed burst `--keys "w:1200,w+a:800,none:200"` holds keys for those ms (15 s max; macOS: a held letter types once, games see it held) |
 | `set_value` | `--hwnd H --observation-id F --name TEXT --role Edit --text VALUE --risk routine --reason TEXT`; or `--index N` |
 | `file_dialog` | `--hwnd OWNER --observation-id F --path FILE --action open` (or `save`) `--entry-method clipboard --reason TEXT` |
 | `run` | `--hwnd H --observation-id F --reason TEXT --step COMMAND` followed by that step's flags; repeat at most 8 times, omitting per-step owner/frame. Add `--images all` before the first step for per-step images |

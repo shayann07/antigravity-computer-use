@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "e4d72f6a7624606d8f93facfc1eadce1ecf103acb1d411d3d13ae50cd3261abc",
+      "local_sha256": "c1b007455d3c78b8ef0b99cb6aa6729a07d70f2a5fdb0a7ba7b73de6ce7f1c66",
       "modified": true
     },
     {
@@ -308,11 +308,11 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "2192d1652afa0cbb63ca12abfdb384fe93e9a35e2ba4341081e1b5d2588f074a"
+      "sha256": "0f904d52596d9eed1ae190d11c114b905f016e037c471c974aada898562bf0d0"
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "a657d8e72d3c6034cbeb42923603d5f9d1961e2e13111ae539af2f95cd069253"
+      "sha256": "584c15537b9650ae0b19141d6a38b14a555451b60e7d9a50076cba46cfa0bf47"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -324,7 +324,7 @@
     },
     {
       "path": "tests/desktop-service.test.mjs",
-      "sha256": "406f501ddfb0758b8649bac470d00ef6bf6c9dc97f9aa6a69e9f7b9dd9e0c4b0"
+      "sha256": "7bbf1c4b6f6745051427ed5b43d7abdae791214a9e7ce288c2c970e230f0a358"
     },
     {
       "path": "tests/installed-direct-smoke.mjs",
@@ -388,7 +388,7 @@
     },
     {
       "path": "tests/workflow.test.mjs",
-      "sha256": "d2ee1b8b28050a2f584f06b891e3a35a9af6efae4b1d29475fe8aa10e0d395cb"
+      "sha256": "0c84d334e300c33b2d05fed2edb4a95f43b05cd2b9554a0422e1eccbd735225b"
     },
     {
       "path": "tests/ProviderFailureTarget.cs",
@@ -616,7 +616,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "66a2bbc354520b4a5acb0585a46dcfe5d1d58f2bc3e1c72f79ed29df9ad4950d"
+      "sha256": "484a2d076060c64690a5e2e16a59e07fb35fe0e2618aa982fecd293ec1e7befa"
     },
     {
       "path": "docs/MACOS.md",
@@ -920,11 +920,11 @@
     },
     {
       "path": "server/task-coordinator.mjs",
-      "sha256": "a35379f99870155903f9730ec1037e46a1b75895c87d17396d428b73798bd21f"
+      "sha256": "c47b67dc206ed155f09901fbfece1e7629c05729d001fffdb597ac361c0d5c30"
     },
     {
       "path": "tests/task-coordinator.test.mjs",
-      "sha256": "cfc2778134e7dbc67923bb650e6873d87641c6e14c51a095f6e7e6d898ce8b3b"
+      "sha256": "745f65279dd091dd02a32c0605526e792e7a33743e2c9bcb958613eaa51843fd"
     },
     {
       "path": "docs/TASK-OWNERSHIP.md",
