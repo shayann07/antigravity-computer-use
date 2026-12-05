@@ -88,7 +88,13 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
   const shutdown=()=>{
     if(shutdownPending)return shutdownPending;
     shutdownPending=(async()=>{closing=true;
-    try{await runtime.close();if(coordinator?.held)await coordinator.release();while(pendingIncidents.size)await Promise.allSettled([...pendingIncidents]);}catch(error){closing=false;throw error;}
+    try{await runtime.close();
+    // A signal can arrive with a stopped task still open (the shutdown command
+    // refuses that case). Releasing shared ownership must then refuse, which
+    // left the service running after SIGTERM; keep the crash-equivalent
+    // recovery evidence instead and let the process exit.
+    if(coordinator?.held){let open=true;try{open=runtime.status().task_open!==false;}catch{}if(open)await coordinator.abandon();else await coordinator.release();}
+    while(pendingIncidents.size)await Promise.allSettled([...pendingIncidents]);}catch(error){closing=false;throw error;}
     clearInterval(expiry);
     for(const socket of sockets)socket.end();server.close();
     try{const saved=JSON.parse(fs.readFileSync(file));if(saved.pid===process.pid&&saved.secret===secret)fs.unlinkSync(file);}catch{}

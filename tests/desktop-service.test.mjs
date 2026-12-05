@@ -88,6 +88,20 @@ test('idle cleanup cannot end an open or paused task during a long decision gap'
   }finally{await service.shutdown();fs.rmSync(dir,{recursive:true,force:true});}
  }
 });
+test('a signalled shutdown with a stopped task open keeps shared ownership as recovery evidence and still closes',{timeout:15000},async()=>{
+ // Mirrors the real coordinator: releasing refuses while the task is open.
+ for(const taskOpen of [true,false]){
+  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-signal-open-'));const calls=[];
+  const taskCoordinator={held:{},async ensure(){},async release(){calls.push('release');if(taskOpen)throw Object.assign(Error('Task cleanup is not complete.'),{code:'global_owner_unverified'});this.held=null;},async abandon(){calls.push('abandon');this.held=null;}};
+  const runtime={status:()=>({state:'stopped',task_open:taskOpen}),async close(){calls.push('close');}};
+  const service=await serveDesktop({directory:dir,runtime,taskCoordinator,idlePolicy:'release'});
+  try{
+   await service.shutdown();
+   assert.deepEqual(calls,taskOpen?['close','abandon']:['close','release']);
+   assert.equal(service.server.listening,false);assert(!fs.existsSync(service.file));
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
+});
 test('idle cleanup defers if runtime task state cannot be read',async()=>{
  for(const status of [()=>{throw Error('state unavailable');},()=>({state:'idle'}),()=>({state:'unknown',task_open:false})]){
   const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-idle-unknown-'));let closes=0;
