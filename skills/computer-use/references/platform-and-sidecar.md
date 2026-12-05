@@ -10,6 +10,7 @@ The installed App sidecar keeps a passive listener across tasks. Finish with `en
 The pinned launcher's build must match the listener. Windows Agent Manager terminal jobs can run on an isolated `exebox` desktop, even in Turbo.
 If the sidecar is unavailable, the human starts the controller starter named in SKILL.md on the normal desktop or restarts the App's Computer Use sidecar.
 Do not use WMI, switch desktops, change policy or restart a live unresponsive controller to get around this boundary.
+If the desktop command itself fails with "Access is denied", or replies `caller_low_integrity`, your terminal runs in a sandbox (for example the Antigravity CLI with `--sandbox`). Stop and ask the human to run you without the sandbox; do not retry or work around it.
 
 The direct Sidecar currently shares one task state between callers; it does not
 authenticate which conversation owns the session. Individual actions are
