@@ -3,7 +3,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {dataDir} from '../server/build.mjs';
 import {VERSION,BUILD_ID} from '../server/version.mjs';
 import {TOOLS,validate} from '../server/desktop-tools.mjs';
@@ -69,6 +69,7 @@ function validatePlanArguments(args){
  if(path.resolve(args.plan_file)===path.resolve(args.ledger))throw Object.assign(Error('The ledger must be a different file from the plan.'),{code:'bad_arguments'});
 }
 const printReply=value=>{
+  value=withCallerIntegrity(value);
   if(typeof value.task_token==='string'&&value.task_token.length===64&&/^[a-f0-9]{64}$/.test(value.task_token))value={...value,task_command_prefix:desktopCommand(process.execPath,process.argv[1])+' --task '+value.task_token};
   console.log(encodeReply(replyMode==='brief'?briefReply(value):value));
 };
@@ -79,6 +80,24 @@ export function failureReply(error){
  if(Number.isSafeInteger(error.recovery_attempts_remaining))result.recovery_attempts_remaining=error.recovery_attempts_remaining;
  Object.assign(result,recoveryAdvice(result));
  return result;
+}
+// #156: an agent that runs commands at Low integrity (a sandboxed terminal,
+// such as the Antigravity CLI's) cannot reach the controller's pipe or private
+// folder; Windows keeps them apart on purpose. Say so instead of reporting an
+// unreachable or unresponsive service. Checked only on these failures.
+const CONNECTION_FAILURES=new Set(['session_unavailable','session_unresponsive','session_disconnected','private_storage_unavailable']);
+const LOW_INTEGRITY=['S-1-16-0','S-1-16-4096'];
+export function callerIntegrityLow({platform=process.platform,run=spawnSync}={}){
+ if(platform!=='win32')return false;
+ try{const r=run('whoami',['/groups','/fo','csv','/nh'],{encoding:'utf8',windowsHide:true,timeout:5000});return r.status===0&&LOW_INTEGRITY.some(sid=>String(r.stdout).includes('"'+sid+'"'));}catch{return false;}
+}
+export function withCallerIntegrity(result,isLow=callerIntegrityLow){
+ if(!result||result.ok!==false)return result;
+ const code=result.error?.code;
+ if(!CONNECTION_FAILURES.has(code)&&result.diagnostic_error!=='private_diagnostic_storage_unavailable')return result;
+ if(!isLow())return result;
+ const {recovery,...rest}=result;
+ return {...rest,error:{code:'caller_low_integrity',message:'This command runs at Low integrity, so Windows keeps it away from the desktop controller (this is the agent sandbox, not a broken install). Run the agent so its terminal commands are not sandboxed, then ask again. Nothing was sent to the desktop.',cause:code},next_action:'run_agent_unsandboxed',replay_allowed:false};
 }
 export async function recordedFailureReply(error){
  const result=failureReply(error);

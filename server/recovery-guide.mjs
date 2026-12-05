@@ -26,6 +26,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  await_human_unlock:entry(H,null,'The human unlocks the desktop; then run ready again.','The lock screen is human-only.'),
  wait_for_update:entry(A,'status','Wait until status shows the update finished; send no input meanwhile.'),
  wait_for_pending_operation:entry(A,'status','Wait for the running action to finish (status shows it), then send the next one.'),
+ run_agent_unsandboxed:entry(H,null,'The human runs the agent so its terminal commands are not sandboxed (normal integrity), then asks again.','The agent runs commands at Low integrity, which Windows keeps away from the desktop controller on purpose.'),
  human_restart_controller:entry(H,'start','The human starts the installed controller launcher on the normal desktop; then run apps and observe again.'),
  ready_then_use_task_token:entry(A,'ready','No other task is open in this session.'),
  end_owned_task_then_shutdown:entry(A,'end','This session owns the open task.'),
