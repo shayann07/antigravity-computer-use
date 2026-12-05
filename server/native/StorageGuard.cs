@@ -77,6 +77,50 @@ internal static class StorageGuard {
             }
         }finally{CloseHandle(directory);}
     }
+    // The same kernel fence as Lease, held only between an "acquire" and a
+    // "release" line, so one resident process replaces a helper start per input
+    // action. A Mutex is re-entrant for its owning thread, so "held" is tracked
+    // here and a second acquire is refused. Every request runs on this thread,
+    // which owns the mutex. End of input (or process death) releases the fence.
+    static int LeaseStandby(string root){
+        string ancestor=root;while(!String.IsNullOrEmpty(ancestor)){if(Directory.Exists(ancestor))NoLink(ancestor);ancestor=Path.GetDirectoryName(ancestor);}
+        if(Directory.Exists(root))Owner(root);
+        IntPtr directory=CreateFileW(root,0x81,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero); // LIST_DIRECTORY | READ_ATTRIBUTES
+        if(directory==new IntPtr(-1))Refuse("service_ownership_unavailable",root,"Cannot open the controller data directory for ownership.");
+        try{
+            FileIdentity info;if(!GetFileInformationByHandle(directory,out info)||(info.Attributes&0x10)==0||(info.Attributes&0x400)!=0)Refuse("service_ownership_unavailable",root,"Controller ownership requires a real directory, not a link.");
+            var volume=new StringBuilder(512);if(!GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(root),volume,volume.Capacity))Refuse("service_ownership_unavailable",root,"Cannot identify the controller volume.");
+            string identity=volume.ToString().ToUpperInvariant()+"|"+info.Volume.ToString("X8")+"|"+info.IndexHigh.ToString("X8")+info.IndexLow.ToString("X8"),name;
+            using(var sha=SHA256.Create())name="Global\\AGCU.Service."+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Me.Value+"|"+identity))).Replace("-","");
+            var acl=new MutexSecurity();
+            foreach(var sid in new SecurityIdentifier[]{Me,SystemSid,AdminSid})acl.AddAccessRule(new MutexAccessRule(sid,MutexRights.FullControl,AccessControlType.Allow));
+            bool created,held=false;int pid=System.Diagnostics.Process.GetCurrentProcess().Id;var json=new JavaScriptSerializer();
+            using(var mutex=new Mutex(false,name,out created,acl)){
+                try{
+                    if(!Trusted(mutex.GetAccessControl().GetOwner(typeof(SecurityIdentifier))))Refuse("service_ownership_untrusted",root,"The controller ownership object has an unrelated owner.");
+                    Console.WriteLine(json.Serialize(new {ok=true,standby_ready=true,pid=pid}));Console.Out.Flush();
+                    string line;while((line=Console.In.ReadLine())!=null){
+                        var request=json.DeserializeObject(line) as Dictionary<string,object>;
+                        string operation=request!=null&&request.ContainsKey("op")?Convert.ToString(request["op"]):"";
+                        if(operation=="acquire"){
+                            if(held){Console.WriteLine(json.Serialize(new {ok=false,error=new {code="lease_already_held",message="This standby helper already holds the fence."}}));Console.Out.Flush();continue;}
+                            ancestor=root;while(!String.IsNullOrEmpty(ancestor)){if(Directory.Exists(ancestor))NoLink(ancestor);ancestor=Path.GetDirectoryName(ancestor);}
+                            bool owned;try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
+                            if(!owned){Console.WriteLine(json.Serialize(new {ok=false,error=new {code="service_already_running",path=root,message="Another controller owns this private data directory. Reconnect to it; no competing runtime was started."}}));Console.Out.Flush();continue;}
+                            held=true;
+                            PrepareLeaseData(root);
+                            Console.WriteLine(json.Serialize(new {ok=true,lease_acquired=true,private_storage_verified=true,pid=pid}));Console.Out.Flush();
+                        } else if(operation=="release"){
+                            if(!held)throw new InvalidOperationException("Release without a held fence.");
+                            held=false;mutex.ReleaseMutex();
+                            Console.WriteLine(json.Serialize(new {ok=true,released=true}));Console.Out.Flush();
+                        } else throw new InvalidOperationException("Invalid standby lease operation.");
+                    }
+                    return 0;
+                }finally{if(held)mutex.ReleaseMutex();}
+            }
+        }finally{CloseHandle(directory);}
+    }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool GetVolumeNameForVolumeMountPoint(string mount,StringBuilder name,int length);
     sealed class Refusal : Exception {
         internal string Code,Target;
@@ -241,6 +285,7 @@ internal static class StorageGuard {
             if(args.Length!=2)throw new ArgumentException("Pass install/data/legacy/verify/verify-tree/verify-data-tree and one dedicated folder.");
             string mode=args[0],root=Canonical(args[1]);
             if(mode=="lease")return Lease(root);
+            if(mode=="lease-standby")return LeaseStandby(root);
             if(mode!="install"&&mode!="data"&&mode!="legacy"&&mode!="verify"&&mode!="verify-tree"&&mode!="verify-data-tree")throw new ArgumentException("Unknown storage operation.");
             if(mode=="install"||mode=="verify-tree")Ancestors(root);
             else {string parent=Path.GetDirectoryName(root);while(!String.IsNullOrEmpty(parent)){if(Directory.Exists(parent))NoLink(parent);parent=Path.GetDirectoryName(parent);}}

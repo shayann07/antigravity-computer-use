@@ -1375,7 +1375,7 @@ const handlers = {
       // was the most common duplicate line in a session.
       return act('set_value', args, (r) => `set field via ${r.method}${r.normalised_by_app ? ' (app normalised it)' : ''}.`);
     }
-    return act('type', args, (r) => `typed ${r.typed} characters${r.background ? ` via ${r.method} (window left where it was)` : ''}.`);
+    return act('type', args, (r) => `typed ${r.typed} characters${r.background ? ` via ${r.method} (window left where it was)` : ''}${r.text_verified === false ? ' (the target exposes no text, so delivery was not read back; observe before relying on it)' : ''}.`);
   },
 
   async computer_open(args) {

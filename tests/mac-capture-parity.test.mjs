@@ -1,0 +1,136 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';import fs from 'node:fs';
+import {Runtime} from '../server/runtime.mjs';
+
+const read=file=>fs.readFileSync(new URL(file,import.meta.url),'utf8');
+
+function onPlatform(name,run){
+ const platform=Object.getOwnPropertyDescriptor(process,'platform');
+ Object.defineProperty(process,'platform',{value:name});
+ return Promise.resolve().then(run).finally(()=>Object.defineProperty(process,'platform',platform));
+}
+
+function runtime(reply){
+ const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};guardian.request=async()=>({ok:true});
+ const calls=[];const driver={epoch:1,info:{pid:9},async call(op,payload){calls.push({op,payload});return {result:reply(op,payload,calls)};}};
+ const r=new Runtime({guardian,driver,sessions:{register(){},close(){},async withInput(_o,_t,run){return run();}}});
+ r.grant=async()=>({pid:20,started:1,path:'/Applications/Calculator.app',rect:[0,0,800,600]});r.check=()=>{};r.stamp=()=>({__session:'s'});
+ return {r,calls,guardian};
+}
+
+test('macOS watch samples the window instead of refusing, and maps a region to fractions',()=>onPlatform('darwin',async()=>{
+ const still=Buffer.alloc(8,50).toString('base64'),moved=Buffer.from([50,50,50,200,50,50,50,50]).toString('base64');
+ const {r,calls,guardian}=runtime((op,_p,all)=>op==='luma'?{grid:all.filter(c=>c.op==='luma').length<3?still:moved,grid_width:4,grid_height:2}:{});
+ r.observe=async()=>({observation_id:'o1'});
+ r.lastImageSize=new Map([[5,{width:400,height:300}]]);
+ const out=await r.watch({hwnd:5,region:[100,75,200,150],timeout_ms:5000,reason:'wait for the result'});
+ assert.equal(out.changed,true);assert.equal(out.cells_changed,1);assert.equal(out.observation_id,'o1');
+ assert.deepEqual(calls[0].payload.region,[0.25,0.25,0.5,0.5]);
+ assert.equal(guardian.messages.filter(m=>m.op==='capture_end').length,1);
+}));
+
+test('macOS zoom needs a full image first, like Windows',()=>onPlatform('darwin',async()=>{
+ const {r}=runtime(()=>({}));
+ assert.throws(()=>Runtime.prototype.zoomFractions.call(r,5,[0,0,10,10]),e=>e.code==='no_image');
+ r.lastImageSize=new Map([[5,{width:400,height:300}]]);
+ assert.deepEqual(Runtime.prototype.zoomFractions.call(r,5,[200,150,200,150]),[0.5,0.5,0.5,0.5]);
+}));
+
+test('macOS burst asks the native host for one contact sheet',()=>onPlatform('darwin',async()=>{
+ const {r,calls}=runtime(op=>op==='compose_sheet'?{data:'c2hlZXQ=',width:100,height:50,cells:2,view_only:true}:{data:'aW1n',width:400,height:300,source:[0,0,800,600],capture:'window'});
+ const out=await r.burst({hwnd:5,frames:2,interval_ms:50,reason:'check a fade'});
+ assert.deepEqual(calls.map(c=>c.op),['screenshot','screenshot','compose_sheet']);
+ assert.equal(out.sheet.view_only,true);
+ // The macOS fence refuses any op without the session stamp, so the sheet carries it.
+ assert.equal(calls.at(-1).payload.__session,'s');
+}));
+
+test('the macOS host implements luma, compose_sheet and zoom with the Windows contract',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift'),runtimeSource=read('../server/runtime.mjs');
+ assert.match(host,/case "luma": return try macLuma\(a\)/);
+ assert.match(host,/case "compose_sheet": return try macComposeSheet\(a\)/);
+ assert.match(ops,/func macCapture[\s\S]*?macFractions\(args\["zoom"\]\)[\s\S]*?"zoom": true/);
+ // Same luminance weights as FrameSheet.Luma, so thresholds mean the same on both systems.
+ assert.match(ops,/\* 77 \+ Int\(pixels\[o \+ 1\]\) \* 150 \+ Int\(pixels\[o \+ 2\]\) \* 29/);
+ // OCR positions are in full-window pixels, so a zoomed picture never asks for OCR.
+ assert.match(runtimeSource,/needsOcr&&!zoom\?\{ocr:true\}/);
+ assert.doesNotMatch(runtimeSource,/available on Windows only for now/);
+});
+
+test('macOS timed key bursts are parsed before focus, ledgered, and always released',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift');
+ assert.doesNotMatch(host,/burst_unsupported/);
+ const opKey=host.slice(host.indexOf('func opKey('));
+ // Refusals come before anything is focused, so "no input was sent" is true.
+ assert.ok(opKey.indexOf('macParseKeyBurst(chord)')<opKey.indexOf('macBringToFront(a)'));
+ const run=host.slice(host.indexOf('func macRunKeyBurst('),host.indexOf('func opKey('));
+ // Every key event goes through the ledgered, fenced post(); anything post()
+ // cannot release after a Stop is released from the ledger.
+ assert.doesNotMatch(run,/\.post\(tap:/);
+ assert.match(run,/if !released \|\| failure != nil \{ released = MacInputLedger\.recover\(\) \}/);
+ assert.match(run,/macFrontmostPid\(\) != pid/);
+ assert.match(run,/min\(15, scheduled - elapsed\(\)\)/,'the hold loop sleeps in short slices');
+ // Focus lost at a key event (the fence refuses before sending) is the same
+ // interruption as focus lost during a wait, never an unknown outcome.
+ assert.match(run,/catch let error as AxonError where error\.code == "focus_changed" \{[^}]*focusLost = true; finished = true/);
+ assert.ok(run.indexOf('where error.code == "focus_changed"')<run.indexOf('catch { failure = error }'),'the focus case is caught before the general failure');
+ assert.match(run,/if focusLost \{ res\["interrupted"\] = "focus_lost"; res\["keys_released"\] = true \}/);
+ // The parser and its refusals run in the CI contract self-test.
+ assert.match(ops,/macParseKeyBurst\("w:1200, w\+a:800,none:200"\)/);
+ for(const refused of ['esc','cmd','ctrl','option','shift','fn','capslock'])assert.ok(host.includes(`"${refused}"`),refused);
+});
+
+test('a macOS chord releases its key without the focus fence, so Cmd+N is not an unknown outcome',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const opKey=host.slice(host.indexOf('func opKey('),host.indexOf('func opScroll('));
+ // The key-down still passes the full fence; only the release skips it.
+ assert.match(opKey,/down\.flags = flags\s+try post\(down\)/);
+ assert.match(opKey,/up\.flags = flags\s+try postRelease\(up\)/);
+ const release=opKey.slice(opKey.indexOf('func postRelease('));
+ assert.match(release,/event\.type == \.keyUp/,'only key-up events take the release path');
+ assert.match(release,/MacInputLedger\.record\(event, before: false\)/,'the ledger drops the key once released');
+ assert.doesNotMatch(release,/MacFence\.check\(\)/);
+});
+
+test('#154: macOS 27.3+ setup and errors point to the settings panes; older macOS keeps the prompt flow',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift'),host=read('../server/native/AxonHost.swift'),guardian=read('../server/native/macos/MacGuardian.swift');
+ assert.match(ops,/func macSettingsOnlyGrants\(major: Int, minor: Int\) -> Bool \{ major > 27 \|\| \(major == 27 && minor >= 3\) \}/);
+ assert.match(ops,/The macOS 27\.3 settings-only switch reads the wrong versions/,'version gate is in the CI self-test');
+ const setup=ops.slice(ops.indexOf('func macSetup()'),ops.indexOf('func macContractTest()'));
+ const gated=setup.slice(setup.indexOf('if macGrantsAreSettingsOnly {'),setup.indexOf('return\n    }'));
+ assert.doesNotMatch(gated,/AXIsProcessTrustedWithOptions|CGRequestScreenCaptureAccess/,'no dead prompts on 27.3+');
+ assert.match(gated,/Privacy_ScreenCapture/);
+ assert.match(setup.slice(setup.indexOf('return\n    }')),/AXIsProcessTrustedWithOptions\(\[kAXTrustedCheckOptionPrompt/,'older macOS still prompts');
+ assert.match(host,/macGrantsAreSettingsOnly \? macSettingsOnlySteps/);
+ assert.match(guardian,/macGrantsAreSettingsOnly\s+\? "Control has not started\. " \+ macSettingsOnlySteps/);
+});
+test('the macOS access card hands the keyboard back to the app that had it',()=>{
+ const card=read('../server/native/macos/MacAccessPrompt.swift');
+ const show=card.slice(card.indexOf("let front = macFrontmostPid()"));
+ assert.ok(show.indexOf('let previous')<show.indexOf('NSApp.activate()'),'remembered before the card takes activation');
+ assert.match(show,/panel\.orderOut\(nil\); onPanel\(nil\)[\s\S]*?macYieldActivation\(to: previous\)\s+NSApp\.deactivate\(\)/);
+ const yieldFn=card.slice(card.indexOf('func macYieldActivation('),card.indexOf('enum MacAccessPrompt'));
+ assert.match(yieldFn,/NSApp\.yieldActivation\(to: previous\)/);
+ assert.match(yieldFn,/previous\.activate\(from: NSRunningApplication\.current, options: \[\]\)/);
+ assert.match(yieldFn,/previous\.processIdentifier != getpid\(\)/,'never hands it to itself');
+});
+test('#161: only a full-display MenuBarAgent layer from /System is skipped by the macOS occlusion check',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const rule=ops.slice(ops.indexOf('func macIsPassThroughOverlay('),ops.indexOf('func macIsOwnChrome('));
+ assert.match(rule,/ownerName == "MenuBarAgent", let ownerPath, ownerPath\.hasPrefix\("\/System\/"\), layer > 0/);
+ assert.match(rule,/bounds\.contains\(\$0\)/,'it must span a whole display');
+ const verdict=ops.slice(ops.indexOf('func macTopWindowVerdict('),ops.indexOf('func macBringToFront('));
+ assert.match(verdict,/row\.own \|\| row\.passThrough \|\|/);
+ assert.match(ops,/rows\.first\(where: \{ !\$0\.own && !\$0\.passThrough &&/,'the popover exception ignores it too');
+ // The contract self-test runs on every Mac CI job.
+ assert.match(ops,/The MenuBarAgent overlay rule passes the wrong windows/);
+});
+test('a macOS window handle is retired only when the window is proven gone, not when its app is busy',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const gone=host.slice(host.indexOf('func axWindowGone('),host.indexOf('// The element under a screen point'));
+ assert.match(gone,/if err == \.success \{ return false \}/);
+ assert.match(gone,/if err == \.invalidUIElement \{ return true \}/);
+ assert.match(gone,/kill\(pid, 0\) != 0 && errno == ESRCH/,'otherwise only a dead app proves it');
+ const registry=host.slice(host.indexOf('final class WindowRegistry'),host.indexOf('let registry = WindowRegistry()'));
+ assert.doesNotMatch(registry,/axAlive\(/,'a slow liveness read must not retire a handle');
+ assert.equal(registry.match(/axWindowGone\(e\.el, pid: e\.pid\)/g)?.length,3);
+});

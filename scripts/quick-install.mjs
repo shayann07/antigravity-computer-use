@@ -26,7 +26,7 @@ export function verifyPayload(folder,manifest,{installed=false}={}){
  return expected.length;
 }
 
-export async function quickInstall({bundle,home=os.homedir(),target,permissionMode,dependencies}={}){
+export async function quickInstall({bundle,home=os.homedir(),target,permissionMode,alsoCodex=false,alsoClaudeCode=false,dependencies}={}){
  if(permissionMode!=null&&!['standalone','host-managed'].includes(permissionMode))throw Error('Invalid installation permission mode.');
  bundle=path.resolve(bundle);const manifest=read(path.join(bundle,'bundle-manifest.json'));verifyPayload(bundle,manifest);
  const dep=dependencies||{
@@ -36,7 +36,9 @@ export async function quickInstall({bundle,home=os.homedir(),target,permissionMo
  };
  const profile=path.join(home,'.gemini/config'),skill=path.join(profile,'skills/computer-use'),pointer=path.join(skill,'deployment.json');
  const current=fs.existsSync(pointer)?read(pointer):null;
- if(current&&(!target||path.resolve(target)===path.resolve(current.target))&&(!permissionMode||permissionMode===current.permission_mode)){
+ // Adding Codex or Claude Code skill folders needs the full installer, so the
+ // already-installed fast path, which only repairs the Sidecar, is skipped.
+ if(!alsoCodex&&!alsoClaudeCode&&current&&(!target||path.resolve(target)===path.resolve(current.target))&&(!permissionMode||permissionMode===current.permission_mode)){
   const release=path.resolve(current.release),root=path.resolve(current.target),saved=read(path.join(release,'bundle-manifest.json'));
   if(saved.build_id===manifest.build_id){
    const relative=path.relative(root,release);if(!relative.startsWith('releases'+path.sep)||relative.split(path.sep).includes('..'))throw Error('Installed release is outside its private release folder.');
@@ -77,12 +79,12 @@ export async function quickInstall({bundle,home=os.homedir(),target,permissionMo
    }
   }
  }
- const installed=dep.install({bundle,home,target,permissionMode,integration:'direct',sidecar:true});
+ const installed=dep.install({bundle,home,target,permissionMode,integration:'direct',sidecar:true,...(alsoCodex?{alsoCodex:true}:{}),...(alsoClaudeCode?{alsoClaudeCode:true}:{})});
  return {ok:true,already_installed:false,version:manifest.version,build_id:manifest.build_id,sidecar_enabled:true,...installed};
 }
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const args=process.argv.slice(2),take=name=>{const i=args.indexOf(name);return i<0?undefined:args[i+1];};
- try{console.log(JSON.stringify(await quickInstall({bundle:take('--bundle'),target:take('--target'),permissionMode:take('--permission-mode')})));}
+ try{console.log(JSON.stringify(await quickInstall({bundle:take('--bundle'),target:take('--target'),permissionMode:take('--permission-mode'),alsoCodex:args.includes('--also-codex'),alsoClaudeCode:args.includes('--also-claude-code')})));}
  catch(error){console.error(error.message);process.exitCode=1;}
 }

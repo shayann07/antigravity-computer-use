@@ -22,7 +22,9 @@ test('physical click waits for authenticated own-HUD positioning before dispatch
 });
 test('failed HUD avoidance sends no app input and does not consume the action budget',async()=>{
  const f=fixture({answer:{allowed:false}});await assert.rejects(f.act(),e=>e.code==='hud_target_obscured');
- assert.equal(f.delivered(),0);assert.equal(f.runtime.remaining,10);assert.equal(f.runtime.frames.size,0);
+ assert.equal(f.delivered(),0);assert.equal(f.runtime.remaining,10);
+ // Nothing reached the app, so the observation stays usable for a retarget.
+ assert.equal(f.runtime.frames.size,1);
 });
 test('unknown HUD delivery sends no app input and is not retried',async()=>{
  const failure=Object.assign(Error('Unconfirmed'),{code:'guardian_request_timeout'});

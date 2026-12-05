@@ -35,7 +35,7 @@ test('macOS terminals and IDEs are click tier by app name or bundle executable; 
 });
 
 test('click tier allows only plain left clicks, moves, scrolls and focus; refusals name the tier',()=>{
- for(const op of ['click','move','scroll','focus','fit_window','resize_window'])assert.equal(accessRefusal(ACCESS.CLICK,op,{}),null,op);
+ for(const op of ['click','move','scroll','focus','fit_window','resize_window','window_state'])assert.equal(accessRefusal(ACCESS.CLICK,op,{}),null,op);
  assert.equal(accessRefusal(ACCESS.CLICK,'click',{button:'left'}),null);
  for(const [op,args] of [['type',{}],['key',{}],['paste',{}],['set_value',{}],['drag',{}],['paste_files',{}],['file_dialog',{}],['open',{}],['click',{button:'right'}],['click',{button:'middle'}],['click',{modifiers:'ctrl'}]]){
   const refusal=accessRefusal(ACCESS.CLICK,op,args);assert.equal(refusal?.code,'app_tier_click',op);assert.match(refusal.message,/tier "click"/);assert.match(refusal.message,/no input was sent/);
@@ -194,4 +194,30 @@ test('long native typing gets a deadline in proportion to its length; other acti
  assert.ok(actionDeadline('type',{text:'a'.repeat(400)}).timeoutMs>400*45+5000,'400 paced characters fit');
  assert.ok(actionDeadline('type',{text:'a'.repeat(400)}).timeoutMs<100000,'inside the desktop client deadline');
  assert.equal(actionDeadline('type',{text:'abc'}).timeoutMs,30360);
+});
+
+test('an expired session is reported as session_limit, not as a stale observation',async()=>{
+ const r=runtime();
+ try{
+  r.state='active';r.token='t';r.deadline=Date.now()-1;r.guardian.emit('state','idle','session_expired');
+  r.state='active'; // native re-activation would otherwise hide the expiry
+  await assert.rejects(r.grant(123,'continue'),e=>e.code==='session_limit');
+  await assert.rejects(r.action('key',{hwnd:123,observation_id:'gone',keys:'w:100',risk:'routine',reason:'drive'}),e=>e.code==='session_limit');
+ }finally{fs.unlinkSync(r.guardFile);}
+});
+
+test('a refusal sent back before any input keeps the observation; a sent action uses it up',async()=>{
+ const {appKey}=await import('../server/runtime.mjs');
+ const w={hwnd:123,pid:5,started:1,path:'C:/game.exe',process:'game',title:'Game',rect:[0,0,800,600]};
+ let failWith=null;const r=runtime();
+ try{
+  r.driver.call=async op=>{if(op==='authorize')return {result:{sensitive:false}};if(failWith)throw Object.assign(Error('refused'),{code:failWith});return {result:{ok:true}};};
+  r.grant=async()=>w;r.app=async()=>w;r.observe=async()=>({metadata:{observation_id:'next'}});
+  r.state='active';r.token='t';r.deadline=Date.now()+60000;r.remaining=10;
+  const seed=()=>r.frames.set('f1',{at:Date.now(),atMono:performance.now(),hwnd:123,key:appKey(w),workerEpoch:1,elements:[]});
+  const key=()=>r.action('key',{hwnd:123,observation_id:'f1',keys:'w:50',risk:'routine',reason:'drive'});
+  for(const code of ['obscured','hud_target_obscured','text_limit','bad_text']){seed();failWith=code;await assert.rejects(key(),e=>e.code===code);assert(r.frames.has('f1'),code+' should keep the frame');}
+  seed();failWith='input_outcome_unknown';await assert.rejects(key(),e=>e.code==='input_outcome_unknown');assert.equal(r.frames.has('f1'),false);
+  seed();failWith=null;await key();assert.equal(r.frames.has('f1'),false);
+ }finally{fs.unlinkSync(r.guardFile);}
 });

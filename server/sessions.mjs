@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { dataDir } from './build.mjs';
-import { acquireServiceLease } from './service-lease.mjs';
+import { acquireServiceLease, createStandbyLease } from './service-lease.mjs';
 
 // Liveness is the pid, not the clock: a session sitting idle for ten
 // minutes is still running, still owns its banner row, and must not have its
@@ -60,13 +60,16 @@ function writeJson(file, obj) {
 }
 
 export class Sessions {
-  constructor({ dir, pid = process.pid, now = () => Date.now(), monotonic = () => performance.now(), sleep, isAlive, sessionId = null, acquireInputLease = acquireServiceLease, onInputLeaseLost = null } = {}) {
+  constructor({ dir, pid = process.pid, now = () => Date.now(), monotonic = () => performance.now(), sleep, isAlive, sessionId = null, acquireInputLease = acquireServiceLease, onInputLeaseLost = null, standbyInputLease = null, createStandby = createStandbyLease } = {}) {
     // An optional advisory identifier. It is not a host-authenticated task ID.
     this.sessionId = sessionId || null;
     this.dir = dir || path.join(dataDir(), 'sessions');
     this.lease = path.join(this.dir, 'input.lease');
     this.inputFence = path.join(this.dir, 'input-fence');
     this.acquireInputLease=acquireInputLease;this.onInputLeaseLost=onInputLeaseLost;
+    // A resident helper holds the same fence per action without a process start.
+    // Only the default Windows lease has one; injected leases keep their own path.
+    this.useStandby=standbyInputLease??(process.platform==='win32'&&acquireInputLease===acquireServiceLease);this.createStandby=createStandby;this.standby=null;this.standbyFailures=0;
     this.pid = pid;
     this.now = now;
     this.monotonic = monotonic;
@@ -233,6 +236,18 @@ export class Sessions {
     }finally{await fence.release();}
   }
 
+  // The standby is only an optimisation: when it proves it holds nothing
+  // (standbyUnavailable) the one-shot lease is used. Two such failures turn it
+  // off for this session. Any other error is a fence refusal, as before.
+  async _acquireFence(){
+    if(this.useStandby&&!this._closed){
+      try{this.standby??=this.createStandby(this.inputFence);}catch{this.useStandby=false;}
+      if(this.standby)try{return await this.standby.acquire();}
+      catch(error){if(!error?.standbyUnavailable)throw error;if(++this.standbyFailures>=2)this.useStandby=false;}
+    }
+    return this.acquireInputLease(this.inputFence);
+  }
+
   // Run fn while holding this installation's input fence. Reads never call this;
   // anything that can move the pointer, change the foreground window or send a
   // keystroke does.
@@ -248,7 +263,7 @@ export class Sessions {
       try{fs.mkdirSync(this.inputFence,{recursive:true});}catch{const error=new Error('Cannot prepare the input fence; no action was sent.');error.code='input_lease_unavailable';throw error;}
       let fence;
       while(!fence){
-        try{fence=await this.acquireInputLease(this.inputFence);}
+        try{fence=await this._acquireFence();}
         catch(error){if(error.code!=='service_already_running'){const failure=new Error('Cannot acquire the native input fence; no action was sent.');failure.code='input_lease_unavailable';failure.cause=error;throw failure;}if(this.monotonic()>=deadline)throw new LeaseBusy(readJson(this.lease));await this.sleep(POLL_MS);waited+=POLL_MS;}
       }
       fence.once?.('lost',()=>{try{this.onInputLeaseLost?.();}catch{}});
@@ -376,6 +391,8 @@ export class Sessions {
   }
 
   close() {
+    this._closed=true;const standby=this.standby;this.standby=null;
+    if(standby)this.standbyClosed=standby.close().catch(()=>{});
     this.endPreApprovals();
     this._release();
     try { fs.unlinkSync(this.file); } catch {}

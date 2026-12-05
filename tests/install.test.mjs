@@ -167,6 +167,28 @@ for(const host of ['codex','claude'])test(host+' skill is opt-in, survives updat
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('one install serves Antigravity, Claude Code and Codex; an update without flags refreshes and rolls back all three',async()=>{
+ const dir=fs.mkdtempSync(path.join(root,'three-hosts-')),bundle=path.join(dir,'bundle'),target=path.join(dir,'installed'),home=path.join(dir,'home');
+ const skills=[path.join(home,'.gemini/config/skills/computer-use/SKILL.md'),path.join(home,'.claude/skills/computer-use/SKILL.md'),path.join(home,'.agents/skills/antigravity-computer-use/SKILL.md')];
+ try{
+  fs.mkdirSync(path.join(bundle,'skills/computer-use'),{recursive:true});writeFixture(bundle);
+  const template='---\nname: computer-use\ndescription: Test skill\n---\n{{DESKTOP_COMMAND}}';
+  const source=path.join(bundle,'skills/computer-use/SKILL.md');fs.writeFileSync(source,template);seal(bundle);
+  const first=install({bundle,target,home,alsoCodex:true,alsoClaudeCode:true});
+  assert.equal(first.skills.length,3);
+  const original=skills.map(file=>fs.readFileSync(file,'utf8'));
+  for(const text of original)assert(text.includes(first.launcher));
+  fs.writeFileSync(source,template+'\nupdated');seal(bundle,'9.3.0-test');
+  const next=install({bundle,target,home});
+  assert.equal(next.skills.length,3);
+  for(const file of skills){const text=fs.readFileSync(file,'utf8');assert(text.endsWith('updated'),file);assert(text.includes(next.launcher),file);}
+  const registry=JSON.parse(fs.readFileSync(path.join(target,'deployments.json'))).global;
+  assert.equal(registry.also_codex,true);assert.equal(registry.also_claude_code,true);
+  await rollbackGuarded(path.join(next.backup,'rollback.json'));
+  skills.forEach((file,i)=>assert.equal(fs.readFileSync(file,'utf8'),original[i],file));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('custom roots add independent agents, retain references on update, and roll back the new registration',async()=>{
  const dir=fs.mkdtempSync(path.join(root,'custom-hosts-')),bundle=path.join(dir,'bundle'),target=path.join(dir,'installed'),home=path.join(dir,'home');
  const firstRoot=path.join(home,'A local agent','skills'),codexRoot=path.join(home,'.agents','skills'),secondRoot=path.join(home,'other','skills');

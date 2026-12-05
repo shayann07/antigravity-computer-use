@@ -2,25 +2,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Driver,HostError} from './driver.mjs';
 import {Guardian} from './guardian.mjs';
 import {Sessions} from './sessions.mjs';
-import {dataDir} from './build.mjs';
+import {dataDir,ensureHost} from './build.mjs';
 import {classify,TIER,accessTier,accessRefusal,resolveCallerHost} from './policy.mjs';
-import {renderSnapshot,subtreeNodes} from './render.mjs';
+import {renderSnapshot,subtreeNodes,blindTreeNote} from './render.mjs';
 import {targetImageSize} from './upstream-utils.mjs';
 import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -44,7 +44,14 @@ async function observeAfterInput(runtime,args){
 }
 // One match is the main window; among several, only one at least twice the
 // area of every other counts. Anything closer stays ambiguous.
-const UNSENT_REFUSALS=new Set(['target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
+// Fixed reasons an orphan Stop did not settle; only these are reported.
+const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior actors remain','Prior guard was not idle or stopped','Prior ledger is not empty','Prior actors or ledger remain unverified','Stop episode changed','Stop storage ownership changed','Stop settlement was not preserved'];
+// Refusals raised before any input reached the app, in JS or by the native
+// worker's own pre-send checks; the observation they cite stays usable.
+// A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
+export const TIMED_BURST=/:\d/;
+const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
+const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
  if(matches.length===1)return matches[0];
@@ -124,6 +131,38 @@ export function actionPoint(result){
   const p=result?.point;
   return Array.isArray(p)&&p.length===2&&p.every(v=>Number.isInteger(v)&&Math.abs(v)<10000000)?[p[0],p[1]]:null;
 }
+// A timed key burst ("w:1200,w+a:800") holds keys for the sum of its segments.
+export function keyBurstBudgetMs(keys){
+  if(!keys.includes(':'))return 0;
+  let total=0;for(const m of keys.matchAll(/:(\d{1,4})/g))total+=Number(m[1]);
+  return Math.min(total,15000)+1000;
+}
+// Checks a burst's shape and limits before anything is dispatched, mirroring
+// KeyBurstPolicy, so a malformed burst is refused while the observation stays
+// usable. The native policy remains the final check.
+const BURST_SHAPE=/^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
+export function checkKeyBurst(keys){
+  if(typeof keys!=='string'||!keys.includes(':'))return;
+  const s=keys.replaceAll(' ','');
+  if(!BURST_SHAPE.test(s))fail('bad_keys','A timed burst looks like "w:1200,w+a:800,none:200": keys, colon, milliseconds, separated by commas. No input was sent.');
+  const segments=s.split(',');let total=0;
+  for(const segment of segments){
+    const [names,ms]=segment.split(':');total+=Number(ms);
+    if(names.toLowerCase()!=='none')for(const part of names.split('+')){
+      if(!part)fail('bad_keys',`Empty key in burst segment "${segment}". No input was sent.`);
+      if(BURST_REFUSED.has(part.toLowerCase()))fail('bad_keys','Esc, Win, Alt and Ctrl cannot be held in a burst. No input was sent.');
+    }
+  }
+  if(segments.length>32||total>15000)fail('bad_keys',`A burst allows at most 32 segments and 15000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
+}
+// Recovery never injects input: a crashed guardian settles only when its
+// ledger is already empty. This only reloads the system cursors, which the
+// dead cursor watchdog may not have restored.
+function restorePriorWindowsCursors(){
+  const {exe}=ensureHost();
+  const cursors=spawnSync(exe,['--restore-cursors'],{windowsHide:true,stdio:'ignore',timeout:4000});
+  return !cursors.error&&cursors.status===0;
+}
 export function dragBudgetMs(payload){
   const path=Array.isArray(payload.points)?payload.points:[payload.from,payload.to];
   const clamp=(v,lo,hi,d)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,Math.trunc(v))):d;
@@ -154,10 +193,20 @@ export function comparableView(tree){
 export function queryNodes(nodes,query){
  const needle=String(query||'').trim().toLowerCase();if(!needle)return nodes;
  const selected=new Set();
- for(const node of nodes){
+ for(const [at,node] of nodes.entries()){
   if(![node.name,node.text,node.value,node.role].some(v=>String(v??'').toLowerCase().includes(needle)))continue;
   const context=Number.isInteger(node.depth)&&node.depth>=0?subtreeNodes(nodes,node.i):null;
   for(const entry of context||[node])selected.add(entry.i);
+  // Chat boxes such as Antigravity's draw their placeholder as a Text node
+  // next to the input, whose accessible name differs ("Message input" beside
+  // "Ask anything"). A query for the visible words must also return the input.
+  if(node.role==='Text'&&Number.isInteger(node.depth)){
+   // The previous sibling: walk back over its descendants to the first node
+   // at this depth; a shallower node means there is no previous sibling.
+   let k=at-1;while(k>=0&&nodes[k].depth>node.depth)k--;
+   const before=nodes[k];
+   if(before&&before.depth===node.depth&&['Edit','ComboBox'].includes(before.role))for(const entry of subtreeNodes(nodes,before.i)||[before])selected.add(entry.i);
+  }
  }
  return nodes.filter(node=>selected.has(node.i));
 }
@@ -203,7 +252,7 @@ export class Runtime {
     // macOS: the controller's own start time, so recovery can tell a reused
     // controller pid apart from this process (recovery.mjs macStopSettles).
     if(!driver&&!guardian&&process.platform==='darwin')try{writeMacControllerMarker(this.guardFile);}catch{}
-    const env={AGCU_GUARD_FILE:this.guardFile,AGCU_CONTRACT_FILE:fileURLToPath(new URL('./control-contract.json',import.meta.url)),AGCU_STOP_LATCH:this.latchFile||'',AGCU_PARENT_PID:String(process.pid),AGCU_REARM_LOCKED:priorTask?'1':'0',AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual',AGCU_REAL_CURSOR:'1',CU_OVERLAY:'off',CU_PRESENCE:'off',CU_MODE:'take'};
+    const env={AGCU_GUARD_FILE:this.guardFile,AGCU_CONTRACT_FILE:fileURLToPath(new URL('./control-contract.json',import.meta.url)),AGCU_STOP_LATCH:this.latchFile||'',AGCU_PARENT_PID:String(process.pid),AGCU_RECOVERY_LOCKED:priorTask?'1':'0',AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual',AGCU_REAL_CURSOR:'1',CU_OVERLAY:'off',CU_PRESENCE:'off',CU_MODE:'take'};
     this.driver=driver||new Driver({env,onEvent:event=>{if(event.event==='input_cleanup_failed')this.stop().catch(()=>{});}});this.guardian=guardian||new Guardian(env);
     this.sessions=sessions||new Sessions({sessionId:randomUUID(),onInputLeaseLost:()=>this.stop().catch(()=>{})});this.sessions.register();
     this.grants=new Map();this.frames=new Map();this.generation=0;this.state='idle';this.token='';this.taskOpen=priorTask;this.recoveredTask=priorTask;this.priorGuard=priorTask?prior.guard:null;this.priorChildren=priorTask?prior.children:null;this.priorDispatched=priorTask?prior.dispatched:null;this.priorWatchdogsComplete=priorTask?prior.watchdogs_complete:null;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;this.remaining=contract.action_budget;
@@ -219,7 +268,7 @@ export class Runtime {
       if(s==='stopped'&&HUMAN_STOP_REASONS.has(reason))this.humanStop={reason,at:Date.now()};
       const previousState=this.state;
       // A delayed idle/active notification must never undo an emergency Stop.
-      // Native human re-arm is acknowledged separately by the resume event.
+      // A human Resume from Pause is acknowledged separately by the resume event.
       if(previousState==='stopped'&&s!=='stopped')return;
       // A late, uncorrelated stopped event cannot prove that the Stop we just
       // attempted reached the native guardian. Preserve the uncertain state.
@@ -254,6 +303,8 @@ export class Runtime {
     if(this.finishing)fail('cleanup_in_progress','Task cleanup is still pending. Wait for its result before starting another task.');
     if(this.taskOpen&&this.taskDurable)return;
     this.taskOpen=true;this.taskDurable=false;this.taskOpenedAt=Date.now();this.lastActivityAt=this.taskOpenedAt;
+    // Windows this task focused, launched or sent input to (#158).
+    this.taskWindows??=new Set();
     try{
       if(this.taskFile){
         // An empty native ledger is evidence that a task that only moved the
@@ -286,12 +337,12 @@ export class Runtime {
   }
   async showControls(){
     if(this.recoveredTask){
-      // Show the bar so the human always has Stop, but with re-arm, resume and
+      // Show the bar so the human always has Stop, but with resume and
       // activation locked: this process's empty ledger proves nothing about
       // the previous one. A guardian that does not confirm the lock is hidden.
-      const result=await this.guardian.request({op:'show_controls',rearm_locked:true});
-      if(result.rearm_locked!==true){try{await this.guardian.request({op:'dismiss_controls'});}catch{}fail('recovered_cleanup_unverified','Local controls could not lock re-arm, so they were not shown. Verify the previous task\'s input cleanup first.');}
-      return {...result,rearm_locked:true};
+      const result=await this.guardian.request({op:'show_controls',recovery_locked:true});
+      if(result.recovery_locked!==true){try{await this.guardian.request({op:'dismiss_controls'});}catch{}fail('recovered_cleanup_unverified','Local controls could not lock re-arm, so they were not shown. Verify the previous task\'s input cleanup first.');}
+      return {...result,recovery_locked:true};
     }
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Native Stop delivery is unconfirmed. Inspect diagnostics and input cleanup before showing controls; do not replay.');
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))fail(this.lastControlReason,'Control storage failed. Inspect private storage before showing controls.');
@@ -356,13 +407,13 @@ export class Runtime {
     // that inputs were released and workers are gone, so this ready starts
     // fresh. Uncertain delivery and storage failures are never cleared.
     // While local controls are failing, keep reporting that bounded failure.
-    // macOS: an unconfirmed Stop left by a controller that ended together
-    // with its guardian, with no task open, settles only on full evidence.
-    if(process.platform==='darwin'&&this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&!this.recoveredTask&&this.latchFile&&this.taskFile&&this.guardFile){
+    // An unconfirmed Stop left by a controller that ended together with its
+    // guardian, with no task open, settles only on full evidence (macOS and Windows).
+    if(['darwin','win32'].includes(process.platform)&&this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&!this.recoveredTask&&this.latchFile&&this.taskFile&&this.guardFile){
       // Settling leaves a confirmed "stopped" and is reported as such. The
       // ordinary Stop clearing happens on the next ready, never in this call.
       let settled=null;
-      try{if(!readTaskRecord(this.taskFile).open)settled=settleOrphanMacStop(this.latchFile,{currentGuard:path.basename(this.guardFile)});}catch{}
+      try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});else this.priorStopCheck='A task is open';}catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
       if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.next_action};}
     }
     if(this.state==='stopped'&&this.lastControlReason!=='guardian_stop_unconfirmed'&&!persistenceFailure(this.lastControlReason)&&!this.recoveredTask&&!this.recoveryFailure){
@@ -373,7 +424,7 @@ export class Runtime {
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed'&&this.driver?.inputMayBeHeld===true)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_input_cleanup',replay_allowed:false,error:{code:'input_cleanup_failed',message:'Input cleanup and native Stop delivery are unconfirmed. Inspect diagnostics; do not restart or replay.'}};
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_stop_persistence_without_restart',replay_allowed:false,error:{code:this.lastControlReason,message:'Control is stopped because native control storage failed. Inspect private storage; do not restart or send input.'}};
     // A replacement process cannot use its own empty ledger as evidence that
-    // the previous process released input. Do not lead the agent toward re-arm
+    // the previous process released input. Do not lead the agent toward a new task
     // or start a new guardian before the recovered task has passed cleanup.
     if(this.recoveredTask&&this.taskFile){
       // Read-only: a leftover that provably never sent input can be ended once.
@@ -385,13 +436,24 @@ export class Runtime {
           const latch=this.latchFile&&readStopLatch(this.latchFile);
           if(latch?.unconfirmed){
             storageOperation('verify-data-tree',path.dirname(this.taskFile));
-            undispatched=!!verifiedPriorStopNonce(this.latchFile,record);
+            // An earlier controller's orphan Stop: end settles it separately;
+            // here the recovered task must prove on its own that it sent nothing.
+            if(process.platform==='win32'&&otherStopGuard(this.latchFile,record.guard))undispatched=priorUndispatchedCleanupVerified(path.dirname(this.taskFile),record)&&priorUndispatchedActorsGone(path.dirname(this.taskFile),record);
+            else undispatched=!!verifiedPriorStopNonce(this.latchFile,record);
           }else if(!latch?.invalid&&this.lastControlReason!=='guardian_stop_unconfirmed')undispatched=priorUndispatchedCleanupVerified(path.dirname(this.taskFile),record);
+        }
+        else if(record.open&&record.guard===this.priorGuard&&record.dispatched===true&&this.priorDispatched===true&&
+           record.watchdogs_complete===this.priorWatchdogsComplete&&JSON.stringify(record.children)===JSON.stringify(this.priorChildren)&&
+           priorWindowsCrashActorsGone(path.dirname(this.taskFile),record)){
+          return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous controller stopped mid-task and every process it recorded is gone. Run end once: it restores the cursor and closes the task only if no key or button is recorded as held. Then ready. Do not repeat the interrupted action.'}};
         }
       }catch{}
       if(undispatched)return {...this.status(),ready:false,controls_visible:null,next_action:'end_recovered_task',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task was opened but never sent input, and its controller is gone. Run end once to close it, then ready.'}};
     }
-    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
+    // An open task of this controller that never sent input can settle the
+    // Stop through end, which re-checks the same evidence.
+    const unsentTask=this.priorStopCheck==='A task is open'&&this.taskOpen===true&&!this.recoveredTask&&this.dispatchStarted!==true&&this.driver?.inputMayBeHeld!==true;
+    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),...(this.priorStopCheck?{prior_stop_check:this.priorStopCheck}:{}),ready:false,controls_visible:null,next_action:unsentTask?'end_unsent_task':'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:unsentTask?'A Stop from an earlier controller is unconfirmed and this task never sent input. Run end once, then ready; do not replay.':'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
     if(this.recoveredTask)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_prior_input_cleanup',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task survived restart. Inspect its result without replay and verify its native input cleanup before re-arm or a new task.'}};
     const unavailable=()=>({...this.status(),ready:false,controls_visible:this.recoveryVisibility??null,guardian_running:!!this.guardian.proc&&!this.guardian.proc.killed,guardian_exit:this.guardian.lastExit??null,...recoveryAdvice({error:this.recoveryFailure}),error:this.recoveryFailure});
     if(this.recoveryFailure)return unavailable();
@@ -404,6 +466,9 @@ export class Runtime {
       if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))return {...this.status(),ready:false,controls_visible:controls.controls_visible??null,next_action:'inspect_stop_persistence_without_restart',replay_allowed:false,error:{code:this.lastControlReason,message:'Control is stopped because native control storage failed. Inspect private storage; do not restart or send input.'}};
       const visible=controls.controls_visible===true;
       if(!visible)throw Object.assign(Error('Local controls did not report a visible bar.'),{code:'guardian_controls_not_visible'});
+      // The guardian notes, natively, the window the human had in front as the
+      // task opens. The agent never names or sees it; End may bring it back.
+      if(taskStarted&&['win32','darwin'].includes(process.platform))try{this.guardian.send({op:'remember_foreground'});}catch{}
       return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
@@ -444,7 +509,7 @@ export class Runtime {
     const latch=this.latchFile?readStopLatch(this.latchFile):null;
     if(latch?.unconfirmed){this.lastControlReason='guardian_stop_unconfirmed';return refuse('guardian_stop_unconfirmed','inspect_input_cleanup','Stop delivery is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.');}
     if(latch?.invalid){this.lastControlReason='stop_persistence_failed';return refuse('stop_persistence_failed','inspect_stop_persistence_without_restart','The Stop marker cannot be read. Inspect private storage; do not send input.');}
-    // Cleanup proof replaces the human re-arm: the live guardian confirms its
+    // Cleanup proof, not a human step, starts the next task: the live guardian confirms its
     // workers exited and no key or button is held, or this process proves its
     // own recorded actors exited. A Stop that never dispatched needs neither.
     if(this.guardian?.proc&&this.guardian.initialized&&typeof this.guardian.stopAcknowledged==='function'){
@@ -538,6 +603,10 @@ export class Runtime {
   }
   async grant(hwnd,purpose='Operate this app for the requested desktop task',{observationOnly=false}={}){
     Runtime.prototype.beginTask.call(this);
+    // The native session ended at its deadline and cleared every frame. Say so,
+    // instead of silently opening a new session and then refusing the
+    // agent's observation as stale.
+    if(this.sessionExpired)fail('session_limit','The control session reached its time limit. No input was sent. Renew the task (end, then ready) and continue from a fresh observation.');
     if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.');
     if(this.recoveredTask&&!observationOnly)fail('recovered_task_requires_end','The controller restarted with an unfinished task. Inspect the prior result without replay, then end the owning task before new input.');
     if(this.state==='stopped'&&persistenceFailure(this.lastControlReason))fail(this.lastControlReason,'Control storage failed. Inspect private storage; do not restart or send input.');
@@ -591,12 +660,17 @@ export class Runtime {
       this.check();if(generation!==this.generation)fail('control_changed','Control changed while waiting for the UI. Observe again after authorized Resume.');
     }
     const handle=Number(args.hwnd);
+    const zoom=Runtime.prototype.zoomFractions.call(this,handle,args.zoom);
     const failures=(this.windowFailures??=new Map());
     const failWindowState=(code,message,recoverable)=>{
       const prior=failures.get(handle);
       if(prior&&prior.code===code&&!prior.recoveryCleared){
         prior.attempts+=1;
-        throw Object.assign(Error(`Repeated poll of unavailable window refused (${code}). ${message}`),{code,repeated_failure:true,recovery_attempts_remaining:0});
+        // Polling cannot restore the window, but the one bounded focus attempt
+        // is still unused: keep pointing to it for a couple of polls before
+        // handing the window to the human.
+        const focusLeft=prior.recoverable&&!prior.recoveryTried&&prior.attempts<=3;
+        throw Object.assign(Error(focusLeft?`Observing again cannot restore this window (${code}). Run focus on it once, then observe.`:`Repeated poll of unavailable window refused (${code}). ${message}`),{code,repeated_failure:true,recovery_attempts_remaining:focusLeft?1:0});
       }
       if(prior&&prior.code===code&&prior.recoveryCleared){
         prior.attempts+=1;prior.recoveryCleared=false;
@@ -607,7 +681,7 @@ export class Runtime {
     };
     if(w.fullscreen)failWindowState('window_fullscreen','Target window is in macOS full-screen mode (a separate full-screen Space). Exit full-screen mode yourself to return the window to the normal Space, then observe again; no Space was switched.',false);
     if(w.other_desktop)failWindowState('other_desktop','Target is still running on another virtual desktop or macOS Mission Control Space. Bring that app to the current desktop/Space yourself before requesting pixels; do not relaunch or click the visible desktop.',false);
-    if(w.minimized)failWindowState('window_minimized','Target is minimized. Focus it, then take a fresh observation.',true);
+    if(w.minimized)failWindowState('window_minimized','Target is minimized. Restore it yourself with focus (or window_state --state restore), then take a fresh observation; no human is needed.',true);
     if(w.hidden)failWindowState('window_hidden','Target application is hidden. Focus it once, then take a fresh observation.',true);
     if(args.require_native_budget===true&&Number.isFinite(args.native_snapshot_deadline)&&performance.now()>=args.native_snapshot_deadline)fail('wait_observation_timeout','The wait budget expired before the snapshot could start. Inspect the app; do not replay prior input.');
     this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
@@ -634,7 +708,10 @@ export class Runtime {
       .replaceAll('raise max_nodes or use interactive_only','use query or raise max_nodes up to 500')
       .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query to return matching controls, or max_nodes up to 500 for more rows.]');
     const capturedMono=performance.now();
-    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
+    // The frame is single-use and expires after contract.frame_ms; the whole
+    // control session ends at its deadline, whichever comes first.
+    const sessionLeft=Number.isFinite(this.deadline)?Math.max(0,this.deadline-Date.now()):null;
+    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
     let image;
     if(args.with_image!==false){
       const prepareBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now())))+1000:null;
@@ -643,8 +720,8 @@ export class Runtime {
       try {
         if(args.require_native_budget===true&&Number.isFinite(args.native_snapshot_deadline)&&performance.now()>=args.native_snapshot_deadline)fail('wait_observation_timeout','The wait budget expired before the screenshot could start. Inspect the app; do not replay prior input.');
         const captureBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now()))):null;
-        const needsOcr=process.platform==='darwin'&&(nodes.length<=2||rendered.includes('BLIND TREE'));
-        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(needsOcr?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
+        const needsOcr=['darwin','win32'].includes(process.platform)&&(nodes.length<=2||rendered.includes('BLIND TREE')||blindTreeNote(tree)!=='');
+        image=(await this.driver.call('screenshot',{...metadata,max_width:Math.min(args.max_width||1400,targetImageSize(w.rect[2],w.rect[3])[0]),quality:80,...(zoom?{zoom}:{}),...(needsOcr&&!zoom?{ocr:true}:{})},captureBudget!==null?{timeoutMs:captureBudget+100}:undefined)).result;
       }
       catch(error){
         if(['window_capture_unavailable','other_desktop','window_fullscreen','window_minimized','window_hidden','mac_permissions_required'].includes(error.code)){
@@ -659,16 +736,19 @@ export class Runtime {
         response.tree+=`\n\n[Screen text (OCR @x,y)]\n${ocrLines}`;
       }
       response.image={...image};delete response.image.data;
+      if(!zoom&&image.width&&image.height)(this.lastImageSize??=new Map()).set(handle,{width:image.width,height:image.height});
     }
     failures.delete(handle);
     this.check();
     if(generation!==this.generation||workerEpoch!==this.driver.epoch)fail('control_changed','Control or native worker changed during observation. Discard this frame and observe again.');
     for(const [id,frame] of this.frames){const age=Date.now()-frame.at,monoAge=Object.hasOwn(frame,'atMono')?performance.now()-frame.atMono:null;if(!Number.isFinite(frame.at)||!Number.isFinite(age)||age<0||age>contract.frame_ms||(monoAge!==null&&(!Number.isFinite(frame.atMono)||!Number.isFinite(monoAge)||monoAge<0||monoAge>contract.frame_ms))||frame.workerEpoch!==workerEpoch)this.frames.delete(id);}
     while(this.frames.size>=16)this.frames.delete(this.frames.keys().next().value);
-    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
+    // A zoomed picture is view-only: pixel targets need a full-window image.
+    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
     return {metadata:response,image};
   }
   async action(op,args){
+    const t0=performance.now();let tInput=null,tInputEnd=null;
     if(!input.has(op))fail('unsupported_action','Unknown input operation.');
     if(this.recoveredTask)fail('recovered_task_requires_end','Inspect the prior result without replay, then end the owning task before new input.');
     if('confirmed' in args||'preapprove' in args)fail('model_approval_forbidden','Model-supplied approval flags are not accepted.');
@@ -676,8 +756,8 @@ export class Runtime {
     this.check();if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired or action budget exhausted. Renew the task (end, then ready) and continue from a fresh observation.');
     // Per-app access tier, enforced against the target before any input.
     if(w){const refusal=accessRefusal(accessTier(w,Runtime.prototype.callerPolicy.call(this)),op,args);if(refusal)throw Object.assign(Error(refusal.message),{code:refusal.code,tier:accessTier(w,Runtime.prototype.callerPolicy.call(this))});}
-    if(op==='resize_window'&&process.platform==='darwin')fail('unsupported_action','resize_window is not available on macOS yet. No window was changed.');
-    if(op==='focus'||op==='fit_window'||op==='resize_window'){
+    if(op==='window_state'&&!['minimize','maximize','restore'].includes(args.state))fail('bad_arguments','state must be minimize, maximize or restore. No window was changed.');
+    if(op==='focus'||op==='fit_window'||op==='resize_window'||op==='window_state'){
       if(w?.fullscreen)throw Object.assign(Error('Bring the approved window out of macOS full-screen mode yourself before focusing or fitting it. No Space switch was performed.'),{code:'window_fullscreen',recovery_attempts_remaining:0});
       if(w?.other_desktop)throw Object.assign(Error('Bring the approved window to the current virtual desktop before fitting or focusing it. No desktop switch was performed.'),{code:'other_desktop',recovery_attempts_remaining:0});
       const failures=(this.windowFailures??=new Map());
@@ -686,22 +766,23 @@ export class Runtime {
         if(prior.recoveryTried)throw Object.assign(Error(`Bounded recovery attempt already used for this window (${prior.code}). Wait for human recovery instead of polling repeatedly.`),{code:prior.code,repeated_failure:true,recovery_attempts_remaining:0});
         prior.recoveryTried=true;prior.recoveryCleared=true;
       }
-      if(op==='fit_window'||op==='resize_window')this.frames.clear();
+      if(op==='fit_window'||op==='resize_window'||op==='window_state')this.frames.clear();
     }
-    const generation=this.generation;
+    const generation=this.generation;let observed=null;
     const payload={...args,...this.stamp(),mode:'take',__risk:args.risk==='routine'?'routine':'sensitive'};
     let hudRegion;
     delete payload.risk;delete payload.reason;delete payload.observation_id;delete payload.observe;
     if(w){
       payload.hwnd=Number(w.hwnd);payload.__pid=w.pid;payload.__started=w.started;
-      if(!['focus','fit_window','resize_window','close_window'].includes(op)){
-        const f=requireObservation(this.frames,args.observation_id,w.hwnd);
+      if(!['focus','fit_window','resize_window','window_state','close_window'].includes(op)){
+        const f=requireObservation(this.frames,args.observation_id,w.hwnd);observed=f;
         if(f.workerEpoch!==this.driver.epoch)fail('stale_observation','The native worker restarted. Observe again; old element indexes cannot be reused.');
         payload.__worker_epoch=f.workerEpoch;
         if(f.key!==appKey(w))fail('identity_changed','App identity changed since observation.');
         if(f.image&&JSON.stringify(f.image.window||f.image.source)!==JSON.stringify(w.rect))fail('window_moved','Window moved or resized. Observe again.');
         // A refusal raised before any input leaves the frame unchanged, so it stays usable (its original age still applies).
         try{
+        if(op==='key')checkKeyBurst(args.keys);
         if(['name','role','automation_id'].some(k=>Object.hasOwn(args,k))){payload.index=observedIndex(f.elements,args);delete payload.name;delete payload.role;delete payload.automation_id;}
         if(payload.index!=null){payload.snapshot_id=f.snapshot;}
         if(args.x!=null||args.y!=null){if(!f.image)fail('no_image',NO_IMAGE);payload.point=imagePoint(f.image,args.x,args.y);delete payload.x;delete payload.y;}
@@ -731,6 +812,8 @@ export class Runtime {
     // and pixels. An explicit semantic-only click remains available for controls
     // that cannot be physically reached; pixels always require physical input.
     if(op==='click'&&(payload.point||payload.physical==null))payload.physical=true;
+    let result;
+    try{
     if(typeof payload.text==='string'&&payload.text.length>20000)fail('text_limit','Text limit is 20,000 characters per action.');
     if(op==='type'&&payload.text?.length>400)fail('text_limit','Native typing is limited to 400 UTF-16 units. Use explicit clipboard access and a verified paste for larger text.');
     await this.driver.start?.();
@@ -757,13 +840,16 @@ export class Runtime {
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
     if(w&&appKey(await this.app(w.hwnd))!==appKey(w))fail('identity_changed','Approved process identity changed.');
-    const result=await this.sessions.withInput(op,{hwnd:w?.hwnd,title:w?.title},async()=>{
+    result=await this.sessions.withInput(op,{hwnd:w?.hwnd,title:w?.title},async()=>{
       this.check();if(generation!==this.generation)fail('control_changed','Cancelled before execution.');
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired or action budget exhausted. Renew the task (end, then ready) and continue from a fresh observation.');
       // Recheck after a sensitive prompt or a wait for the shared input lease.
       await avoidHud();
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
+      if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
+      // macOS window handles are the worker's own, so the guardian gets app pids there.
+      if(w)this.taskWindows?.add(Number(process.platform==='darwin'?w.pid:w.hwnd));
       Runtime.prototype.recordDispatch.call(this);
       // Count an attempted dispatch, including uncertain delivery, but not a
       // rejected lease or a cancellation that never reached the native worker.
@@ -771,7 +857,13 @@ export class Runtime {
       // The target window rides along for the control bar and a per-window
       // glow; native accepts it only for an approved app.
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
-      const result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;
+      // Frames during a timed burst: hide local controls that cannot be excluded
+      // from capture, exactly as burst does, and always show them again.
+      const filming=op==='key'&&Number(payload.frames)>0&&TIMED_BURST.test(String(payload.keys));
+      if(filming)await this.guardian.request({op:'capture'});
+      let result;
+      try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
+      finally{if(filming)this.guardian.send({op:'capture_end'});}
       // Where the action landed, in screen pixels, so the glow's bright part
       // can ease towards it even when the real pointer did not move.
       const landed=actionPoint(result);
@@ -779,11 +871,24 @@ export class Runtime {
       if(op==='click'&&payload.physical)this.guardian.send({op:'activity',action:op,click_feedback:true,...(w?{hwnd:Number(w.hwnd)}:{})});
       return result;
     });
+    }catch(error){
+      if(observed&&NO_INPUT_REFUSALS.has(error?.code)&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      throw error;
+    }
     try {
       this.check();
       if(generation!==this.generation)fail('control_changed','Control changed during execution. Inspect the result; do not replay this action.');
       if(op==='close_window')return {result,input_completed:true,verification_required:true,refresh_apps:true};
-      return {result,input_completed:true,verification_required:true,...(w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:op==='move'?0:180,...args.observe}):{})};
+      // A minimised window cannot be observed; say what happened and what next.
+      if(op==='window_state'&&result?.state==='minimized'){this.windowFailures?.delete(Number(w.hwnd));return {result,input_completed:true,verification_required:result.matched!==true,next_action:'restore_before_observing',timing_ms:{before_input:Math.round((tInput??performance.now())-t0)}};}
+      // A contact sheet is view-only; it travels beside the result, never as a frame.
+      let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
+      // A timed key burst already spent its own time on screen; settle only
+      // for ordinary actions unless the caller asks.
+      const settle=op==='move'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
+      const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
+      const tEnd=performance.now();
+      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
     }
     catch(error){return {result,input_completed:true,verification_required:true,observe_before_continuing:true,verification_error:{code:error.code||'observation_failed',message:error.message,...(error.hint?{hint:error.hint}:{})}};}
   }
@@ -808,7 +913,39 @@ export class Runtime {
         frames.push({...shot,at_ms:Math.round(performance.now()-start)});
       }
     }finally{this.guardian.send({op:'capture_end'});}
-    return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames};
+    // One labelled contact sheet, so a single viewed image shows the motion.
+    let sheet;
+    if(args.sheet!==false&&['win32','darwin'].includes(process.platform)){try{sheet=(await this.driver.call('compose_sheet',{...this.stamp(),images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
+    return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames,...(sheet?{sheet}:{})};
+  }
+  zoomFractions(handle,zoom){
+    if(zoom==null)return null;
+    const size=this.lastImageSize?.get(handle);
+    if(!size)fail('no_image','Take a full image of this window first (snapshot --image); zoom is given in its pixels. No picture was taken.');
+    const [x,y,width,height]=zoom.map(Number);
+    if(![x,y,width,height].every(Number.isFinite)||x<0||y<0||width<=0||height<=0||x+width>size.width||y+height>size.height)fail('bad_arguments',`zoom must lie inside your last image of this window (${size.width}x${size.height}). No picture was taken.`);
+    return [x/size.width,y/size.height,width/size.width,height/size.height];
+  }
+  // Read-only: polls a coarse luminance grid until a region visibly changes.
+  async watch(args){
+    const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
+    const handle=Number(args.hwnd),generation=this.generation;
+    const region=Runtime.prototype.zoomFractions.call(this,handle,args.region);
+    const timeout=Math.min(30000,Math.max(100,Math.floor(Number(args.timeout_ms)||10000))),threshold=Math.min(255,Math.max(1,Number(args.threshold)||12));
+    const sample=async()=>{const r=(await this.driver.call('luma',{...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started,...(region?{region}:{})})).result;return Buffer.from(r.grid,'base64');};
+    this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
+    const start=performance.now();let base,changed=false,cells=0;
+    try{await this.guardian.request({op:'capture'});base=await sample();
+      while(performance.now()-start<timeout){
+        await new Promise(resolve=>setTimeout(resolve,100));
+        this.check();if(generation!==this.generation)fail('control_changed','Control changed while watching. Observe again.');
+        const now=await sample();cells=0;for(let i=0;i<now.length;i++)if(Math.abs(now[i]-base[i])>=threshold)cells++;
+        if(cells>0){changed=true;break;}
+      }
+    }finally{this.guardian.send({op:'capture_end'});}
+    const after=Math.round(performance.now()-start);
+    if(!changed)return {hwnd:handle,changed:false,after_ms:after,timed_out:true};
+    return {hwnd:handle,changed:true,after_ms:after,cells_changed:cells,...await this.observe({hwnd:handle,reason:args.reason,with_image:args.with_image!==false,...(args.max_width?{max_width:args.max_width}:{})})};
   }
   async wait(args){
     const started=performance.now(),budget=Math.min(Math.max(args.timeout_ms||15000,100),30000),until=started+budget,generation=this.generation;let latest,observations=0,workerEpoch;
@@ -914,16 +1051,28 @@ export class Runtime {
   }
   async finish(options={}){
     if(this.finishing)return this.finishing;
+    const taskWindows=[...(this.taskWindows||[])].filter(Number.isSafeInteger);this.taskWindows=null;
     this.generation++;this.frames.clear();this.grants.clear();this.token='';this.sessionExpired=false;
-    this.finishing=Promise.resolve().then(()=>Runtime.prototype.finishTransaction.call(this,options));
+    this.finishing=Promise.resolve().then(()=>Runtime.prototype.finishTransaction.call(this,{...options,taskWindows}));
     try{return await this.finishing;}finally{this.finishing=null;}
   }
-  async finishTransaction({preserveTask=false}={}){
+  async finishTransaction({preserveTask=false,taskWindows=[]}={}){
+    let focusReturned;
     try{
       await this.driver.abort?.();
       if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
-        const receipt=await this.guardian.endAcknowledged(randomBytes(16).toString('hex'));
+        // Only a clean End of a task this controller ran asks the guardian to
+        // return focus; it does so only if one of these windows is in front.
+        const restore=['win32','darwin'].includes(process.platform)&&!preserveTask&&!this.recoveredTask&&this.state==='active'&&taskWindows.length?{restore_windows:taskWindows.slice(-64)}:{};
+        // Changing the foreground window is input-like, so it waits briefly for
+        // the shared input fence; a busy fence just means focus stays put.
+        const nonce=randomBytes(16).toString('hex');let receipt;
+        if(restore.restore_windows&&typeof this.sessions?.withInput==='function'){
+          try{receipt=await this.sessions.withInput('return_focus',null,()=>this.guardian.endAcknowledged(nonce,restore),{waitMs:300});}
+          catch(error){if(!['another_session_busy','input_lease_unavailable'].includes(error?.code)||error?.cause?.code==='guardian_end_unconfirmed')throw error;restore.restore_windows=null;receipt=await this.guardian.endAcknowledged(nonce);}
+        }else receipt=await this.guardian.endAcknowledged(nonce,restore);
+        if(restore.restore_windows)focusReturned=receipt.focus_returned===true;else if(taskWindows.length&&restore.restore_windows===null)focusReturned=false;
         if(this.driver.inputMayBeHeld===true)fail('guardian_end_unconfirmed','Input cleanup remains uncertain.');
         if(receipt.state==='stopped'||receipt.state==='paused')this.state=receipt.state;
       }else this.guardian.send({op:'end'});
@@ -940,7 +1089,7 @@ export class Runtime {
     // The replacement's new guard file is not the previous process's input
     // ledger. Its cleanup cannot establish what the crashed process held.
     if(this.recoveredTask&&!preserveTask){
-      let verified=false;
+      let verified=false,crashSettled=false;
       try{
         const record=readTaskRecord(this.taskFile);
         const unchanged=record.open&&record.guard===this.priorGuard&&record.dispatched===this.priorDispatched&&record.watchdogs_complete===this.priorWatchdogsComplete&&JSON.stringify(record.children)===JSON.stringify(this.priorChildren)&&record.guard;
@@ -955,22 +1104,36 @@ export class Runtime {
           // PID. Wait only for read-only proof; never ignore a live identity.
           const cleanupDeadline=performance.now()+500;
           do {verified=priorWindowsCleanupVerified(directory,record)||priorMacCleanupVerified(directory,record);if(verified)break;await new Promise(resolve=>setTimeout(resolve,25));}while(performance.now()<cleanupDeadline);
+          // A guardian that crashed mid-action: its ledger must already be empty
+          // (nothing is injected here); the cursors are restored, then settled.
+          if(!verified&&settlePriorWindowsCrash(directory,record,{release:restorePriorWindowsCursors})){verified=true;crashSettled=true;}
         }
       }catch{}
       if(!verified)fail('recovered_cleanup_unverified','Prior-session input cleanup is unverified. Keep the task open and inspect the previous native ledger; do not repeat input or force an update.');
       try{await this.sessions.clearVerifiedStale(Number(/^guard-(\d+)-/.exec(this.priorGuard)[1]));}
       catch{fail('recovered_cleanup_unverified','Previous input ownership could not be safely cleared. Keep the task open; do not repeat input or force an update.');}
       if(this.latchFile&&readStopLatch(this.latchFile)?.unconfirmed){
-        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');settlePriorStop(this.latchFile,record);this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
+        try{const record=readTaskRecord(this.taskFile);if(record.guard!==this.priorGuard||JSON.stringify(record.children)!==JSON.stringify(this.priorChildren))throw Error('Prior task changed');if(process.platform==='win32'&&otherStopGuard(this.latchFile,record.guard))settleOrphanWindowsStop(this.latchFile,{currentGuard:path.basename(this.guardFile)});else settlePriorStop(this.latchFile,record,{allowActive:crashSettled});this.state='stopped';this.lastControlReason='prior_cleanup_verified';}
         catch{fail('guardian_stop_unconfirmed','Prior Stop context or native cleanup is unverified. Keep the recovery record and do not replay.');}
       }
     }
+    // A task opened by this controller under an orphan Stop (left by an
+    // earlier controller that had already exited) and that never sent input
+    // can settle that Stop on the same evidence ready uses.
+    if(!preserveTask&&!this.recoveredTask&&this.lastControlReason==='guardian_stop_unconfirmed'&&['darwin','win32'].includes(process.platform)&&
+       this.latchFile&&this.guardFile&&this.dispatchStarted!==true&&this.driver?.inputMayBeHeld!==true){
+      try{
+        if(readStopLatch(this.latchFile)?.unconfirmed)(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});
+        const after=readStopLatch(this.latchFile);
+        if(after?.value==='stopped'&&!after.unconfirmed&&!after.invalid){this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;}
+      }catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
+    }
     if(!preserveTask){
       const stopped=this.latchFile?readStopLatch(this.latchFile):null;
-      if(stopped?.unconfirmed||this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed','Stop remains unconfirmed. Keep the task recovery record; inspect prior actors and input cleanup without replay.');
+      if(stopped?.unconfirmed||this.lastControlReason==='guardian_stop_unconfirmed')fail('guardian_stop_unconfirmed',`Stop remains unconfirmed${this.priorStopCheck?` (${this.priorStopCheck})`:''}. Keep the task recovery record; inspect prior actors and input cleanup without replay.`);
       if(stopped?.invalid||persistenceFailure(this.lastControlReason))fail('stop_persistence_failed','Stop storage is unverified. Keep the task recovery record and inspect private storage.');
       try{if(this.taskFile)writeAtomicJSON(this.taskFile,{schema:1,open:false});this.taskOpen=false;this.callerHost=null;this.recoveredTask=false;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;}catch{this.taskOpen=true;this.taskDurable=false;throw Object.assign(Error('Input cleanup finished, but task state could not be saved. Updates remain deferred.'),{code:'task_state_write_failed'});}
-    }return {ended:true,state:this.state,restart_required:false,session_handle:this.sessionHandle??null};}
+    }return {ended:true,state:this.state,restart_required:false,session_handle:this.sessionHandle??null,...(focusReturned!==undefined?{focus_returned:focusReturned}:{})};}
   async feedback(args){
     // Revalidate at the persistence boundary too; never store model text,
     // application content, screenshots, paths or arbitrary error messages.
@@ -1048,6 +1211,7 @@ export class Runtime {
               await this.action('focus',{hwnd:Number(chosen.hwnd),reason:args.reason,risk:'routine'});
               await Runtime.prototype.settleWindow.call(this,Number(chosen.hwnd),generation);
             }catch(error){if(['control_stopped','control_changed','session_limit','recovered_task_requires_end'].includes(error.code))throw error;}
+            this.taskWindows?.add(Number(process.platform==='darwin'?chosen.pid:chosen.hwnd));
             const observed=await this.observe({hwnd:Number(chosen.hwnd),reason:args.reason});
             return {...observed,result,input_completed:true};
           }
@@ -1151,5 +1315,20 @@ export class Runtime {
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
   status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
-  async close(){const normal=this.state==='idle';if(!normal)await this.stop();else await this.driver.abort?.();await this.guardian.close({normal});this.sessions.close();}
+  async close(){
+    // A Stop still being confirmed decides first: stop() marks the state
+    // stopped before its acknowledgement arrives, and a failure there changes
+    // the reason to an unconfirmed one, which is then retried below.
+    if(this.stopping)await this.stopping.catch(()=>{});
+    const normal=this.state==='idle';
+    // A Stop the native controls already confirmed (Esc, the bar, the hotkey or
+    // a confirmed requested Stop) is not run again on shutdown: a second Stop
+    // needs a fresh acknowledgement the controls may no longer give, and its
+    // failure left the service running after SIGTERM. The persisted Stop
+    // marker is left exactly as it is; the worker is still aborted and the
+    // controls still closed. An unconfirmed Stop is attempted again.
+    const confirmedStop=this.state==='stopped'&&(HUMAN_STOP_REASONS.has(this.lastControlReason)||['requested_stop','task_ended_by_stop'].includes(this.lastControlReason));
+    if(!normal&&!confirmedStop)await this.stop();else await this.driver.abort?.();
+    await this.guardian.close({normal});this.sessions.close();
+  }
 }

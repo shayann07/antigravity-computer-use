@@ -28,6 +28,8 @@ class NativeValueWriteTests {
             Require(confirmed("aOLDc","aNEWc","NEW"),"selection replacement was not confirmed");
             Require(!confirmed("","","post") && !confirmed(null,"post","post"),"unreadable or empty editor confirmed a write");
             Require(!confirmed("post xxx","post yyy","post") && !confirmed("","po","post"),"unrelated or partial change confirmed a write");
+            Require(confirmed("about:blank","github.com","githu") && confirmed("","github.com","githu"),"typed text followed by a completion was not confirmed");
+            Require(!confirmed("","Draft","Draft check") && !confirmed("abc","abXYZ","XYZW"),"partial delivery with extra text confirmed a write");
             int writes=0; string value="old";
             var exact=Run(()=>{writes++;value="new";},()=>value,()=>{},()=>{});
             Require(writes==1 && (string)exact["value"]=="new", "exact value was not confirmed");

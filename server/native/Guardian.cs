@@ -40,14 +40,64 @@ namespace Axon {
         // grant. A frame whose app cannot be found (a minimised app can move
         // its CoreWindow out) keeps the frame host's identity, which policy
         // blocks, so it is refused rather than guessed.
+        // A minimised frame's CoreWindow becomes a top-level window of the app's
+        // own process. It is linked back by the package identity (AppUserModelID)
+        // the frame carries and the process holds; an unpackaged process cannot
+        // claim one. Exactly one such process is required, never a title match.
         internal static int WindowProcess(IntPtr hwnd) {
             int pid; GetWindowThreadProcessId(hwnd, out pid);
             StringBuilder cls = new StringBuilder(64); Native.GetClassName(hwnd, cls, cls.Capacity);
             if (cls.ToString() != "ApplicationFrameWindow") return pid;
             IntPtr core = FindWindowEx(hwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
-            if (core == IntPtr.Zero) return pid;
+            if (core == IntPtr.Zero) return DetachedCoreProcess(hwnd, pid);
             int hosted; GetWindowThreadProcessId(core, out hosted);
             return hosted > 0 ? hosted : pid;
+        }
+        delegate bool TopProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumWindows(TopProc cb, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+        [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant v);
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore { int GetCount(out uint c); int GetAt(uint i, out PropKey k); int GetValue(ref PropKey k, out PropVariant v); int SetValue(ref PropKey k, ref PropVariant v); int Commit(); }
+        [StructLayout(LayoutKind.Sequential)] struct PropKey { public Guid fmtid; public uint pid; }
+        [StructLayout(LayoutKind.Sequential)] struct PropVariant { public ushort vt; ushort r1, r2, r3; public IntPtr p; IntPtr p2; }
+        static string WindowAppId(IntPtr hwnd) {
+            try {
+                Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"); IPropertyStore store;
+                if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) != 0 || store == null) return null;
+                try {
+                    PropKey key = new PropKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; PropVariant v;
+                    if (store.GetValue(ref key, out v) != 0) return null;
+                    try { return v.vt == 31 && v.p != IntPtr.Zero ? Marshal.PtrToStringUni(v.p) : null; } finally { PropVariantClear(ref v); }
+                } finally { Marshal.ReleaseComObject(store); }
+            } catch { return null; }
+        }
+        static string ProcessAppId(int pid) {
+            IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return null;
+            try { uint n = 512; StringBuilder s = new StringBuilder(512); return GetApplicationUserModelId(h, ref n, s) == 0 ? s.ToString() : null; }
+            finally { CloseHandle(h); }
+        }
+        static int DetachedCoreProcess(IntPtr frame, int hostPid) {
+            string appId = WindowAppId(frame);
+            if (string.IsNullOrEmpty(appId)) return hostPid;
+            HashSet<int> owners = new HashSet<int>();
+            try {
+                EnumWindows(delegate(IntPtr h, IntPtr l) {
+                    StringBuilder c = new StringBuilder(64); GetClassNameW(h, c, c.Capacity);
+                    if (c.ToString() != "Windows.UI.Core.CoreWindow") return true;
+                    int owner; GetWindowThreadProcessId(h, out owner);
+                    if (owner > 0 && owner != hostPid && !owners.Contains(owner) && string.Equals(ProcessAppId(owner), appId, StringComparison.OrdinalIgnoreCase)) owners.Add(owner);
+                    return true;
+                }, IntPtr.Zero);
+            } catch { return hostPid; }
+            if (owners.Count != 1) return hostPid;
+            foreach (int owner in owners) return owner;
+            return hostPid;
         }
         internal static Dictionary<string, object> Identity(long hwnd) {
             int pid = WindowProcess(new IntPtr(hwnd));
@@ -107,7 +157,7 @@ namespace Axon {
         // a terminal that comes forward between check and dispatch cannot
         // receive typing meant for another app.
         internal static bool ClickTierAllows(string op,Dictionary<string,object> a) {
-            if(op=="focus"||op=="move"||op=="scroll"||op=="fit_window"||op=="resize_window")return true;
+            if(op=="focus"||op=="move"||op=="scroll"||op=="fit_window"||op=="resize_window"||op=="window_state")return true;
             if(op!="click")return false;
             object value;
             if(a.TryGetValue("button",out value)&&value!=null) {string button=Convert.ToString(value);if(button!=""&&button!="left")return false;}
@@ -331,9 +381,28 @@ namespace Axon {
                 text=System.Text.RegularExpressions.Regex.Replace(text,@"(\\+)$","$1$1");
                 args.Add("\""+text+"\"");
             }
-            ProcessStartInfo info=new ProcessStartInfo(file,String.Join(" ",args));info.UseShellExecute=false;
-            Process p=Process.Start(info);return new Dictionary<string,object>{{"pid",p.Id},{"path",file}};
+            // No handle inheritance: Process.Start without the shell passes this
+            // worker's stdio pipes to the app, and an Electron app then crashed
+            // writing its log once the worker exited (EPIPE in Antigravity).
+            string commandLine="\""+file+"\""+(args.Count>0?" "+String.Join(" ",args):"");
+            LaunchStartup startup=new LaunchStartup();startup.cb=Marshal.SizeOf(typeof(LaunchStartup));
+            LaunchProcessInfo started;
+            // CREATE_NEW_CONSOLE: a console program gets its own console, as from Explorer,
+            // instead of a copy of this worker's standard handles. Window apps ignore it.
+            if(!CreateProcessW(file,new StringBuilder(commandLine),IntPtr.Zero,IntPtr.Zero,false,0x10,IntPtr.Zero,null,ref startup,out started)){
+                int error=Marshal.GetLastWin32Error();
+                if(error==740)throw new AxonError("launch_failed","This application needs administrator rights, so it was not started.","Ask the human to start it.");
+                throw new AxonError("launch_failed",new System.ComponentModel.Win32Exception(error).Message,null);
+            }
+            CloseHandle(started.hThread);CloseHandle(started.hProcess);
+            return new Dictionary<string,object>{{"pid",started.dwProcessId},{"path",file}};
         }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct LaunchStartup { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct LaunchProcessInfo { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateProcessW(string app, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref LaunchStartup startup, out LaunchProcessInfo info);
     }
 
     internal static class NativeStopReceipt {
@@ -439,10 +508,10 @@ namespace Axon {
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         volatile string state = "idle"; string token = "";
         // Set while a previous task's input cleanup is unverified: the bar is
-        // visible and Stop works, but re-arm, resume and activation refuse.
+        // visible and Stop works, but resume and activation refuse.
         // Starts locked when the runtime recovered an unverified prior task, so
-        // no path that shows the bar before show_controls can offer re-arm.
-        volatile bool rearmLocked=Environment.GetEnvironmentVariable("AGCU_REARM_LOCKED")=="1";
+        // no path that shows the bar before show_controls can offer resume.
+        volatile bool recoveryLocked=Environment.GetEnvironmentVariable("AGCU_RECOVERY_LOCKED")=="1";
         readonly object stateLock=new object();
         readonly HashSet<string> grants = new HashSet<string>();
         // Granted apps whose tier is click only. Written to the guard file so
@@ -457,6 +526,38 @@ namespace Axon {
         string ApprovalFile {get {return Path.Combine(Path.GetDirectoryName(ControlFence.FileName),"guardian-approvals.json");}}
         ApprovalMemory Approvals() {if(remembered==null)remembered=ApprovalMemory.Load(ApprovalFile,ApprovalMemory.Now());return remembered;}
         void ClearGrants() {grants.Clear();clickGrants.Clear();}
+        // The human's window when a task began, kept only in this process. A
+        // clean End brings it back only while a window the task drove is still
+        // in front, so a window the human switched to themselves is never taken
+        // away. Foreground only: no input, no restore from minimised (#158).
+        IntPtr frontBefore=IntPtr.Zero;uint frontBeforePid;DateTime frontBeforeStart;
+        void RememberFront() {
+            frontBefore=IntPtr.Zero;
+            try{
+                IntPtr fg=Native.GetForegroundWindow();if(fg==IntPtr.Zero)return;
+                IntPtr root=Native.GetAncestor(fg,2);if(root==IntPtr.Zero)root=fg;
+                uint pid;Native.GetWindowThreadProcessId(root,out pid);
+                if(pid==0||pid==(uint)Process.GetCurrentProcess().Id||Overlay.IsAnyOverlayWindow(root))return;
+                using(var p=Process.GetProcessById((int)pid)){frontBeforeStart=p.StartTime;}
+                frontBeforePid=pid;frontBefore=root;
+            }catch{frontBefore=IntPtr.Zero;}
+        }
+        bool ReturnFront(object[] drove) {
+            try{
+                IntPtr previous=frontBefore;if(previous==IntPtr.Zero||drove==null)return false;
+                var ours=new HashSet<long>();foreach(object o in drove)ours.Add(Convert.ToInt64(o));
+                IntPtr fg=Native.GetForegroundWindow();if(fg==IntPtr.Zero)return false;
+                // An owned dialog (Save As) of a driven window counts as that window.
+                if(!ours.Contains((long)fg)&&!ours.Contains((long)Native.GetAncestor(fg,2))&&!ours.Contains((long)Native.GetAncestor(fg,3)))return false;
+                if(ours.Contains((long)previous))return false;
+                if(!Native.IsWindow(previous)||!Native.IsWindowVisible(previous)||Native.IsIconic(previous)||Native.IsCloaked(previous))return false;
+                uint pid;Native.GetWindowThreadProcessId(previous,out pid);if(pid!=frontBeforePid)return false;
+                using(var p=Process.GetProcessById((int)pid)){if(p.StartTime!=frontBeforeStart)return false;}
+                // The human may have just switched; check again at the last moment.
+                if(Native.GetForegroundWindow()!=fg)return false;
+                return Native.ForceForeground(previous);
+            }catch{return false;}
+        }
         Form activePrompt; bool captureHidden; bool captureExcluded; bool recordVisuals;
         bool controlsRequested, initialized; DateTime controlsUntil=DateTime.MaxValue;
         long visibilityEpoch,stopEpoch;
@@ -1438,9 +1539,9 @@ namespace Axon {
             File.WriteAllText(temp, state+"|"+token+"|"+deadline.ToString()+"|"+Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join("\n",grants)))+"|"+bootDeadline.ToString()+"|"+Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join("\n",clickGrants))));
             AtomicFile.Publish(temp,f);
         } }
-        void SetState(string next,string reason=null,bool updateVisibility=true,long humanRearmEpoch=-1) {
-            long capturedStop=humanRearmEpoch>=0?humanRearmEpoch:Interlocked.Read(ref stopEpoch);
-            if (state == "stopped" && next != "stopped" && humanRearmEpoch<0) return;
+        void SetState(string next,string reason=null,bool updateVisibility=true,long humanResumeEpoch=-1) {
+            long capturedStop=humanResumeEpoch>=0?humanResumeEpoch:Interlocked.Read(ref stopEpoch);
+            if (state == "stopped" && next != "stopped" && humanResumeEpoch<0) return;
             if(next=="stopped")ControlFence.LatchStop();
             if(next=="stopped"&&state!="stopped")stoppedAt=DateTime.UtcNow;
             if(next=="stopped"&&reason!=null)lastReason=reason;
@@ -1578,10 +1679,10 @@ namespace Axon {
                 Emit(new {id=id,started=body!=null});return;
             }
             if(op=="show_controls") {
-                rearmLocked=m.ContainsKey("rearm_locked")&&Convert.ToBoolean(m["rearm_locked"]);
+                recoveryLocked=m.ContainsKey("recovery_locked")&&Convert.ToBoolean(m["recovery_locked"]);
                 var context=DesktopContext.Inspect();
                 if(!(bool)context["interactive"]) {DismissControls();Emit(new {id=id,state=state,controls_visible=false,desktop_context=context,error=new {code="desktop_context_unavailable",message="Controls cannot be shown on the visible input desktop. Use the installed local launcher; no desktop was switched."}});return;}
-                ended=false;ShowControls(0);RefreshHud();Emit(new {id=id,state=state,controls_visible=BarShown,desktop_context=context,human_rearm_required=false,rearm_locked=rearmLocked});return;
+                ended=false;ShowControls(0);RefreshHud();Emit(new {id=id,state=state,controls_visible=BarShown,desktop_context=context,recovery_locked=recoveryLocked});return;
             }
             if(op=="dismiss_controls") {if(state=="active"||state=="paused")Emergency("dismiss");DismissControls();Emit(new {id=id,state=state,controls_visible=BarShown});return;}
             if(op=="activity" && state=="active") {
@@ -1625,7 +1726,7 @@ namespace Axon {
                 // unconfirmed Stop or an unreadable marker is never cleared.
                 bool cleared=false;string why=null;
                 if(state!="stopped") {cleared=state=="idle";if(!cleared)why="not_stopped";}
-                else if(rearmLocked)why="recovered_cleanup_unverified";
+                else if(recoveryLocked)why="recovered_cleanup_unverified";
                 else {
                     long epoch=Interlocked.Read(ref stopEpoch);
                     try {ControlFence.Recover();}catch {}
@@ -1660,6 +1761,7 @@ namespace Axon {
                 return;
             }
             if (op == "shutdown") { normalClose=state=="idle";Close();return; }
+            if (op == "remember_foreground") { RememberFront(); return; }
             if (op == "end") {
                 ClearGrants(); SetState(state=="stopped"||state=="paused"?state:"idle");DismissControls();
                 string nonce=m.ContainsKey("end_nonce")?Convert.ToString(m["end_nonce"]):null;
@@ -1667,8 +1769,10 @@ namespace Axon {
                     bool exited=WorkersExited(2000),clean=false;
                     try{clean=exited&&!InputLedger.HasHeld()&&AtomicFile.ReadAllText(ControlFence.FileName).StartsWith(state+"|",StringComparison.Ordinal)&&state!="active"&&!BarShown;}catch{}
                     if(!clean){Emergency();DismissControls();}
-                    Emit(new {id=id,state=state,end_nonce=nonce,guardian_pid=Process.GetCurrentProcess().Id,guard_file=Path.GetFileName(ControlFence.FileName),workers_stopped=exited,input_cleanup_confirmed=clean,controls_visible=BarShown});
-                }else Emit(new {id=id,state=state,controls_visible=BarShown});
+                    bool returned=clean&&state=="idle"&&m.ContainsKey("restore_windows")&&ReturnFront(m["restore_windows"] as object[]);
+                    frontBefore=IntPtr.Zero;
+                    Emit(new {id=id,state=state,end_nonce=nonce,guardian_pid=Process.GetCurrentProcess().Id,guard_file=Path.GetFileName(ControlFence.FileName),workers_stopped=exited,input_cleanup_confirmed=clean,controls_visible=BarShown,focus_returned=returned});
+                }else {frontBefore=IntPtr.Zero;Emit(new {id=id,state=state,controls_visible=BarShown});}
                 return;
             }
             if (op == "capture") {
@@ -1679,7 +1783,7 @@ namespace Axon {
             if (op == "capture_end") { captureHidden=false;captureReturn=true;SyncVisibility();captureReturn=false;return; }
             if (op == "activate") {
                 bool accepted=false;
-                if (!rearmLocked && state != "stopped" && state != "paused" && !InputLedger.HasHeld()) {
+                if (!recoveryLocked && state != "stopped" && state != "paused" && !InputLedger.HasHeld()) {
                     string nextToken=Convert.ToString(m["token"]);long requested=Convert.ToInt64(m["deadline"]);
                     ulong nextBoot=NativeDeadline.Create(requested,DateTime.UtcNow.Ticks,NativeDeadline.GetTickCount64(),ControlContract.Number("session_ms",600000));
                     if(!String.IsNullOrEmpty(nextToken)&&nextBoot>0){token=nextToken;deadline=requested;bootDeadline=nextBoot;SetState("active");accepted=state=="active";}

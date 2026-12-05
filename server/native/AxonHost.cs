@@ -81,6 +81,7 @@ namespace Axon
         }
         internal delegate bool EnumChildProc(IntPtr h, IntPtr lparam);
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] internal static extern uint MapVirtualKeyW(uint code, uint mapType);
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] internal static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll",SetLastError=true)] internal static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
@@ -356,14 +357,18 @@ namespace Axon
         {
             ControlFence.CheckKeyboard();
             Presence.NoteSelfInput();
-            Inject(new INPUT[] { KeyInput(vk, 0, IsExtended(vk) ? KEYEVENTF_EXTENDEDKEY : 0) });
+            Inject(new INPUT[] { KeyInput(vk, ScanOf(vk), IsExtended(vk) ? KEYEVENTF_EXTENDEDKEY : 0) });
         }
+
+        // Chromium, WebView2 and most games derive the physical key (event.code)
+        // from the scan code, so a virtual key alone can arrive as an unknown key.
+        internal static ushort ScanOf(ushort vk) { return (ushort)(MapVirtualKeyW(vk, 0) & 0xFF); }
 
         internal static void KeyUp(ushort vk)
         {
             uint f = KEYEVENTF_KEYUP | (IsExtended(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
             Presence.NoteSelfInput();
-            Inject(new INPUT[] { KeyInput(vk, 0, f) });
+            Inject(new INPUT[] { KeyInput(vk, ScanOf(vk), f) });
         }
 
         internal static void KeyTap(ushort vk) { KeyDown(vk); KeyUp(vk); }
@@ -484,6 +489,8 @@ namespace Axon
             if (Array.IndexOf(argv, "--guardian") >= 0) SetDpiAwareness();
             if (Array.IndexOf(argv, "--guardian") >= 0) { int code=0; var ui=new System.Threading.Thread(delegate(){ code=Guardian.Run(); }); ui.SetApartmentState(System.Threading.ApartmentState.STA); ui.Start(); ui.Join(); return code; }
             if (Array.IndexOf(argv, "--release-inputs") >= 0) { try { ControlFence.Recover(); return InputLedger.HasHeld()?2:0; } catch { return 2; } }
+            // Puts the standard system cursors back after a crashed guardian and watchdog.
+            if (argv.Length==1 && argv[0]=="--restore-cursors") { return CursorSafety.RestoreSystemCursors()?0:2; }
             if(argv.Length==1 && argv[0]=="--desktop-context") {Console.Out.WriteLine(new JavaScriptSerializer().Serialize(DesktopContext.Inspect()));return 0;}
             ControlFence.WatchParent();
             // Build-time warm-up: touch the expensive machinery once so the
@@ -669,9 +676,12 @@ namespace Axon
                 case "focus": return OpFocus(a);
                 case "fit_window": return OpFitWindow(a);
                 case "resize_window": return OpResizeWindow(a);
+                case "window_state": return OpWindowState(a);
                 case "close_window": return OpCloseWindow(a);
                 case "wait_for": return OpWaitFor(a);
                 case "screenshot": return OpScreenshot(a);
+                case "compose_sheet": return OpComposeSheet(a);
+                case "luma": return OpLuma(a);
                 case "clipboard": return OpClipboard(a);
                 case "paste": return OpPaste(a);
                 case "paste_files": return OpPasteFiles(a);
@@ -2413,6 +2423,11 @@ namespace Axon
         // sides of the submitted text must match the original value.
         internal static bool ConfirmsTextEdit(string before, string after, string text)
         {
+            return ExactTextEdit(before, after, text) || LandedWithCompletion(before, after, text);
+        }
+
+        static bool ExactTextEdit(string before, string after, string text)
+        {
             if (before == null || after == null || after == before || text.Length == 0 || text.Length > after.Length) return false;
             int retained = after.Length - text.Length;
             if (retained > before.Length) return false;
@@ -2423,15 +2438,31 @@ namespace Axon
             return start <= prefix && after.IndexOf(text, start, prefix - start + text.Length, StringComparison.Ordinal) >= 0;
         }
 
-        static void VerifyTextEdit(AutomationElement el, string before, string text)
+        // An address bar or search box can append a suggestion after the typed
+        // text. The whole submitted text must still start where the old value
+        // stopped matching; a partial delivery never passes.
+        internal static bool LandedWithCompletion(string before, string after, string text)
         {
+            if (before == null || after == null || text.Length == 0 || after.Length <= text.Length) return false;
+            int common = 0;
+            while (common < before.Length && common < after.Length && before[common] == after[common]) common++;
+            return string.CompareOrdinal(after, common, text, 0, text.Length) == 0 && after.Length - common > text.Length;
+        }
+
+        // Returns false when the target exposes no readable text (Calculator's
+        // window, a canvas, a password box): the keys were sent but cannot be
+        // read back. A readable field that does not confirm the text throws.
+        static bool VerifyTextEdit(AutomationElement el, string before, string text)
+        {
+            if (before == null) return false;
             string expected = text.Replace("\r\n", "\n").Replace('\r', '\n');
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (before != null)
             {
                 string after = ReadElementText(el);
-                if (ConfirmsTextEdit(before, after, expected)) return;
-                if (after == null || timer.ElapsedMilliseconds >= 750) break;
+                if (ConfirmsTextEdit(before, after, expected)) return true;
+                // Chromium publishes contenteditable text to UI Automation late.
+                if (after == null || timer.ElapsedMilliseconds >= 1500) break;
                 System.Threading.Thread.Sleep(50);
             }
             throw new AxonError("input_outcome_unknown", "The target field did not confirm the submitted text.",
@@ -2478,8 +2509,7 @@ namespace Axon
                 if (c == '\t') { Native.PostMessageW(dest, WM_CHAR, new IntPtr(0x09), new IntPtr(1)); continue; }
                 Native.PostMessageW(dest, WM_CHAR, new IntPtr(c), new IntPtr(1));
             }
-            VerifyTextEdit(el, before, text);
-            return "posted";
+            return VerifyTextEdit(el, before, text) ? "posted" : "posted_unverified";
         }
 
         static object PostedClick(Dictionary<string, object> a, AutomationElement el, string button, int clicks)
@@ -3710,6 +3740,11 @@ namespace Axon
                 }
                 delay();
             }
+            // Chromium editors (contenteditable boxes) often accept SetValue and
+            // ignore it. Still unknown, since a late apply cannot be ruled out,
+            // but say the field kept its old text so the agent has a safe path.
+            if (before != null && after == before)
+                throw new AxonError("input_outcome_unknown", "The field still shows its earlier text after the write; this control probably ignores set_value.", "Observe the field. If it still shows the earlier text, click it and enter the text once with type or a paste; do not repeat set_value.");
             throw new AxonError("input_outcome_unknown", "The field provider did not confirm the value after dispatch.", "Observe the field before continuing. Do not automatically repeat the write or type a fallback.");
         }
 
@@ -3860,7 +3895,7 @@ namespace Axon
             bool held = Exclusive(a) && Native.BeginExclusive();
             try { Native.TypeUnicode(text); }
             finally { if (held) Native.EndExclusive(); }
-            VerifyTextEdit(editor, before, text);
+            if (!VerifyTextEdit(editor, before, text)) res["text_verified"] = false;
             if (held) res["input_held"] = true;
             res["typed"] = text.Length;
             return res;
@@ -3895,11 +3930,93 @@ namespace Axon
                 "Use names like ctrl+s, alt+f4, enter, tab, f5.");
         }
 
+        // A timed burst: "w:1200,w+a:800,none:200,w+d:500" (parsed by KeyBurstPolicy).
+        // Each segment holds its keys for that many milliseconds; a key present in
+        // consecutive segments stays down. Every key is released at the end, on
+        // Stop or Esc, and when the target window loses the foreground.
+        static object OpKeyBurst(Dictionary<string, object> a, string spec)
+        {
+            List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            IntPtr window = HwndArg(a);
+            GuardSameWindow(a, window);
+            RequireForeground(window, a, res);
+
+            HashSet<ushort> down = new HashSet<ushort>();
+            bool fineTimer = Native.timeBeginPeriod(1) == 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // Optional frames, captured on a second thread so segment timing is untouched.
+            int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
+            long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
+            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock) : null;
+            List<SheetFrame> shots = null; bool finished = false;
+            if (recorder != null) recorder.Start();
+            int done = 0, misses = 0;
+            long scheduled = 0;
+            bool focusLost = false;
+            try
+            {
+                for (int s = 0; s < segments.Count && !focusLost; s++)
+                {
+                    foreach (ushort vk in new List<ushort>(down))
+                        if (!segments[s].Keys.Contains(vk)) { down.Remove(vk); Native.KeyUp(vk); }
+                    // Recorded before sending, so a failed send is still released below.
+                    foreach (ushort vk in segments[s].Keys)
+                        if (down.Add(vk)) Native.KeyDown(vk);
+                    // Ends are scheduled from the burst's start, so a slow key send at one
+                    // boundary does not push every later segment back.
+                    scheduled += segments[s].Ms;
+                    long end = scheduled;
+                    while (clock.ElapsedMilliseconds < end)
+                    {
+                        ControlFence.CheckKeyboard();
+                        IntPtr fg = Native.GetForegroundWindow();
+                        // The foreground can read as nothing for an instant while
+                        // Windows switches; two misses in a row is a real change.
+                        if (window != IntPtr.Zero && !ControlFence.SameKeyboardWindow(window, fg)) { if (++misses >= 2) { focusLost = true; break; } }
+                        else misses = 0;
+                        System.Threading.Thread.Sleep((int)Math.Max(1, Math.Min(15, end - clock.ElapsedMilliseconds)));
+                    }
+                    if (!focusLost) done++;
+                }
+                finished = true;
+            }
+            finally
+            {
+                // Releasing skips the fence by design: a Stop must never leave a key down.
+                foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { } }
+                if (fineTimer) Native.timeEndPeriod(1);
+                // Stop the recorder on every exit, including Stop and focus loss,
+                // so no capture thread outlives the burst.
+                if (recorder != null) shots = recorder.Stop();
+                if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
+            }
+            if (shots != null)
+            {
+                try { res["sheet"] = FrameSheet.Compose(shots, 70); }
+                catch (AxonError e) { res["sheet_error"] = e.Message; }
+                finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
+            }
+            res["sent"] = spec;
+            res["segments"] = segments.Count;
+            res["segments_completed"] = done;
+            res["held_ms"] = clock.ElapsedMilliseconds;
+            // Keys were sent before focus left, so this is a partial result, not a
+            // refusal: the agent observes and decides, it never replays the burst.
+            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; }
+            return res;
+        }
+
         static object OpKey(Dictionary<string, object> a)
         {
             string chord = Str(Get(a, "keys"));
             if (string.IsNullOrEmpty(chord))
                 throw new AxonError("bad_keys", "Empty key chord.", null);
+            if (KeyBurstPolicy.IsBurst(chord))
+            {
+                if (Get(a, "index") != null) throw new AxonError("bad_keys", "A timed burst goes to the focused window; drop index.", null);
+                return OpKeyBurst(a, chord.Replace(" ", ""));
+            }
             string[] rawParts = chord.Split('+');
             List<string> parts = new List<string>();
             foreach (string p in rawParts) if (p.Trim().Length > 0) parts.Add(p.Trim());
@@ -4150,6 +4267,40 @@ namespace Axon
             return new Dictionary<string,object>{{"before",new int[]{before.Left,before.Top,before.Right-before.Left,before.Bottom-before.Top}},{"rect",new int[]{actual.X,actual.Y,actual.Width,actual.Height}},{"work_area",new int[]{work.X,work.Y,work.Width,work.Height}},{"fully_visible",work.Contains(actual)},{"fresh_observation_required",true},{"hint",work.Contains(actual)?"Inspect the new layout before acting.":"The app may enforce a minimum size larger than this display. Use accessible controls or an app-supported layout; do not click an unreachable point."}};
         }
 
+        [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int command);
+
+        // Minimise, maximise or restore a top-level window with the system's own
+        // window command, so a custom-drawn title bar makes no difference. The
+        // asynchronous call cannot block on a hung target; the state reached is
+        // read back and reported, never assumed.
+        static object OpWindowState(Dictionary<string, object> a)
+        {
+            IntPtr h = HwndArg(a);
+            if (h == IntPtr.Zero || Native.GetAncestor(h, 2) != h) throw new AxonError("invalid_window", "Choose a top-level application window from apps.", null);
+            string want = Str(Get(a, "state"));
+            if (want != "minimize" && want != "maximize" && want != "restore") throw new AxonError("bad_arguments", "state must be minimize, maximize or restore.", null);
+            if (Native.IsHungAppWindow(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
+            uint style = unchecked((uint)Native.GetWindowLongW(h, -16));
+            // Only a window the user could not maximise either is refused:
+            // neither a maximise box (WS_MAXIMIZEBOX) nor a sizing border (WS_THICKFRAME).
+            if (want == "maximize" && (style & 0x00010000) == 0 && (style & 0x00040000) == 0)
+                throw new AxonError("window_not_maximizable", "This window has a fixed size, so it was not maximised.", "Use fit_window or leave its size as it is. Nothing was changed.");
+            Func<string> current = () => Native.IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "normal";
+            string before = current(), target = want == "minimize" ? "minimized" : want == "maximize" ? "maximized" : "normal";
+            ControlFence.Check();
+            if (before != target)
+            {
+                if (!ShowWindowAsync(h, want == "minimize" ? 6 : want == "maximize" ? 3 : 9)) { if (!Native.IsWindow(h)) throw new AxonError("window_gone", "The selected window closed.", null); }
+                var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+                while (current() != target && DateTime.UtcNow < deadline) { System.Threading.Thread.Sleep(30); if (!Native.IsWindow(h)) throw new AxonError("window_gone", "The window closed while changing state.", null); }
+                // Let the window finish drawing before the follow-up observation.
+                System.Threading.Thread.Sleep(120);
+            }
+            ControlFence.Check();
+            string after = current();
+            return new Dictionary<string, object> { { "state_before", before }, { "state", after }, { "requested", target }, { "matched", after == target } };
+        }
+
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Native.RECT r);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
@@ -4377,6 +4528,16 @@ namespace Axon
                     capture = "window";
                 }
 
+                // zoom: a view-only crop given as fractions of the visible frame.
+                Bitmap src = full;
+                System.Collections.IList zoom = Get(a, "zoom") as System.Collections.IList;
+                if (zoom != null)
+                {
+                    if (zoom.Count != 4) throw new AxonError("bad_arguments", "zoom takes x, y, width and height. No picture was taken.", null);
+                    Rectangle cut = FrameSheet.CropRect(full.Width, full.Height, Convert.ToDouble(zoom[0], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[1], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[2], CultureInfo.InvariantCulture), Convert.ToDouble(zoom[3], CultureInfo.InvariantCulture));
+                    src = full.Clone(cut, full.PixelFormat);
+                    region = new Rectangle(region.X + cut.X, region.Y + cut.Y, cut.Width, cut.Height);
+                }
                 double scale = Math.Min(1.0, maxWidth / (double)region.Width);
                 nw = Math.Max(1, (int)(region.Width * scale));
                 nh = Math.Max(1, (int)(region.Height * scale));
@@ -4386,8 +4547,9 @@ namespace Axon
                     using (Graphics g2 = Graphics.FromImage(small))
                     {
                         g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        g2.DrawImage(full, 0, 0, nw, nh);
+                        g2.DrawImage(src, 0, 0, nw, nh);
                     }
+                    if (!object.ReferenceEquals(src, full)) src.Dispose();
                     ImageCodecInfo enc = null;
                     foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders())
                         if (c.MimeType == "image/jpeg") { enc = c; break; }
@@ -4414,6 +4576,7 @@ namespace Axon
             res["width"] = nw;
             res["height"] = nh;
             res["source"] = new int[] { region.X, region.Y, region.Width, region.Height };
+            if (Get(a, "zoom") != null) res["zoom"] = true;
             // Image pixels per screen pixel, and where the client area sits in
             // the image, so coordinates read off a capped image are exact (#52).
             res["scale"] = Math.Round(nw / (double)region.Width, 4);
@@ -4433,12 +4596,67 @@ namespace Axon
             }
             res["bytes"] = bytes.Length;
             res["capture"] = capture;
+            // Screen text for a blind tree, in the pixels of this image. A
+            // zoomed picture is view-only, so it never carries positions.
+            if (Bool(Get(a, "ocr"), false) && Get(a, "zoom") == null)
+            {
+                List<Dictionary<string, object>> lines = WindowsOcr.Read(bytes, 3000);
+                if (lines != null) res["screen_text"] = lines;
+            }
             res["data"] = Convert.ToBase64String(bytes);
             return res;
         }
 
         // A window that rendered itself as one flat colour drew nothing: some
         // GPU-composited apps answer PrintWindow with a blank surface.
+        // Tiles caller-supplied JPEG frames into one labelled contact sheet.
+        static object OpComposeSheet(Dictionary<string, object> a)
+        {
+            System.Collections.IList images = Get(a, "images") as System.Collections.IList;
+            System.Collections.IList labels = Get(a, "labels") as System.Collections.IList;
+            if (images == null || images.Count == 0 || images.Count > FrameSheet.MaxFrames * 2) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
+            List<SheetFrame> frames = new List<SheetFrame>();
+            try
+            {
+                for (int i = 0; i < images.Count; i++)
+                {
+                    byte[] bytes = Convert.FromBase64String(Str(images[i]));
+                    using (MemoryStream ms = new MemoryStream(bytes))
+                    using (Bitmap b = new Bitmap(ms))
+                        frames.Add(new SheetFrame { Image = FrameSheet.Scale(b, Math.Max(160, Math.Min(800, Int(Get(a, "cell_width"), 480)))), Label = labels != null && i < labels.Count ? Str(labels[i]) : null });
+                }
+                return FrameSheet.Compose(frames, Int(Get(a, "quality"), 70));
+            }
+            finally { foreach (SheetFrame f in frames) if (f.Image != null) f.Image.Dispose(); }
+        }
+
+        // A coarse luminance grid of the window (optionally a crop), for change detection.
+        static object OpLuma(Dictionary<string, object> a)
+        {
+            AutomationElement win = RequireWindow(a);
+            IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+            int gw = Math.Max(4, Math.Min(64, Int(Get(a, "grid_width"), 32))), gh = Math.Max(4, Math.Min(64, Int(Get(a, "grid_height"), 18)));
+            using (Bitmap b = FrameSheet.Capture(h, 320))
+            {
+                if (b == null) throw new AxonError("window_capture_unavailable", "The window could not be captured.", "Bring it forward and try again.");
+                Bitmap src = b;
+                System.Collections.IList region = Get(a, "region") as System.Collections.IList;
+                if (region != null)
+                {
+                    if (region.Count != 4) throw new AxonError("bad_arguments", "region takes x, y, width and height.", null);
+                    src = b.Clone(FrameSheet.CropRect(b.Width, b.Height, Convert.ToDouble(region[0], CultureInfo.InvariantCulture), Convert.ToDouble(region[1], CultureInfo.InvariantCulture), Convert.ToDouble(region[2], CultureInfo.InvariantCulture), Convert.ToDouble(region[3], CultureInfo.InvariantCulture)), b.PixelFormat);
+                }
+                try
+                {
+                    Dictionary<string, object> res = new Dictionary<string, object>();
+                    res["grid"] = Convert.ToBase64String(FrameSheet.Luma(src, gw, gh));
+                    res["grid_width"] = gw; res["grid_height"] = gh;
+                    return res;
+                }
+                finally { if (!object.ReferenceEquals(src, b)) src.Dispose(); }
+            }
+        }
+
         static bool IsBlank(Bitmap b)
         {
             int w = b.Width, h = b.Height;
@@ -5175,7 +5393,7 @@ namespace Axon
                 catch { }
             }
 
-            if (expectedText != null) VerifyTextEdit(editor, before, expectedText);
+            if (expectedText != null && !VerifyTextEdit(editor, before, expectedText)) res["text_verified"] = false;
             res["clipboard_restored"] = restored;
             if (lost > 0) res["clipboard_formats_lost"] = lost;
             if (userChanged) res["clipboard_changed_by_user"] = true;
@@ -5224,7 +5442,7 @@ namespace Axon
             switch (op)
             {
                 case "move": case "click": case "type": case "set_value": case "key": case "scroll":
-                case "focus": case "fit_window": case "resize_window": case "close_window": case "drag": case "paste":
+                case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }
             return false;

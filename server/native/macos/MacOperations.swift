@@ -207,6 +207,15 @@ func macExecutablePath(_ pid: pid_t) -> String? {
     guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
     return String(cString: buffer)
 }
+// A full-screen system layer that passes clicks through (#161: on macOS 27.2
+// MenuBarAgent keeps an opaque layer-26 window over every display, so every
+// physical click read as covered). Only that macOS program, only from /System,
+// only above normal windows and only when it spans a whole display: a real
+// menu or dropdown it shows is smaller and still counts as covering.
+func macIsPassThroughOverlay(ownerName: String, ownerPath: String?, layer: Int32, bounds: CGRect, displays: [CGRect]) -> Bool {
+    guard ownerName == "MenuBarAgent", let ownerPath, ownerPath.hasPrefix("/System/"), layer > 0 else { return false }
+    return displays.contains { !$0.isEmpty && bounds.contains($0) }
+}
 func macIsOwnChrome(ownerPath: String?, selfPath: String?) -> Bool {
     guard let ownerPath, let selfPath, selfPath.hasSuffix("/Contents/MacOS/AxonHost") else { return false }
     return ownerPath == selfPath
@@ -235,6 +244,7 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
     let guardianAlive = guardian != nil && (try? macProcessStart(guardian!)) == String(guardianRecord.last ?? "")
     let ownExecutable = macExecutablePath(getpid())
     var chrome: [Int32: Bool] = [:]
+    let displays = macDisplayRects()
     return windows.map { candidate in
         let owner = (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
         // The bar, glow and access card are drawn by this same AxonHost
@@ -246,9 +256,11 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
             else { own = macIsOwnChrome(ownerPath: macExecutablePath(owner), selfPath: ownExecutable); chrome[owner] = own }
         }
         let bounds = (candidate[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
+        let ownerName = candidate[kCGWindowOwnerName as String] as? String ?? "", layer = (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0
+        let passThrough = !own && ownerName == "MenuBarAgent" && macIsPassThroughOverlay(ownerName: ownerName, ownerPath: macExecutablePath(owner), layer: layer, bounds: bounds, displays: displays)
         return MacStackRow(number: (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0, owner: owner,
-                           ownerName: candidate[kCGWindowOwnerName as String] as? String ?? "", layer: (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0,
-                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own)
+                           ownerName: ownerName, layer: layer,
+                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough)
     }
 }
 // A stroke's target, resolved once before its first event: the window number
@@ -297,7 +309,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
         // UI when the frontmost window at the point is the same app's and
         // accessibility puts the element under the point inside the target
         // window. Any other window, or any doubt, stays covered.
-        if let front = rows.first(where: { !$0.own && $0.ownerName != "Dock" && $0.ownerName != "Window Server" && $0.alpha > 0 && $0.bounds.contains(point) }),
+        if let front = rows.first(where: { !$0.own && !$0.passThrough && $0.ownerName != "Dock" && $0.ownerName != "Window Server" && $0.alpha > 0 && $0.bounds.contains(point) }),
            front.owner == pid, front.layer == 0, macPointInTargetUI(point, window: window, pid: pid) { return }
         throw AxonError("obscured", "Another window covers this point. No click was sent.")
     case .none: throw AxonError("obscured", "The target point has no verifiable owning window.")
@@ -305,7 +317,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
 }
 
 // One on-screen window, front to back, as the occlusion check sees it.
-struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool }
+struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false }
 enum MacTopWindow { case target, covered, none }
 // The frontmost window at the point decides. This runtime's own chrome, the
 // Dock and the Window Server are looked through. The approved window wins
@@ -314,7 +326,7 @@ enum MacTopWindow { case target, covered, none }
 // popover) is looked through.
 func macTopWindowVerdict(_ rows: [MacStackRow], point: CGPoint, expected: CGWindowID, pid: Int32) -> MacTopWindow {
     for row in rows {
-        if row.own || row.ownerName == "Dock" || row.ownerName == "Window Server" { continue }
+        if row.own || row.passThrough || row.ownerName == "Dock" || row.ownerName == "Window Server" { continue }
         guard row.alpha > 0, row.bounds.contains(point) else { continue }
         if row.number == expected { return .target }
         if row.owner == pid && row.layer > 0 { continue }
@@ -381,9 +393,32 @@ func macOpen(_ args: [String: Any]) throws -> [String: Any] {
     return ["opened": path, "refresh_apps": true]
 }
 
+// #154: from macOS 27.3 (beta 2, 26C5047e) the permission prompts never
+// appear: Screen Recording and Input Monitoring are added with the + button,
+// and the Accessibility list takes only assistive apps; control moved to
+// System & App Protection Override. Measured by others in a 27.3 VM; not yet
+// run here. Older macOS keeps the prompt flow unchanged.
+func macSettingsOnlyGrants(major: Int, minor: Int) -> Bool { major > 27 || (major == 27 && minor >= 3) }
+var macGrantsAreSettingsOnly: Bool {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    return macSettingsOnlyGrants(major: v.majorVersion, minor: v.minorVersion)
+}
+let macSettingsOnlySteps = "In System Settings > Privacy & Security: under Screen & System Audio Recording and under Input Monitoring, press + and add AxonHost; then open System & App Protection Override and allow AxonHost there. macOS 27.3 shows no prompts for these, so each one is added by hand."
+
 func macSetup() {
     _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
     let alert = NSAlert(); alert.messageText = "Set up Antigravity Computer Use"
+    if macGrantsAreSettingsOnly {
+        alert.informativeText = "macOS needs your approval before the native helper can see and operate your desktop and stop on Esc. " + macSettingsOnlySteps + " This setup opens System Settings and shows AxonHost in Finder; it sends no clicks or keystrokes."
+        alert.addButton(withTitle: "Open System Settings"); alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(pane) }
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
+        emit(["accessibility": AXIsProcessTrusted(), "screen_capture": CGPreflightScreenCaptureAccess(),
+              "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess(), "settings_only": true])
+        return
+    }
     alert.informativeText = "macOS requires your approval for Accessibility, Screen Recording and Input Monitoring. These permissions let the native helper observe and operate your desktop and stop on Esc. Approvals must be completed by you in macOS. This setup sends no clicks or keystrokes."
     alert.addButton(withTitle: "Request Mac Permissions"); alert.addButton(withTitle: "Cancel")
     if alert.runModal() == .alertFirstButtonReturn {
@@ -396,6 +431,10 @@ func macSetup() {
 
 func macContractTest() throws {
     try MacContract.load()
+    guard !macSettingsOnlyGrants(major: 26, minor: 6), !macSettingsOnlyGrants(major: 27, minor: 2),
+          macSettingsOnlyGrants(major: 27, minor: 3), macSettingsOnlyGrants(major: 28, minor: 0) else {
+        throw AxonError("contract_test_failed", "The macOS 27.3 settings-only switch reads the wrong versions.")
+    }
     let approvalsPath = NSTemporaryDirectory() + "agcu-approvals-\(getpid()).json"
     defer { unlink(approvalsPath) }
     let day = MacGuardian.rememberedIdleSeconds, nowSeconds = Date().timeIntervalSince1970
@@ -679,7 +718,7 @@ func macContractTest() throws {
     do { _ = try MacFenceState("active|tier|1000||2000|0|%%%"); throw AxonError("contract_test_failed", "Malformed access tier state accepted.") }
     catch let error as AxonError { if error.code == "contract_test_failed" { throw error } }
     for (op, args) in [("click", [:]), ("click", ["button": "left"]), ("click", ["modifiers": [String]()]), ("click", ["button": NSNull()]),
-                       ("move", [:]), ("scroll", [:]), ("focus", [:]), ("fit_window", [:]), ("resize_window", [:])] as [(String, [String: Any])] {
+                       ("move", [:]), ("scroll", [:]), ("focus", [:]), ("fit_window", [:]), ("resize_window", [:]), ("window_state", [:])] as [(String, [String: Any])] {
         guard MacTier.clickAllows(op, args) else { throw AxonError("contract_test_failed", "Click tier refused \(op).") }
     }
     for (op, args) in [("click", ["button": "right"]), ("click", ["button": "middle"]), ("click", ["modifiers": ["cmd"]]), ("click", ["modifiers": "shift"]),
@@ -769,6 +808,21 @@ func macContractTest() throws {
     let longStroke = (0..<400).map { [$0 % 2 == 0 ? 0 : 1000, $0] }
     guard macStrokeHops(longStroke, steps: 12).reduce(0, +) <= macMaxStrokeHops else {
         throw AxonError("contract_test_failed", "A long stroke exceeds the hop budget.")
+    }
+    // Timed key bursts: the Windows shape and limits, and no held Esc,
+    // modifier or Caps Lock. Parsing alone; nothing is pressed here.
+    let parsed = try macParseKeyBurst("w:1200, w+a:800,none:200")
+    guard parsed.count == 3, parsed[0].keys == [13], parsed[1].keys == [13, 0], parsed[2].keys.isEmpty,
+          parsed.map({ $0.ms }) == [1200, 800, 200],
+          (try macParseKeyBurst(Array(repeating: "w:1", count: 32).joined(separator: ","))).count == 32,
+          (try macParseKeyBurst("w:9999,w:5001")).count == 2 else {
+        throw AxonError("contract_test_failed", "A valid key burst was misread.")
+    }
+    for refused in ["esc:100", "escape:100", "cmd+w:100", "w+ctrl:100", "option+w:100", "shift+w:100", "fn:100", "capslock:100",
+                    "w:100,", "w:12345", "w+:100", "w:100,a", "nokey:100", "w:9999,w:5002",
+                    Array(repeating: "w:1", count: 33).joined(separator: ",")] {
+        do { _ = try macParseKeyBurst(refused); throw AxonError("contract_test_failed", "A key burst that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
     }
     // Exercise the actual native fence in isolated project-local storage.
     // Refusals only: no fake live permission, application grant or input event.
@@ -996,6 +1050,18 @@ func macContractTest() throws {
           macTopWindowVerdict([behind, docWindow], point: at, expected: 5, pid: 7) == .covered,
           macTopWindowVerdict([glowRow], point: at, expected: 5, pid: 7) == .none else {
         throw AxonError("contract_test_failed", "Occlusion check refuses an app's own alert or lets a covering window through.")
+    }
+    // #161: MenuBarAgent's full-display layer passes through; anything less does not.
+    let display = CGRect(x: 0, y: 0, width: 100, height: 100), agent = "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent"
+    let overlay = MacStackRow(number: 6, owner: 4, ownerName: "MenuBarAgent", layer: 26, alpha: 1, bounds: display, own: false, passThrough: true)
+    guard macIsPassThroughOverlay(ownerName: "MenuBarAgent", ownerPath: agent, layer: 26, bounds: display, displays: [display]),
+          !macIsPassThroughOverlay(ownerName: "MenuBarAgent", ownerPath: agent, layer: 26, bounds: CGRect(x: 0, y: 0, width: 100, height: 40), displays: [display]),
+          !macIsPassThroughOverlay(ownerName: "MenuBarAgent", ownerPath: "/Applications/MenuBarAgent.app/Contents/MacOS/MenuBarAgent", layer: 26, bounds: display, displays: [display]),
+          !macIsPassThroughOverlay(ownerName: "MenuBarAgent", ownerPath: agent, layer: 0, bounds: display, displays: [display]),
+          !macIsPassThroughOverlay(ownerName: "Notification Center", ownerPath: "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter", layer: 26, bounds: display, displays: [display]),
+          macTopWindowVerdict([overlay, docWindow], point: at, expected: 5, pid: 7) == .target,
+          macTopWindowVerdict([overlay, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
+        throw AxonError("contract_test_failed", "The MenuBarAgent overlay rule passes the wrong windows.")
     }
     let cardPanel = MacAccessPrompt.makePanel(NSRect(x: 0, y: 0, width: 100, height: 100))
     guard !cardPanel.hidesOnDeactivate, cardPanel.sharingType == .none, cardPanel.level == .modalPanel,
@@ -1288,6 +1354,104 @@ func macPaste(_ args: [String: Any]) throws -> [String: Any] {
     return ["method": "clipboard_paste", "clipboard_restored": try restore(), "verification_required": true]
 }
 
+// Window state through Accessibility, so a custom title bar makes no
+// difference. Maximise fills the display's working area with AXSize and
+// AXPosition instead of pressing the zoom button, which can enter full
+// screen, a mode this runtime never controls. The frame before maximise is
+// kept for this session so restore can put it back.
+var macFramesBeforeMaximise: [(window: AXUIElement, frame: CGRect)] = []
+func macSavedFrame(_ window: AXUIElement) -> CGRect? { macFramesBeforeMaximise.last(where: { CFEqual($0.window, window) })?.frame }
+func macForgetFrame(_ window: AXUIElement) { macFramesBeforeMaximise.removeAll(where: { CFEqual($0.window, window) }) }
+func macDisplayFor(_ rect: CGRect) -> CGRect? {
+    macDisplayRects().max(by: { $0.intersection(rect).width * $0.intersection(rect).height < $1.intersection(rect).width * $1.intersection(rect).height })
+}
+func macSetFrame(_ window: AXUIElement, _ frame: CGRect) throws {
+    var size = frame.size, point = frame.origin
+    guard let sizeValue = AXValueCreate(.cgSize, &size), let pointValue = AXValueCreate(.cgPoint, &point) else { throw AxonError("window_geometry_failed", "Cannot represent window bounds.") }
+    guard AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, pointValue) == .success,
+          AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) == .success else {
+        throw AxonError("input_outcome_unknown", "The app did not confirm its new geometry. Observe before retrying.")
+    }
+}
+func macSizable(_ window: AXUIElement) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &settable) == .success && settable.boolValue
+}
+func macFrameState(_ window: AXUIElement) -> String {
+    if axBool(window, kAXMinimizedAttribute as String) ?? false { return "minimized" }
+    guard let r = axRect(window) else { return "normal" }
+    let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    guard let display = macDisplayFor(rect) else { return "normal" }
+    let work = macWorkRect(display)
+    return abs(rect.minX-work.minX) <= 2 && abs(rect.minY-work.minY) <= 2 && abs(rect.width-work.width) <= 2 && abs(rect.height-work.height) <= 2 ? "maximized" : "normal"
+}
+func macWindowState(_ args: [String: Any]) throws -> [String: Any] {
+    let want = str(args["state"]) ?? ""
+    guard ["minimize", "maximize", "restore"].contains(want) else { throw AxonError("bad_arguments", "state must be minimize, maximize or restore.") }
+    let (window, pid, title, _) = try resolveWindow(args)
+    let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
+    if state.fullscreen { throw AxonError("window_fullscreen", state.errorMessage ?? "Exit macOS full-screen mode yourself first. No Space was switched.") }
+    if state.otherDesktop && !state.minimized { throw AxonError("other_desktop", state.errorMessage ?? "Bring the window onto the current Space yourself first. No Space was switched.") }
+    if want == "maximize" && !macSizable(window) { throw AxonError("window_not_maximizable", "This window cannot be resized, so it was not maximised. Nothing was changed.") }
+    let before = macFrameState(window)
+    let target = want == "minimize" ? "minimized" : want == "maximize" ? "maximized" : "normal"
+    func waitMinimized(_ value: Bool) {
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline && ((axBool(window, kAXMinimizedAttribute as String) ?? false) != value) { Thread.sleep(forTimeInterval: 0.03) }
+    }
+    if before != target || (want == "restore" && state.hidden) {
+        try MacFence.dispatched()
+        if want != "minimize" && state.hidden { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
+        if want == "minimize" {
+            _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            waitMinimized(true)
+        } else {
+            if before == "minimized" { _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse); waitMinimized(false); Thread.sleep(forTimeInterval: 0.15) }
+            if want == "maximize", let r = axRect(window) {
+                let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+                guard let display = macDisplayFor(rect) else { throw AxonError("display_unavailable", "No display is available.") }
+                if macFrameState(window) != "maximized" {
+                    macForgetFrame(window); macFramesBeforeMaximise.append((window, rect))
+                    if macFramesBeforeMaximise.count > 64 { macFramesBeforeMaximise.removeFirst() }
+                    try macSetFrame(window, macWorkRect(display))
+                }
+            } else if want == "restore", macFrameState(window) == "maximized", let saved = macSavedFrame(window) {
+                try macSetFrame(window, saved); macForgetFrame(window)
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.12)
+    }
+    let after = macFrameState(window)
+    var result: [String: Any] = ["state_before": before, "state": after, "requested": target, "matched": after == target]
+    if want == "restore" && after == "maximized" { result["note"] = "This window was maximised outside this session, so its earlier size is unknown. Use resize_window or fit_window." }
+    return result
+}
+
+// macOS exposes no content-area size for another app's window, so the size
+// applies to the whole window frame in points (logical) or pixels (physical).
+func macResizeWindow(_ args: [String: Any]) throws -> [String: Any] {
+    let wantW = (args["client_width"] as? NSNumber)?.doubleValue ?? 0, wantH = (args["client_height"] as? NSNumber)?.doubleValue ?? 0
+    let units = str(args["units"]) ?? "logical"
+    guard ["logical", "physical"].contains(units) else { throw AxonError("bad_arguments", "units must be physical or logical.") }
+    guard wantW >= 120, wantH >= 80, wantW <= 16384, wantH <= 16384 else { throw AxonError("bad_arguments", "client_width must be 120 to 16384 and client_height 80 to 16384.") }
+    let (window, pid, title, _) = try resolveWindow(args)
+    let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
+    if state.fullscreen { throw AxonError("window_fullscreen", state.errorMessage ?? "Exit macOS full-screen mode yourself first. No Space was switched.") }
+    if state.otherDesktop || state.minimized || state.hidden { throw AxonError("window_minimized", "Restore the window before resizing it. Nothing was changed.") }
+    guard macSizable(window) else { throw AxonError("window_not_resizable", "This window cannot be resized. Nothing was changed.") }
+    guard let r = axRect(window) else { throw AxonError("window_gone", "The selected window closed.") }
+    let rect = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    let scale = NSScreen.screens.first(where: { $0.frame.intersects(rect) })?.backingScaleFactor ?? 1
+    let size = units == "physical" ? CGSize(width: wantW/Double(scale), height: wantH/Double(scale)) : CGSize(width: wantW, height: wantH)
+    try MacFence.dispatched()
+    try macSetFrame(window, CGRect(origin: rect.origin, size: size))
+    Thread.sleep(forTimeInterval: 0.15)
+    guard let a = axRect(window) else { throw AxonError("window_gone", "The window closed while it was resized.") }
+    macForgetFrame(window)
+    return ["applies_to": "window_frame", "requested": [wantW, wantH], "units": units, "size_logical": [a[2], a[3]], "size_physical": [Int((Double(a[2])*Double(scale)).rounded()), Int((Double(a[3])*Double(scale)).rounded())],
+            "rect": a, "scale": scale, "matched": abs(Double(a[2])-size.width) <= 1 && abs(Double(a[3])-size.height) <= 1]
+}
+
 func macFitWindow(_ args: [String: Any]) throws -> [String: Any] {
     let (window, pid, title, _) = try resolveWindow(args)
     let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
@@ -1348,7 +1512,129 @@ func macLaunch(_ args: [String: Any]) throws -> [String: Any] {
     return ["pid": Int(app.processIdentifier), "path": url.path]
 }
 
-func macCapture(_ args: [String: Any]) throws -> [String: Any] {
+// Fractions of the visible frame (x, y, width, height, each 0..1), as the
+// server sends them for zoom and region. Mirrors FrameSheet.CropRect.
+func macFractions(_ v: Any?) -> [Double]? {
+    guard let list = v as? [Any] else { return nil }
+    let values = list.compactMap { ($0 as? NSNumber)?.doubleValue }
+    return values.count == list.count ? values : []
+}
+
+func macCrop(_ image: CGImage, _ f: [Double]) throws -> CGImage {
+    guard f.count == 4, f[0] >= 0, f[1] >= 0, f[2] > 0, f[3] > 0, f[0] + f[2] <= 1.0001, f[1] + f[3] <= 1.0001 else {
+        throw AxonError("bad_arguments", "zoom must lie inside the image: x, y, width and height in its pixels. No picture was taken.")
+    }
+    let x = Int((f[0] * Double(image.width)).rounded(.down)), y = Int((f[1] * Double(image.height)).rounded(.down))
+    let w = max(1, min(image.width - x, Int((f[2] * Double(image.width)).rounded(.up))))
+    let h = max(1, min(image.height - y, Int((f[3] * Double(image.height)).rounded(.up))))
+    guard let cut = image.cropping(to: CGRect(x: x, y: y, width: w, height: h)) else {
+        throw AxonError("bad_arguments", "zoom must lie inside the image. No picture was taken.")
+    }
+    return cut
+}
+
+func macScaled(_ image: CGImage, maxWidth: Int) -> CGImage {
+    guard image.width > maxWidth, maxWidth > 0 else { return image }
+    let h = max(1, Int((Double(image.height) * Double(maxWidth) / Double(image.width)).rounded()))
+    guard let ctx = CGContext(data: nil, width: maxWidth, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: maxWidth, height: h))
+    return ctx.makeImage() ?? image
+}
+
+func macJpeg(_ image: CGImage, quality: Int) throws -> Data {
+    let factor = Double(max(20, min(95, quality))) / 100.0
+    guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: factor]) else {
+        throw AxonError("encode_failed", "Screenshot encoding failed.")
+    }
+    return bytes
+}
+
+// A coarse luminance grid for watch: the window at 320 px, optionally cropped,
+// one byte per cell. Mirrors FrameSheet.Luma (same weights).
+func macLuma(_ args: [String: Any]) throws -> [String: Any] {
+    let gw = max(4, min(64, int(args["grid_width"], 32))), gh = max(4, min(64, int(args["grid_height"], 18)))
+    var image = try macWindowImage(args, pixelWidth: 320).image
+    if let region = macFractions(args["region"]) { image = try macCrop(image, region) }
+    let w = image.width, h = image.height
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn: Bool = pixels.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    guard drawn else { throw AxonError("window_capture_unavailable", "The window could not be captured.") }
+    var sum = [Int](repeating: 0, count: gw * gh), count = [Int](repeating: 0, count: gw * gh)
+    for y in 0..<h {
+        let cy = min(gh - 1, y * gh / h)
+        for x in 0..<w {
+            let cx = min(gw - 1, x * gw / w), o = (y * w + x) * 4
+            sum[cy * gw + cx] += (Int(pixels[o]) * 77 + Int(pixels[o + 1]) * 150 + Int(pixels[o + 2]) * 29) >> 8
+            count[cy * gw + cx] += 1
+        }
+    }
+    let grid = (0..<(gw * gh)).map { UInt8(count[$0] == 0 ? 0 : sum[$0] / count[$0]) }
+    return ["grid": Data(grid).base64EncodedString(), "grid_width": gw, "grid_height": gh]
+}
+
+// Tiles caller-supplied JPEG frames into one labelled, view-only contact
+// sheet. Mirrors FrameSheet.Compose: up to three columns, label top-left.
+func macComposeSheet(_ args: [String: Any]) throws -> [String: Any] {
+    guard let images = args["images"] as? [Any], !images.isEmpty, images.count <= 16 else {
+        throw AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.")
+    }
+    let labels = args["labels"] as? [Any] ?? []
+    let cell = max(160, min(800, int(args["cell_width"], 480)))
+    var frames: [(CGImage, String)] = []
+    for (i, item) in images.enumerated() {
+        guard let text = item as? String, let data = Data(base64Encoded: text), let rep = NSBitmapImageRep(data: data), let image = rep.cgImage else { continue }
+        frames.append((macScaled(image, maxWidth: cell), i < labels.count ? (labels[i] as? String ?? "\(i + 1)") : "\(i + 1)"))
+    }
+    return try macComposeImages(frames, quality: int(args["quality"], 70))
+}
+
+func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [String: Any] {
+    guard let first = frames.first?.0 else {
+        throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
+    }
+    let cw = first.width, ch = first.height, gap = 4
+    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : 3
+    let rows = (frames.count + cols - 1) / cols
+    let sw = cols * cw + (cols - 1) * gap, sh = rows * ch + (rows - 1) * gap
+    guard let ctx = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+        throw AxonError("encode_failed", "The contact sheet could not be drawn.")
+    }
+    ctx.setFillColor(CGColor(red: 40 / 255, green: 40 / 255, blue: 40 / 255, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+    ctx.interpolationQuality = .high
+    let previous = NSGraphicsContext.current
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    defer { NSGraphicsContext.current = previous }
+    let font = NSFont.boldSystemFont(ofSize: max(9, CGFloat(cw) / 32))
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    for (i, frame) in frames.enumerated() {
+        // Core Graphics counts rows from the bottom; tile from the top-left.
+        let x = (i % cols) * (cw + gap), top = (i / cols) * (ch + gap)
+        let y = sh - top - ch
+        ctx.draw(frame.0, in: CGRect(x: x, y: y, width: cw, height: ch))
+        let label = frame.1 as NSString, size = label.size(withAttributes: attributes)
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 200 / 255))
+        ctx.fill(CGRect(x: CGFloat(x), y: CGFloat(y + ch) - size.height - 4, width: size.width + 8, height: size.height + 4))
+        label.draw(at: NSPoint(x: CGFloat(x) + 4, y: CGFloat(y + ch) - size.height - 2), withAttributes: attributes)
+    }
+    guard let sheet = ctx.makeImage() else { throw AxonError("encode_failed", "The contact sheet could not be drawn.") }
+    let bytes = try macJpeg(sheet, quality: quality)
+    return ["data": bytes.base64EncodedString(), "mime": "image/jpeg", "width": sw, "height": sh,
+            "cells": frames.count, "columns": cols, "view_only": true]
+}
+
+// The approved window as a capture filter, after the same permission and
+// Space checks as a screenshot. Resolved once, so a burst recorder can take
+// pictures from another thread without touching accessibility.
+func macCaptureTarget(_ args: [String: Any]) throws -> (filter: SCContentFilter, rect: [Int], window: AXUIElement, pid: pid_t) {
     let hasPermission = CGPreflightScreenCaptureAccess()
     guard hasPermission else { throw AxonError("mac_permissions_required", "Screen Recording permission needs human setup in System Settings > Privacy & Security.") }
     let (window, pid, title, _) = try resolveWindow(args)
@@ -1360,27 +1646,65 @@ func macCapture(_ args: [String: Any]) throws -> [String: Any] {
     guard let r = r, let number = state.windowID else {
         throw AxonError("window_capture_unavailable", "The approved window is not unambiguously available on the current Space. No desktop fallback was captured.")
     }
-    let signal = DispatchSemaphore(value: 0); var captured: CGImage?; var failure: Error?
+    let signal = DispatchSemaphore(value: 0); var found: SCWindow?; var failure: Error?
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
-        guard let target = content?.windows.first(where: { $0.windowID == number && $0.owningApplication?.processID == pid }) else {
-            failure = error; signal.signal(); return
-        }
-        let configuration = SCStreamConfiguration()
-        let maxWidth = min(1400, max(100, int(args["max_width"], 1400)))
-        let ratio = min(1, Double(maxWidth)/Double(max(1, r[2])))
-        configuration.width = max(1, Int(Double(r[2])*ratio)); configuration.height = max(1, Int(Double(r[3])*ratio))
-        configuration.showsCursor = false
-        SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration) { image, error in
-            captured = image; failure = error; signal.signal()
-        }
+        found = content?.windows.first(where: { $0.windowID == number && $0.owningApplication?.processID == pid })
+        failure = error; signal.signal()
     }
-    guard signal.wait(timeout: .now()+10) == .success, let image = captured else {
+    guard signal.wait(timeout: .now()+10) == .success, let target = found else {
         throw AxonError("window_capture_unavailable", "Window capture failed: \(String(describing: failure)). No covering-app pixels were returned.")
     }
+    return (SCContentFilter(desktopIndependentWindow: target), r, window, pid)
+}
+
+// One picture through a prepared filter, scaled to pixelWidth (never above
+// the window's on-screen size, or upscale times it for a zoom). Nil on failure.
+func macCaptureFiltered(_ filter: SCContentFilter, rect r: [Int], pixelWidth: Int, upscale: Int = 1, timeout: Double = 10) -> CGImage? {
+    let configuration = SCStreamConfiguration()
+    let width = min(max(1, r[2]) * max(1, upscale), max(100, pixelWidth))
+    let ratio = Double(width) / Double(max(1, r[2]))
+    configuration.width = max(1, Int(Double(r[2]) * ratio)); configuration.height = max(1, Int(Double(r[3]) * ratio))
+    configuration.showsCursor = false
+    let signal = DispatchSemaphore(value: 0); var captured: CGImage?
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
+        captured = image; signal.signal()
+    }
+    guard signal.wait(timeout: .now() + timeout) == .success else { return nil }
+    return captured
+}
+
+// The approved window's own pixels with the screenshot's checks, including
+// the moved-window check. No covering-app pixels are ever returned.
+func macWindowImage(_ args: [String: Any], pixelWidth: Int, upscale: Int = 1) throws -> (image: CGImage, rect: [Int], window: AXUIElement, pid: pid_t) {
+    let target = try macCaptureTarget(args)
+    guard let image = macCaptureFiltered(target.filter, rect: target.rect, pixelWidth: pixelWidth, upscale: upscale) else {
+        throw AxonError("window_capture_unavailable", "Window capture failed. No covering-app pixels were returned.")
+    }
     try MacFence.check()
-    guard axRect(window) == r else { throw AxonError("window_moved", "The window moved during capture. Discard this observation.") }
-    let bitmap = NSBitmapImageRep(cgImage: image)
-    guard let bytes = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { throw AxonError("encode_failed", "Screenshot encoding failed.") }
+    guard axRect(target.window) == target.rect else { throw AxonError("window_moved", "The window moved during capture. Discard this observation.") }
+    return (image, target.rect, target.window, target.pid)
+}
+
+func macCapture(_ args: [String: Any]) throws -> [String: Any] {
+    let maxWidth = min(1400, max(100, int(args["max_width"], 1400)))
+    // zoom: a view-only crop, taken from a sharper capture so the cut keeps
+    // detail. Same contract as the Windows host: source is the crop in screen
+    // points and the reply says zoom.
+    if let zoom = macFractions(args["zoom"]) {
+        guard zoom.count == 4, zoom[2] > 0 else { throw AxonError("bad_arguments", "zoom takes x, y, width and height. No picture was taken.") }
+        let shot = try macWindowImage(args, pixelWidth: Int(min(4096.0, (Double(maxWidth) / zoom[2]).rounded(.up))), upscale: 2)
+        let image = try macScaled(macCrop(shot.image, zoom), maxWidth: maxWidth)
+        let r = shot.rect
+        let source = [r[0] + Int((zoom[0] * Double(r[2])).rounded(.down)), r[1] + Int((zoom[1] * Double(r[3])).rounded(.down)),
+                      max(1, Int((zoom[2] * Double(r[2])).rounded(.up))), max(1, Int((zoom[3] * Double(r[3])).rounded(.up)))]
+        let bytes = try macJpeg(image, quality: int(args["quality"], 80))
+        return ["mime": "image/jpeg", "width": image.width, "height": image.height, "source": source, "zoom": true,
+                "scale": (Double(image.width) / Double(max(1, source[2])) * 10000).rounded() / 10000,
+                "window": r, "capture": "window", "data": bytes.base64EncodedString()]
+    }
+    let shot = try macWindowImage(args, pixelWidth: maxWidth)
+    let image = shot.image, r = shot.rect
+    let bytes = try macJpeg(image, quality: 80)
     var out: [String: Any] = ["mime": "image/jpeg", "width": image.width, "height": image.height, "source": r,
                               "capture": "window", "data": bytes.base64EncodedString()]
     if bool(args["ocr"], false) {
