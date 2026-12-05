@@ -185,7 +185,7 @@ one second; the guardian timeout attempts Stop and directs the agent to inspect
 status and prior effects rather than retry. An inert timeout fixture checks the
 attempt, not native Stop delivery. A
 busy real guardian could hit the shorter limit, so this needs real-app timing
-and physical Stop/re-arm qualification before release.
+and physical Stop qualification before release.
 An isolated Windows test also calls the compiled host's budget policy and
 checks that a requested limit cannot widen the configured limit; it does not
 walk a real accessibility tree or prove provider cancellation.

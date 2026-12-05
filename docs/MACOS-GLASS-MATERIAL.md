@@ -45,7 +45,7 @@ The native contract reports the selected material backend and the five decoded
 icons. CI includes Intel and Apple Silicon on macOS 15 and 26, exercising older
 SDK fallback and the native API path. These are build, resource and selection
 checks. They do not prove live glass compositing, accessibility contrast, current
-Mac permissions, physical Stop/re-arm, cursor cleanup or display behaviour.
+Mac permissions, physical Stop, cursor cleanup or display behaviour.
 The former `minimumContrast` constant is now named `contrastTarget`; its value
 was a design target, not a measured contrast ratio over real desktop content.
 The Mac guardian reports actual native panel visibility, rather than a hardcoded

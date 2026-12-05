@@ -146,7 +146,7 @@ End/shutdown control. Remove only this project's MCP entry if present and its gl
 - Elevated app/UAC/security surface: human handoff. No normal-user bypass is supported.
 - Cursor roles: common arrow/link/text/app-starting roles are temporary custom cursors; app-owned and resize shapes remain app-controlled.
 
-Specific real Agent Manager tasks and installed human Stop/re-arm checks now have records. Broader application, hardware and release qualification remain open. See VALIDATION.md; passing an installer or fixture test does not prove ordinary-task reliability.
+Specific real Agent Manager tasks and installed human Stop checks now have records. Broader application, hardware and release qualification remain open. See VALIDATION.md; passing an installer or fixture test does not prove ordinary-task reliability.
 
 ## Windows desktop startup
 

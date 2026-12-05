@@ -1,7 +1,17 @@
 # Changelog
 
-## 1.0.7 - Verified text delivery, idle-restart recovery and more agent installs
+## 2.0.0 - Verified text delivery, idle-restart recovery and more agent installs
 
+- On Windows, when the agent runs its commands at Low integrity (the Antigravity CLI sandbox does), the reply is now `caller_low_integrity` with the fix: run the agent without the sandbox. It used to say the service was unreachable or unresponsive. Nothing is bypassed (#156).
+- On macOS 27.3 and later, where the permission prompts no longer appear, setup and the permission errors say where to add AxonHost in System Settings, and setup opens the Screen Recording pane. Older macOS keeps the prompt flow (#154).
+- On macOS 27.2, clicks are no longer refused as covered because of the system's full-screen MenuBarAgent layer. Real menus still count as covering (#161).
+- On macOS, after you allow an app on the access card, the keyboard goes back to the app that was in front. Keys sent right after an Allow used to go nowhere while the reply said ok.
+- On macOS, Cmd+N, Cmd+W and other chords that open or close a window report ok instead of `input_outcome_unknown`. A busy app opening a new window keeps its window handle, and a burst whose app loses the foreground returns `interrupted` with `focus_lost`.
+- A window handle wrongly marked stale recovers once `apps` lists it again. A reused handle that now belongs to another process stays refused.
+- The service exits on the first SIGTERM, including after a human Stop, while a stopped task is still open, and while a Stop is still being acknowledged. A failed signal shutdown is written to stderr.
+- `quick-install` accepts `--also-codex` and `--also-claude-code` and passes them to the full installer.
+- The lock that keeps a recovered task closed is now named the recovery lock (`recovery_locked`, `AGCU_RECOVERY_LOCKED`). The unused `human_rearm_required` reply field is gone. Behaviour is unchanged.
+- The README says what to do when Windows Defender flags `AxonHost.exe` (#149), and that Linux is not supported yet (#163).
 - Games and apps that need held keys: `key --keys "w:1200,w+a:800,none:200"` holds each segment's keys for its duration in one action (32 segments, 15 seconds). A key in consecutive segments stays down, and every key is released at the end, on Stop or Esc, or when the window loses focus. Esc, Win, Alt and Ctrl cannot be held. Windows only for now.
 - On Windows, a controller whose guardian died mid-action (a crash, or antivirus removing it) no longer stays locked. After a restart, `ready` recommends `end` when every recorded process is gone. `end` restores the system cursors and closes the task only when the old input record shows no key or button held. It never sends input itself.
 - On Windows, an unconfirmed Stop left by a controller that has since exited no longer locks every later task with `guardian_stop_unconfirmed`. `ready` settles it once the guard it names is idle or stopped, holds no input, and its processes are gone, then reports the Stop as usual. If such a Stop arrives while your own task is open and that task sent no input, `ready` returns `end_unsent_task`, and `end` settles it on the same checks. When it still refuses, `ready` reports the check that failed in `prior_stop_check`, and `end` names it in its error message.

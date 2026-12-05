@@ -14,7 +14,7 @@ Use the Agent Manager App, a fresh No Project conversation and its registered `/
 
 Exercise both semantic and screenshot-coordinate actions, an owned native dialog and a meaningful application result. Independently inspect produced files for an export task. Verify soft Pause blocks input, authorized Resume invalidates the previous observation, normal End clears grants, and another session works without restarting Antigravity. Never count accessibility text alone as image viewing.
 
-## Installed Stop and physical re-arm
+## Installed Stop and the next task
 
 The interactive source harness `tests/installed-stop-resume.mjs` verifies an
 explicit installed release against its expected published build ID. It requires
@@ -60,7 +60,7 @@ For the interactive check, run without `--check-only` in a terminal session with
 stdin available. The harness reserves its task, returns an actual screenshot
 and waits for `BEGIN`. Open that image and check the harmless drag path before
 sending the start signal. `BEGIN` coordinates the test; it is not a permission
-approval, physical Esc event or re-arm. If the signal is absent, the test ends
+approval or physical Esc event. If the signal is absent, the test ends
 without a drag. A stale/moved frame or refused action is not replayed.
 
 With the human ready, the harness performs one drag followed by seven queued
@@ -73,23 +73,23 @@ not the first filename matching a reusable PID. The check requires native
 or held sample is missed, retain the failed/partial run rather than retrying it.
 
 After verifying refusal of software Resume/observation, End and a passive
-service restart must preserve Stop. The harness explicitly requests visible
-controls before asking for **one local Re-arm**; a passive restart alone does
-not show them. It reserves the continuation while awaiting the human and sends
-no app input during that wait. Then a fresh observation and harmless pointer
-move exercise a second session, followed by End and grant/cursor checks.
+service restart must preserve Stop. There is no human step after Esc: the next
+`ready` must start a fresh task with visible controls once the runtime and the
+native controls prove cleanup, and must clear the confirmed Stop marker. Then a
+fresh observation and harmless pointer move exercise a second session, followed
+by End and grant/cursor checks.
 
 The record separates scoped checks from complete release qualification.
 An empty ledger alone does not prove release delivery to the target app;
 independent target/cursor observation still needs review. Timeouts never permit
-programmatic latch deletion or manufactured re-arm. On failure the harness ends
+programmatic latch deletion. On failure the harness ends
 only its reserved task; uncertain in-flight input may request Stop for cleanup,
 and that cleanup request is never counted as physical Esc.
 
 `tests/installed-qualification.test.mjs` also exercises this procedure with an
 inert in-memory transport, including an already-owned task and incomplete Stop
 evidence. Those records carry `evidence_kind: inert_fixture`; no native process,
-physical input or human re-arm occurs. They check the harness's decisions, not
+physical input or human step occurs. They check the harness's decisions, not
 desktop acceptance. CLI/configuration arguments cannot select that fixture.
 
 The original dev7 run used the older synthetic-hotkey plus human-Esc procedure.
