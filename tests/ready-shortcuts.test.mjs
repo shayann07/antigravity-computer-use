@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {serveDesktop} from '../server/desktop-service.mjs';
+import {Runtime} from '../server/runtime.mjs';
 import {BUILD_ID,VERSION} from '../server/version.mjs';
 import {projectRoot,testDirectory} from './paths.mjs';
 
@@ -104,4 +106,138 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
   assert.deepEqual(calls,['ready','launch']);
   assert.equal(unknown.session_handle,'conversation');
   await end(unknown.task_token);
+});
+
+function createAppFixture(baseDir,name){
+  if(process.platform==='darwin'){
+    const bundle=path.join(baseDir,`${name}.app`);
+    const executable=path.join(bundle,'Contents','MacOS',name);
+    fs.mkdirSync(path.dirname(executable),{recursive:true});
+    fs.writeFileSync(path.join(bundle,'Contents','Info.plist'),`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>${name}</string></dict></plist>`);
+    fs.writeFileSync(executable,'not executed: mock tests only');
+    return bundle;
+  }
+  const executable=path.join(baseDir,`${name}.exe`);
+  fs.writeFileSync(executable,'not executed: mock tests only');
+  return executable;
+}
+
+test('CLI ready --launch refusals preserve exact wording, next_action and recovery (#164)',async t=>{
+  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'ready-launch-refusal-'));
+  let prompts=0,launches=0;
+  const guardian=Object.assign(new EventEmitter(),{
+    pid:998,
+    send(){},
+    async start(){},
+    async request(message){
+      return message.op==='activate'?{allowed:true}:{state:'idle',controls_visible:true};
+    },
+    async prompt(){
+      prompts++;
+      return {allowed:false,decision:'denied'};
+    },
+    async close(){}
+  });
+  const driver={
+    epoch:1,
+    info:{pid:999},
+    async start(){},
+    async abort(){},
+    async call(op){
+      if(op==='caller_gate_open')return {result:{}};
+      if(op==='launch')launches++;
+      throw new Error('Unexpected driver call: '+op);
+    }
+  };
+  const sessions={register(){},close(){},async withInput(_op,_target,run){return run();}};
+  const runtime=new Runtime({guardian,driver,sessions,latchFile:null,taskFile:null,permissionMode:'standalone'});
+  const service=await serveDesktop({directory:dir,runtime,requireTaskOwnership:true});
+  t.after(async()=>{
+    await service.shutdown();
+    fs.rmSync(runtime.guardFile,{force:true});
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+
+  const env={...process.env,AGCU_DATA_DIR:dir,AGCU_PERMISSION_MODE:'standalone'};
+  delete env.CU_PLUGIN_DATA;
+  delete env.CLAUDE_PLUGIN_DATA;
+  async function runCli(words){
+    const args=[path.join(projectRoot,'scripts','desktop.mjs'),...words];
+    try{
+      const {stdout}=await execute(process.execPath,args,{env,windowsHide:true,timeout:30000});
+      return {status:0,reply:JSON.parse(stdout)};
+    }catch(error){
+      assert.equal(typeof error.stdout,'string',error.message);
+      return {status:error.code,reply:JSON.parse(error.stdout)};
+    }
+  }
+
+  const missingExtensionMessage=process.platform==='darwin'
+    ?'Supply an existing GUI .app bundle path, or the name of an app in /Applications, /System/Applications or ~/Applications (for example TextEdit).'
+    :'Supply an existing .exe path. Store apps (Paint, Calculator, Notepad on Windows 11) have no usable alias in System32 or WindowsApps; pass the real executable inside the package, found with (Get-AppxPackage <name>).InstallLocation.';
+
+  const cases=[
+    {
+      name:'policy-blocked app',
+      target:createAppFixture(dir,'keepass'),
+      code:'protected_app',
+      message:'Cannot launch a protected application.',
+      nextAction:'choose_permitted_target',
+      actor:'agent',
+      command:'apps',
+      expectedPrompts:0
+    },
+    {
+      name:'internal runtime helper',
+      target:createAppFixture(dir,'AxonHost'),
+      code:'protected_app',
+      message:'Cannot launch internal runtime helpers as target applications.',
+      nextAction:'choose_permitted_target',
+      actor:'agent',
+      command:'apps',
+      expectedPrompts:0
+    },
+    {
+      name:'human launch denial',
+      target:createAppFixture(dir,'FixtureApp'),
+      code:'permission_denied',
+      message:'Human denied application launch.',
+      nextAction:'await_user_decision',
+      actor:'human',
+      command:null,
+      expectedPrompts:1
+    },
+    {
+      name:'missing application path',
+      target:path.join(dir,process.platform==='darwin'?'MissingApp.app':'MissingApp.exe'),
+      code:'invalid_application',
+      message:missingExtensionMessage,
+      nextAction:'fix_app_path',
+      actor:'agent',
+      command:'launch',
+      expectedPrompts:0
+    }
+  ];
+
+  for(const entry of cases){
+    prompts=0;
+    launches=0;
+    const {status,reply}=await runCli(['ready','--launch',entry.target,'--reason','Open fixture app']);
+    assert.equal(status,1,entry.name);
+    assert.equal(reply.ready,true,entry.name);
+    assert.equal(reply.ok,false,entry.name);
+    assert.equal(reply.error.code,entry.code,entry.name);
+    assert.equal(reply.error.message,entry.message,entry.name);
+    assert.equal(reply.next_action,entry.nextAction,entry.name);
+    assert.equal(reply.replay_allowed,false,entry.name);
+    assert.equal(reply.recovery.actor,entry.actor,entry.name);
+    assert.equal(reply.recovery.command,entry.command,entry.name);
+    assert.equal(prompts,entry.expectedPrompts,entry.name);
+    assert.equal(launches,0,entry.name);
+    assert.match(reply.task_token,/^[a-f0-9]{64}$/,entry.name);
+    assert.ok(reply.task_command_prefix.endsWith('--task '+reply.task_token),entry.name);
+    const ended=await runCli(['--task',reply.task_token,'end']);
+    assert.equal(ended.status,0,entry.name);
+    assert.equal(ended.reply.ended,true,entry.name);
+  }
 });
