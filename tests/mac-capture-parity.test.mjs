@@ -91,6 +91,16 @@ test('a macOS chord releases its key without the focus fence, so Cmd+N is not an
  assert.doesNotMatch(release,/MacFence\.check\(\)/);
 });
 
+test('the macOS access card hands the keyboard back to the app that had it',()=>{
+ const card=read('../server/native/macos/MacAccessPrompt.swift');
+ const show=card.slice(card.indexOf('let previous = NSWorkspace.shared.frontmostApplication'));
+ assert.ok(show.indexOf('let previous')<show.indexOf('NSApp.activate()'),'remembered before the card takes activation');
+ assert.match(show,/panel\.orderOut\(nil\); onPanel\(nil\)[\s\S]*?macYieldActivation\(to: previous\)\s+NSApp\.deactivate\(\)/);
+ const yieldFn=card.slice(card.indexOf('func macYieldActivation('),card.indexOf('enum MacAccessPrompt'));
+ assert.match(yieldFn,/NSApp\.yieldActivation\(to: previous\)/);
+ assert.match(yieldFn,/previous\.activate\(from: NSRunningApplication\.current, options: \[\]\)/);
+ assert.match(yieldFn,/previous\.processIdentifier != getpid\(\)/,'never hands it to itself');
+});
 test('#161: only a full-display MenuBarAgent layer from /System is skipped by the macOS occlusion check',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const rule=ops.slice(ops.indexOf('func macIsPassThroughOverlay('),ops.indexOf('func macIsOwnChrome('));

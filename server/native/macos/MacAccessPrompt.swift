@@ -316,6 +316,19 @@ final class MacPromptCardView: NSView {
     }
 }
 
+// Gives the keyboard back to the app that had it before the card. On macOS 14+
+// activation is cooperative: the active app yields to a named app, which may
+// then activate.
+func macYieldActivation(to previous: NSRunningApplication?) {
+    guard let previous, !previous.isTerminated, previous.processIdentifier != getpid() else { return }
+    if #available(macOS 14.0, *) {
+        NSApp.yieldActivation(to: previous)
+        _ = previous.activate(from: NSRunningApplication.current, options: [])
+    } else {
+        _ = previous.activate(options: [])
+    }
+}
+
 enum MacAccessPrompt {
     // The card's window. It must stay on screen while the helper is not the
     // active app: an NSPanel hides on deactivation by default, which left the
@@ -349,6 +362,9 @@ enum MacAccessPrompt {
         panel.onDeny = { Stopper.shared.deny() }
         panel.initialFirstResponder = deny
         onPanel(panel)
+        // The app the person was using, to hand the keyboard back to after the
+        // card (see below).
+        let previous = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
         // Ask to become the active app so Return and Esc reach the card. macOS
         // may refuse a background helper; the card is shown regardless and a
         // click on it gives it the keyboard.
@@ -360,6 +376,11 @@ enum MacAccessPrompt {
         RunLoop.main.add(expiry, forMode: .common); RunLoop.main.add(expiry, forMode: .modalPanel)
         let response = NSApp.runModal(for: panel)
         expiry.invalidate(); panel.orderOut(nil); onPanel(nil)
+        // deactivate() alone left these controls holding the keyboard with no
+        // window on macOS 14+: keys sent to the approved app then went nowhere
+        // while every check (which asks Accessibility for the focused app) still
+        // named the app (Mac retest, 5 Dec). Hand activation back explicitly.
+        macYieldActivation(to: previous)
         NSApp.deactivate()
         timedOut = expired
         return response == .OK && !expired
