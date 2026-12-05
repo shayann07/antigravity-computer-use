@@ -13,7 +13,7 @@ body:
     id: idea
     attributes:
       label: What would help?
-      description: Your idea, if you have one. Safety rules (human-only re-arm, no replay of uncertain input) stay as they are.
+      description: Your idea, if you have one. Safety rules (Stop ends the task, no replay of uncertain input) stay as they are.
   - type: textarea
     id: context
     attributes:
