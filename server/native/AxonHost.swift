@@ -481,7 +481,8 @@ func requireTrust() throws {
     if !trusted() {
         throw AxonError("accessibility_denied",
                         "Axon does not have Accessibility permission.",
-                        "Grant it in System Settings > Privacy & Security > Accessibility for the terminal or app running Claude Code, then restart it.")
+                        macGrantsAreSettingsOnly ? macSettingsOnlySteps + " Then restart the agent."
+                            : "Grant it in System Settings > Privacy & Security > Accessibility for the terminal or app running Claude Code, then restart it.")
     }
 }
 

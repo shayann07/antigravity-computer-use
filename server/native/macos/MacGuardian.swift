@@ -253,7 +253,9 @@ final class MacGuardian: NSObject {
     }
     func ensureWatchdog() throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
-            throw AxonError("mac_permissions_required", "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
+            throw AxonError("mac_permissions_required", macGrantsAreSettingsOnly
+                ? "Control has not started. " + macSettingsOnlySteps
+                : "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
         }
         if watchdog?.isRunning == true { return }
         watchdog = try MacWorkers.start(["--mac-watchdog", String(getpid()), try macProcessStart(getpid())])

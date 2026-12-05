@@ -393,9 +393,32 @@ func macOpen(_ args: [String: Any]) throws -> [String: Any] {
     return ["opened": path, "refresh_apps": true]
 }
 
+// #154: from macOS 27.3 (beta 2, 26C5047e) the permission prompts never
+// appear: Screen Recording and Input Monitoring are added with the + button,
+// and the Accessibility list takes only assistive apps; control moved to
+// System & App Protection Override. Measured by others in a 27.3 VM; not yet
+// run here. Older macOS keeps the prompt flow unchanged.
+func macSettingsOnlyGrants(major: Int, minor: Int) -> Bool { major > 27 || (major == 27 && minor >= 3) }
+var macGrantsAreSettingsOnly: Bool {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    return macSettingsOnlyGrants(major: v.majorVersion, minor: v.minorVersion)
+}
+let macSettingsOnlySteps = "In System Settings > Privacy & Security: under Screen & System Audio Recording and under Input Monitoring, press + and add AxonHost; then open System & App Protection Override and allow AxonHost there. macOS 27.3 shows no prompts for these, so each one is added by hand."
+
 func macSetup() {
     _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
     let alert = NSAlert(); alert.messageText = "Set up Antigravity Computer Use"
+    if macGrantsAreSettingsOnly {
+        alert.informativeText = "macOS needs your approval before the native helper can see and operate your desktop and stop on Esc. " + macSettingsOnlySteps + " This setup opens System Settings and shows AxonHost in Finder; it sends no clicks or keystrokes."
+        alert.addButton(withTitle: "Open System Settings"); alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(pane) }
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
+        emit(["accessibility": AXIsProcessTrusted(), "screen_capture": CGPreflightScreenCaptureAccess(),
+              "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess(), "settings_only": true])
+        return
+    }
     alert.informativeText = "macOS requires your approval for Accessibility, Screen Recording and Input Monitoring. These permissions let the native helper observe and operate your desktop and stop on Esc. Approvals must be completed by you in macOS. This setup sends no clicks or keystrokes."
     alert.addButton(withTitle: "Request Mac Permissions"); alert.addButton(withTitle: "Cancel")
     if alert.runModal() == .alertFirstButtonReturn {
@@ -408,6 +431,10 @@ func macSetup() {
 
 func macContractTest() throws {
     try MacContract.load()
+    guard !macSettingsOnlyGrants(major: 26, minor: 6), !macSettingsOnlyGrants(major: 27, minor: 2),
+          macSettingsOnlyGrants(major: 27, minor: 3), macSettingsOnlyGrants(major: 28, minor: 0) else {
+        throw AxonError("contract_test_failed", "The macOS 27.3 settings-only switch reads the wrong versions.")
+    }
     let approvalsPath = NSTemporaryDirectory() + "agcu-approvals-\(getpid()).json"
     defer { unlink(approvalsPath) }
     let day = MacGuardian.rememberedIdleSeconds, nowSeconds = Date().timeIntervalSince1970
