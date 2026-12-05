@@ -880,7 +880,7 @@
     },
     {
       "path": "tests/ready-shortcuts.test.mjs",
-      "sha256": "a4ba8fbb304cb36a8695560bcbfbe05ed93f576f47d708dcd85c9488e14ae4a9"
+      "sha256": "354efa77e07491630022f0a7588a9c6dbc5f118358462b67dd655cf99f9bf4da"
     },
     {
       "path": "tests/skill-guidance.test.mjs",
