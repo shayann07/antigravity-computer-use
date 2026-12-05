@@ -252,6 +252,18 @@ func axAlive(_ el: AXUIElement) -> Bool {
     return axAttr(el, kAXRoleAttribute as String) != nil
 }
 
+// Whether a window is proven gone. An app busy opening another window (Cmd+N)
+// can fail the read with "cannot complete" or a timeout for a moment; retiring
+// the handle then made a window that still existed refuse every later call.
+// Only an invalid element (or a dead app) is proof the window is gone.
+func axWindowGone(_ el: AXUIElement, pid: pid_t) -> Bool {
+    var value: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &value)
+    if err == .success { return false }
+    if err == .invalidUIElement { return true }
+    return kill(pid, 0) != 0 && errno == ESRCH
+}
+
 // The element under a screen point, for point clicks and describe.
 // The name a snapshot lists for an element. A pixel click's approval label
 // uses the same rule (MacFence.preview), so a target is named the same way.
@@ -323,7 +335,7 @@ final class WindowRegistry {
     func lookup(_ h: Int) -> (AXUIElement, pid_t)? {
         lock.lock(); defer { lock.unlock() }
         guard let e = entries[h] else { return nil }
-        if !axAlive(e.el) {
+        if axWindowGone(e.el, pid: e.pid) {
             entries.removeValue(forKey: h)
             retired.insert(h)
             return nil
@@ -338,7 +350,7 @@ final class WindowRegistry {
 
     func prune() {
         lock.lock(); defer { lock.unlock() }
-        for (h, e) in entries where !axAlive(e.el) {
+        for (h, e) in entries where axWindowGone(e.el, pid: e.pid) {
             entries.removeValue(forKey: h)
             retired.insert(h)
         }
@@ -348,7 +360,7 @@ final class WindowRegistry {
         lock.lock(); defer { lock.unlock() }
         var result: [(handle: Int, el: AXUIElement, pid: pid_t)] = []
         for (h, e) in entries {
-            if axAlive(e.el) {
+            if !axWindowGone(e.el, pid: e.pid) {
                 result.append((h, e.el, e.pid))
             } else {
                 entries.removeValue(forKey: h)
@@ -1247,6 +1259,12 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
             done += 1
         }
         finished = true
+    } catch let error as AxonError where error.code == "focus_changed" {
+        // The fence refuses a key event once the app has lost the foreground,
+        // before that event is sent. Losing focus between two waits is the same
+        // interruption as losing it during one: a partial result, not an
+        // unknown outcome.
+        focusLost = true; finished = true
     } catch { failure = error }
     // post() goes through the fence, which refuses after a Stop; whatever it
     // cannot release is released from the input ledger, which skips the fence

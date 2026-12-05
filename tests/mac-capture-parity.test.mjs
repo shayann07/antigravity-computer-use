@@ -69,6 +69,11 @@ test('macOS timed key bursts are parsed before focus, ledgered, and always relea
  assert.match(run,/if !released \|\| failure != nil \{ released = MacInputLedger\.recover\(\) \}/);
  assert.match(run,/macFrontmostPid\(\) != pid/);
  assert.match(run,/min\(15, scheduled - elapsed\(\)\)/,'the hold loop sleeps in short slices');
+ // Focus lost at a key event (the fence refuses before sending) is the same
+ // interruption as focus lost during a wait, never an unknown outcome.
+ assert.match(run,/catch let error as AxonError where error\.code == "focus_changed" \{[^}]*focusLost = true; finished = true/);
+ assert.ok(run.indexOf('where error.code == "focus_changed"')<run.indexOf('catch { failure = error }'),'the focus case is caught before the general failure');
+ assert.match(run,/if focusLost \{ res\["interrupted"\] = "focus_lost"; res\["keys_released"\] = true \}/);
  // The parser and its refusals run in the CI contract self-test.
  assert.match(ops,/macParseKeyBurst\("w:1200, w\+a:800,none:200"\)/);
  for(const refused of ['esc','cmd','ctrl','option','shift','fn','capslock'])assert.ok(host.includes(`"${refused}"`),refused);
@@ -84,4 +89,15 @@ test('a macOS chord releases its key without the focus fence, so Cmd+N is not an
  assert.match(release,/event\.type == \.keyUp/,'only key-up events take the release path');
  assert.match(release,/MacInputLedger\.record\(event, before: false\)/,'the ledger drops the key once released');
  assert.doesNotMatch(release,/MacFence\.check\(\)/);
+});
+
+test('a macOS window handle is retired only when the window is proven gone, not when its app is busy',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const gone=host.slice(host.indexOf('func axWindowGone('),host.indexOf('// The element under a screen point'));
+ assert.match(gone,/if err == \.success \{ return false \}/);
+ assert.match(gone,/if err == \.invalidUIElement \{ return true \}/);
+ assert.match(gone,/kill\(pid, 0\) != 0 && errno == ESRCH/,'otherwise only a dead app proves it');
+ const registry=host.slice(host.indexOf('final class WindowRegistry'),host.indexOf('let registry = WindowRegistry()'));
+ assert.doesNotMatch(registry,/axAlive\(/,'a slow liveness read must not retire a handle');
+ assert.equal(registry.match(/axWindowGone\(e\.el, pid: e\.pid\)/g)?.length,3);
 });
