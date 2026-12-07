@@ -3,6 +3,7 @@ import {launcherSource,controllerStartSource,desktopCommand,renderInstalledSkill
 import {nativePlatform} from '../server/platform.mjs';
 import {storageOperation,defaultInstallationRoot} from '../server/storage.mjs';
 import {SIDECAR_ID,sidecarDefinition} from './sidecar.mjs';
+import {hostRebuildable} from '../server/build.mjs';
 const pointer=path.join(os.homedir(),'.gemini/config/skills/computer-use/deployment.json');
 const target=path.resolve(process.argv[2]||(fs.existsSync(pointer)?JSON.parse(fs.readFileSync(pointer,'utf8')).target:defaultInstallationRoot({home:os.homedir(),localAppData:process.env.LOCALAPPDATA})));
 const platform=nativePlatform();
@@ -18,7 +19,10 @@ if(install.launcher){
  assert.equal(sha(install.launcher_node),manifest.files[platform.node],'launcher Node differs from bundled Node');
  if(install.controller_start){assert.equal(path.resolve(install.controller_start),path.join(target,(scope?`Start Computer Use-${scope}`:'Start Computer Use')+(process.platform==='win32'?'.cmd':'.command')));assert.equal(fs.readFileSync(install.controller_start,'utf8'),controllerStartSource(scope));}
 }
-for(const [file,hash] of Object.entries(manifest.files))assert.equal(sha(path.join(install.release,file)),hash,file+' differs from bundle');
+// A host that antivirus removed is rebuilt from the sealed source into the data
+// folder, so the release may lack only that one file.
+const hostGone=hostRebuildable(install.release,manifest.files);
+for(const [file,hash] of Object.entries(manifest.files)){if(hostGone&&file==='bin/'+platform.host)continue;assert.equal(sha(path.join(install.release,file)),hash,file+' differs from bundle');}
 const actual=[];function inventory(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name),name=path.relative(install.release,file).replaceAll('\\','/');assert(!entry.isSymbolicLink(),'Installed payload contains a link: '+name);if(entry.isDirectory())inventory(file);else if(!['bundle-manifest.json','desktop-policy.json'].includes(name))actual.push(name);}}inventory(install.release);assert.deepEqual(actual.sort(),Object.keys(manifest.files).sort(),'Installed payload has missing/unsealed files');
 storageOperation('verify-tree',target,{helper:path.join(install.release,'bin',platform.storage)});
 const policy=JSON.parse(fs.readFileSync(path.join(install.release,'desktop-policy.json'),'utf8'));assert.equal(policy.permission_mode,install.permission_mode);assert.equal(path.resolve(policy.data_dir),path.join(target,'data'));

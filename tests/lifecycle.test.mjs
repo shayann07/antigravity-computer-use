@@ -161,9 +161,9 @@ test('durable unconfirmed Stop remains distinct across controller restart',async
  try{assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');const ready=await r.ready();assert.equal(ready.error.code,'guardian_stop_unconfirmed');assert.equal(ready.next_action,'inspect_diagnostics');assert.equal(ready.replay_allowed,false);assert.equal(requests,0);guardian.emit('resume','idle','human_resume');assert.equal(r.state,'stopped');}
  finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
-test('explicit controls lock re-arm after an unverified restart and refuse Stop failures before starting guardian',async()=>{
+test('explicit controls lock resume after an unverified restart and refuse Stop failures before starting guardian',async()=>{
  const r=fixture();let requests=0;const ops=[];r.guardian.request=async m=>{requests++;ops.push(m);return {controls_visible:true};};
- r.recoveredTask=true;await assert.rejects(r.showControls(),e=>e.code==='recovered_cleanup_unverified');assert.deepEqual(ops.map(m=>[m.op,m.rearm_locked]),[['show_controls',true],['dismiss_controls',undefined]]);requests=0;
+ r.recoveredTask=true;await assert.rejects(r.showControls(),e=>e.code==='recovered_cleanup_unverified');assert.deepEqual(ops.map(m=>[m.op,m.recovery_locked]),[['show_controls',true],['dismiss_controls',undefined]]);requests=0;
  r.recoveredTask=false;r.state='stopped';r.lastControlReason='guardian_stop_unconfirmed';await assert.rejects(r.showControls(),e=>e.code==='guardian_stop_unconfirmed');
  r.lastControlReason='stop_persistence_failed';await assert.rejects(r.showControls(),e=>e.code==='stop_persistence_failed');
  r.lastControlReason='guard_persistence_failed';await assert.rejects(r.showControls(),e=>e.code==='guard_persistence_failed');assert.equal(requests,0);
@@ -271,13 +271,13 @@ test('Stop survives service replacement until the next ready; ordinary idle shut
   const old=await replacement.ready();assert.equal(old.ready,false);assert.equal(old.error.code,'native_latch_still_enforced');assert.equal(old.next_action,'native_update_required');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
-test('a guardian created for a recovered unverified task starts with re-arm locked',()=>{
- const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-rearm-env-')),file=path.join(dir,'task-state.json');const previous=process.env.AGCU_DATA_DIR;process.env.AGCU_DATA_DIR=dir;
+test('a guardian created for a recovered unverified task starts with resume locked',()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-recovery-lock-env-')),file=path.join(dir,'task-state.json');const previous=process.env.AGCU_DATA_DIR;process.env.AGCU_DATA_DIR=dir;
  const make=()=>new Runtime({driver:{async abort(){}},sessions:{register(){},close(){}},taskFile:file});
  try{
-  fs.writeFileSync(file,JSON.stringify({schema:1,open:false}));assert.equal(make().guardian.env.AGCU_REARM_LOCKED,'0');
+  fs.writeFileSync(file,JSON.stringify({schema:1,open:false}));assert.equal(make().guardian.env.AGCU_RECOVERY_LOCKED,'0');
   fs.writeFileSync(file,JSON.stringify({schema:1,open:true,guard:'guard-2147483647-12345678-1234-1234-1234-123456789abc.state',children:[],dispatched:false,watchdogs_complete:true}));
-  const recovered=make();assert.equal(recovered.status().recovered_task,true);assert.equal(recovered.guardian.env.AGCU_REARM_LOCKED,'1');
+  const recovered=make();assert.equal(recovered.status().recovered_task,true);assert.equal(recovered.guardian.env.AGCU_RECOVERY_LOCKED,'1');
  }finally{if(previous===undefined)delete process.env.AGCU_DATA_DIR;else process.env.AGCU_DATA_DIR=previous;fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('recovered End closes an undispatched task under an unconfirmed Stop, settles it to ordinary Stop and still refuses a live watchdog',{skip:process.platform!=='win32'},async t=>{
@@ -295,5 +295,67 @@ test('recovered End closes an undispatched task under an unconfirmed Stop, settl
   const r=restart();assert.equal((await r.ready()).next_action,'end_recovered_task');assert(readStopLatch(latch).unconfirmed);
   assert.equal((await r.finish()).ended,true);assert.equal(JSON.parse(fs.readFileSync(file)).open,false);
   assert.equal(readStopLatch(latch).value,'stopped');assert(!readStopLatch(latch).unconfirmed);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+// Seen live: a controller opened a task under an earlier controller's orphan
+// Stop and was then restarted, so the recovered task and the Stop name
+// different guards. Each must prove itself: the task that it sent nothing,
+// the orphan Stop that its own actors are gone (a pid reused after a reboot
+// counts as gone only when its recorded start predates this boot).
+test('recovered End under an earlier controller\'s orphan Stop settles both only on their own evidence',{skip:process.platform!=='win32'},async t=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'recovered-orphan-')),file=path.join(dir,'task-state.json'),latch=path.join(dir,'emergency.stop');
+ const task='guard-2147483647-12345678-1234-1234-1234-123456789abc.state',orphan='guard-2147483643-87654321-4321-4321-4321-cba987654321.state';
+ const restart=()=>{const guardian=new EventEmitter();guardian.send=()=>{};return new Runtime({guardian,driver:{async abort(){}},sessions:{register(){},close(){},async clearVerifiedStale(){}},taskFile:file,latchFile:latch});};
+ const ticks=ms=>(BigInt(ms)*10000n+621355968000000000n).toString();
+ try{
+  try{storageOperation('data',dir);}catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){t.skip('native private storage qualification refused: '+error.code);return;}throw error;}
+  fs.writeFileSync(file,JSON.stringify({schema:1,open:true,guard:task,children:[],dispatched:false,watchdogs_complete:true}));fs.writeFileSync(path.join(dir,task),'idle||0|');fs.writeFileSync(path.join(dir,task+'.inputs'),'');
+  fs.writeFileSync(path.join(dir,orphan),'idle||0|');fs.writeFileSync(path.join(dir,orphan+'.inputs'),'');
+  persistRecoveryStop(latch,orphan,{unconfirmed:true,nonce:'c'.repeat(32)});
+  // The orphan's watchdog id is alive and started after this boot: a live actor.
+  fs.writeFileSync(path.join(dir,orphan+'.watchdog'),`${process.pid}|${ticks(Date.now())}`);
+  const live=restart();assert.equal((await live.ready()).next_action,'end_recovered_task');
+  await assert.rejects(live.finish(),e=>e.code==='guardian_stop_unconfirmed');assert(readStopLatch(latch).unconfirmed);assert.equal(JSON.parse(fs.readFileSync(file)).open,true);
+  // The same id, recorded with a start years before this boot: reused, so gone.
+  fs.writeFileSync(path.join(dir,orphan+'.watchdog'),`${process.pid}|${ticks(Date.parse('2020-01-01T00:00:00Z'))}`);
+  const r=restart();assert.equal((await r.ready()).next_action,'end_recovered_task');
+  assert.equal((await r.finish()).ended,true);assert.equal(JSON.parse(fs.readFileSync(file)).open,false);
+  assert.equal(readStopLatch(latch).value,'stopped');assert(!readStopLatch(latch).unconfirmed);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('shutdown after a human Esc closes the controls without a second Stop; an unconfirmed Stop is still retried',async()=>{
+ const make=()=>{
+  const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};
+  guardian.request=async()=>({state:'active',controls_visible:true});guardian.closes=[];guardian.close=async o=>{guardian.closes.push(o);};
+  Object.defineProperty(guardian,'requiresStopAcknowledgement',{get:()=>true});
+  guardian.acks=0;guardian.stopAcknowledged=async()=>{guardian.acks++;throw Object.assign(Error('No original native controls can acknowledge Stop.'),{code:'guardian_stop_unconfirmed'});};
+  const driver={aborts:0,async abort(){this.aborts++;},info:{pid:999},inputMayBeHeld:false};
+  return new Runtime({guardian,driver,sessions:{register(){},close(){}}});
+ };
+ const r=make();await r.ready();r.state='active';r.guardian.emit('state','stopped','escape');
+ assert.equal(r.status().task_open,true);
+ await r.close();
+ assert.equal(r.guardian.acks,0,'a confirmed human Stop is not repeated');
+ assert.deepEqual(r.guardian.closes,[{normal:false}]);assert.ok(r.driver.aborts>=1);
+ const u=make();await u.ready();u.state='stopped';u.lastControlReason='guardian_stop_unconfirmed';
+ await assert.rejects(u.close());assert.equal(u.guardian.acks,1,'an unconfirmed Stop is attempted again');assert.deepEqual(u.guardian.closes,[]);
+});
+test('shutdown during a Stop waits for its confirmation and retries a Stop that failed',async()=>{
+ const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>{guardian.messages.push(m);return true;};
+ guardian.request=async()=>({state:'active',controls_visible:true});guardian.closes=[];guardian.close=async o=>{guardian.closes.push(o);};
+ Object.defineProperty(guardian,'requiresStopAcknowledgement',{get:()=>true});
+ let release;const gate=new Promise(r=>release=r);guardian.acks=0;
+ guardian.stopAcknowledged=async()=>{guardian.acks++;await gate;throw Object.assign(Error('No original native controls can acknowledge Stop.'),{code:'guardian_stop_unconfirmed'});};
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-mid-stop-close-'));
+ try{
+ const r=new Runtime({guardian,driver:{async abort(){},info:{pid:999},inputMayBeHeld:false},sessions:{register(){},close(){}},latchFile:path.join(dir,'emergency.stop')});
+ await r.ready();r.state='active';
+ const stopping=r.stop().catch(e=>e);await new Promise(res=>setImmediate(res));
+ assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'requested_stop','reason is set before the acknowledgement');
+ const closing=r.close().then(()=>'closed',e=>e);await new Promise(res=>setImmediate(res));
+ assert.deepEqual(guardian.closes,[],'controls are not closed while the Stop is unconfirmed');
+ release();await stopping;const result=await closing;
+ assert.ok(guardian.acks>=2,'the failed Stop is attempted again');assert.notEqual(result,'closed');assert.deepEqual(guardian.closes,[]);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

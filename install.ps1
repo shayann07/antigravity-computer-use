@@ -114,7 +114,8 @@ function Invoke-ComputerUseInstall {
         if (Test-Path -LiteralPath $pointer) {
             $Target = (Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json).target
             if (!$Target -or ![IO.Path]::IsPathRooted($Target)) { throw 'Invalid existing installation pointer.' }
-        } elseif (Test-Path -LiteralPath 'D:\') {
+        } elseif ((Test-Path -LiteralPath 'D:\') -and (& { try { $d = [IO.DriveInfo]::new('D'); $d.IsReady -and $d.DriveType -eq [IO.DriveType]::Fixed -and $d.DriveFormat -eq 'NTFS' } catch { $false } })) {
+            # D: holds installs only when it is a ready, fixed NTFS disk, not a CD-ROM or USB stick.
             $hasher = [Security.Cryptography.SHA256]::Create()
             try { $sidHash = [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes([Security.Principal.WindowsIdentity]::GetCurrent().User.Value))).Replace('-', '').ToLowerInvariant().Substring(0, 10) }
             finally { $hasher.Dispose() }

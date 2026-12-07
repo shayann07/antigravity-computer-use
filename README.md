@@ -2,6 +2,8 @@
 
 <p align="center"><b>Desktop computer use for agents on Windows and macOS.</b><br>Your agent sees the screen and drives real apps on Windows and macOS: desktop automation with your real mouse and keyboard.</p>
 
+<p align="center">Works with <b>Antigravity</b>, <b>Claude Code</b> and <b>Codex</b>.</p>
+
 <p align="center">
   <a href="https://github.com/shayann07/antigravity-computer-use/releases/latest"><img src="https://img.shields.io/github/v/release/shayann07/antigravity-computer-use?label=release&amp;color=80abcf" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS-697e92" alt="Windows and macOS">
@@ -23,6 +25,16 @@ Type `/computer-use` in Antigravity and say what you want done. The agent reads
 the app, then clicks, types, drags and fills in dialogs with your real mouse and
 keyboard. It uses the model you already have: no API key, no second LLM, no MCP
 server.
+
+Coding agents can write and run code, but they can't use the apps on your desktop. They
+can't click through a settings dialog, test the UI they just built, or fill in a form in a
+program with no API. This skill lets them.
+
+- **Drives real apps.** It reads the accessibility tree and a screenshot, then clicks, types, drags and fills in dialogs with your mouse and keyboard.
+- **Safe by default.** Every app needs your approval, terminals and editors are click-only, and Esc stops it at once.
+- **Windows and macOS.** The same commands and replies on both.
+- **Games and timing.** It holds keys for exact durations and shows what happened while they were down.
+- **Recovers on its own.** After a crash, a restart or a Stop, without sending input.
 
 ## Install
 
@@ -73,6 +85,30 @@ Run `macos-bundle/install.command`, then `Setup.Mac.Permissions.command`. [Mac g
 
 </details>
 
+<details>
+<summary><b>Windows Defender flagged it?</b></summary>
+
+Defender can flag `AxonHost.exe` as `Trojan:Win32/Wacatac.B!ml`. The `!ml` means a
+machine-learning guess, not a known threat: AxonHost is unsigned, and it does what
+remote-control malware also does (reads windows, takes screenshots, sends mouse and
+keyboard input). Code signing through the SignPath Foundation is in progress ([#149](https://github.com/shayann07/antigravity-computer-use/issues/149)).
+
+If Defender removes `AxonHost.exe` before or after you install, you usually don't need to do
+anything: the installer and the app rebuild it from the C# source included in the download,
+with the compiler built into Windows. That source is checked against the release manifest first.
+If Defender removed the whole download, or you'd rather keep the prebuilt file, use the steps below.
+
+1. Check that your copy is ours: compare the archive's SHA-256 with `SHA256SUMS.txt`
+   from the release page (see "Or by hand" above).
+2. If it matches, restore the file in Windows Security > Virus & threat protection >
+   Protection history, and choose **Allow on device**.
+3. It helps everyone if you report the false positive too:
+   [microsoft.com/wdsi/filesubmission](https://www.microsoft.com/wdsi/filesubmission).
+
+Only allow a copy whose hash matches. If it doesn't match, delete it and download again from the release page.
+
+</details>
+
 Then open Antigravity and try:
 
 ```text
@@ -110,7 +146,7 @@ always click-only, so it can't type commands into them.
 ## One key stops computer use
 
 <p align="center">
-  <img src="docs/media/settings-menu.png" width="380" alt="The Settings menu: show bar and glow in recordings, move the bar, glow brightness, and a reminder that Esc or Ctrl+Alt+F12 stops at once.">
+  <img src="docs/media/settings-menu.png" width="380" alt="The Settings menu: show bar and glow in recordings, move the bar, glow brightness, and a reminder that Esc or Ctrl+Alt+F12 stops at once (Ctrl+Alt+Shift+F12 if another program holds that key).">
 </p>
 
 <kbd>Esc</kbd> stops it at once, wherever you are, and lets go of every key and

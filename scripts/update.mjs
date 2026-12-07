@@ -1,5 +1,6 @@
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {spawnSync} from 'node:child_process';
 import {install} from './install.mjs';import {storageOperation} from '../server/storage.mjs';
+import {hostSourcesSealed,hostRebuildable} from '../server/build.mjs';
 import {verifyRelease,verifyStaged,verifyUpdateBundle,downloadFile,updateSettings,acquireUpdateLock,newerVersion,readBoundedJSON,deploymentPinned} from '../server/update-core.mjs';
 import {nativePlatform} from '../server/platform.mjs';
 import {randomUUID} from 'node:crypto';
@@ -123,7 +124,7 @@ async function updateLocked(target,command,{fetcher,adapters}){
    // The same signed manifest is already staged: re-verify those bytes and keep
    // them instead of downloading another full copy every day (#136).
    if(ownStage(prior.staged)&&prior.envelope?.manifest===envelope.manifest){
-    try{verifyStaged(prior.staged,m);verifyUpdateBundle(prior.staged,m,nativePlatform());
+    try{verifyStaged(prior.staged,m,{hostMayBeAbsent:hostRebuildable(prior.staged,m.files,m.platform)});verifyUpdateBundle(prior.staged,m,nativePlatform());
      save({...prior,attempt_at:Date.now(),checked_at:Date.now(),envelope,available:true,available_version:m.version,last_error:null});
      return {available:true,version:m.version,next_action:settings.mode==='automatic'?'apply_when_idle':'update_available'};
     }catch{/* fall through to a fresh download */}
@@ -132,8 +133,15 @@ async function updateLocked(target,command,{fetcher,adapters}){
    const stage=path.join(target,'updates',String(m.sequence)+'-'+randomUUID());fs.mkdirSync(stage,{recursive:true,mode:0o700});
    try{
    const required=Object.values(m.files).reduce((n,f)=>n+f.size,0)*2+100*1024*1024;const disk=adapters.diskInfo?adapters.diskInfo(stage):fs.statfsSync(stage);if(disk.bavail*disk.bsize<required)throw Error('update_insufficient_space');
-   for(const [name,f]of Object.entries(m.files)){const destination=path.join(stage,name);fs.mkdirSync(path.dirname(destination),{recursive:true});await downloadFile(f.url,destination,{size:f.size,hash:f.sha256,fetcher});if(process.platform!=='win32'&&(name==='node'||name.startsWith('bin/')||name.endsWith('.command')))fs.chmodSync(destination,0o700);}
-   verifyStaged(stage,m);verifyUpdateBundle(stage,m,nativePlatform());save({...prior,attempt_at:Date.now(),checked_at:Date.now(),staged:stage,envelope,available:true,available_version:m.version,last_error:null});
+   for(const [name,f]of Object.entries(m.files)){const destination=path.join(stage,name);fs.mkdirSync(path.dirname(destination),{recursive:true});try{await downloadFile(f.url,destination,{size:f.size,hash:f.sha256,fetcher});}
+    catch(error){
+     // Antivirus can remove or block the Windows host while it downloads. With
+     // its source sealed in the same manifest, the installer rebuilds it, so
+     // only that file may fail here; verifyStaged still checks everything else.
+     if(name!=='bin/AxonHost.exe'||!hostSourcesSealed(m.files,m.platform))throw error;
+     for(const leftover of [destination,destination+'.part'])try{fs.rmSync(leftover,{force:true});}catch{}
+    }if(process.platform!=='win32'&&(name==='node'||name.startsWith('bin/')||name.endsWith('.command')))fs.chmodSync(destination,0o700);}
+   verifyStaged(stage,m,{hostMayBeAbsent:hostRebuildable(stage,m.files,m.platform)});verifyUpdateBundle(stage,m,nativePlatform());save({...prior,attempt_at:Date.now(),checked_at:Date.now(),staged:stage,envelope,available:true,available_version:m.version,last_error:null});
    // The new stage is recorded; retire the one it supersedes (updater-owned only).
    if(ownStage(prior.staged)&&path.resolve(prior.staged)!==path.resolve(stage))try{fs.rmSync(prior.staged,{recursive:true,force:true});}catch{}
    return {available:true,version:m.version,next_action:settings.mode==='automatic'?'apply_when_idle':'update_available'};
@@ -182,7 +190,7 @@ async function updateLocked(target,command,{fetcher,adapters}){
   let m;try{m=verifyRelease(Buffer.from(state.envelope.manifest,'base64'),state.envelope.signature,fs.readFileSync(adapters.keyFile||path.join(root,'release-public-key.pem')),{channel:settings.channel});}
   catch(error){if(error.message!=='release_metadata_expired')throw error;save({...state,available:false,update_note_expired:true});return {available:false,next_action:'continue_task'};}
   if(path.dirname(state.staged)!==path.join(target,'updates'))throw Error('update_stage_outside_installation');
-  storage('verify-tree',target);verifyStaged(state.staged,m);
+  storage('verify-tree',target);verifyStaged(state.staged,m,{hostMayBeAbsent:hostRebuildable(state.staged,m.files,m.platform)});
   if(m.sequence<=(state.sequence||0)||!newerVersion(m.version,bundle.version))throw Error('update_downgrade_refused');
   verifyUpdateBundle(state.staged,m,nativePlatform());
   const registry=JSON.parse(fs.readFileSync(path.join(target,'deployments.json')));

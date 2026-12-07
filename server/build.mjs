@@ -32,11 +32,15 @@ const WIN_SOURCES = [
   path.join(HERE, 'native', 'AtomicFile.cs'),
   path.join(HERE, 'native', 'SnapshotText.cs'),
   path.join(HERE, 'native', 'KeyboardTargetPolicy.cs'),
+  path.join(HERE, 'native', 'KeyBurstPolicy.cs'),
   path.join(HERE, 'native', 'DesktopContext.cs'),
   path.join(HERE, 'native', 'WindowGeometry.cs'),
   path.join(HERE, 'native', 'CallerGate.cs'),
   path.join(HERE, 'native', 'ApprovalMemory.cs'),
   path.join(HERE, 'native', 'BarBody.cs'),
+  path.join(HERE, 'native', 'FrameSheet.cs'),
+  path.join(HERE, 'native', 'WindowsOcr.cs'),
+  path.join(HERE, 'native', 'AssemblyInfo.cs'),
 ];
 const MAC_SOURCES = [path.join(HERE, 'native', 'AxonHost.swift'), ...['PrivateStorage.swift','MacControl.swift','MacDesign.swift','MacAccessPrompt.swift','MacGlow.swift','MacGuardian.swift','MacBar.swift','MacVisuals.swift','MacPhosphorIcons.swift','MacOperations.swift','MacCallerGate.swift'].map(name=>path.join(HERE,'native','macos',name))];
 
@@ -86,6 +90,18 @@ function findCsc() {
   return null;
 }
 
+// The in-box pieces Windows OCR compiles against: the system's per-namespace
+// WinRT metadata, the Rect projection and the System.Runtime facade. Null when
+// any is missing.
+export function windowsOcrReferences() {
+  const win = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
+  const metadata = ['Foundation', 'Media', 'Graphics', 'Storage', 'Globalization'].map((n) => path.join(win, 'System32', 'WinMetadata', 'Windows.' + n + '.winmd'));
+  const bridge = path.join(win, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'System.Runtime.WindowsRuntime.dll');
+  const runtime = findGacAssembly('System.Runtime');
+  const all = [...metadata, bridge, runtime];
+  return all.every((p) => p && fs.existsSync(p)) ? all : null;
+}
+
 // UIAutomation and WindowsBase live only in the GAC on a stock Windows box -
 // there is no Reference Assemblies folder unless a dev SDK is installed - so
 // resolve them by walking the versioned GAC directories.
@@ -110,9 +126,9 @@ function findGacAssembly(name) {
   return null;
 }
 
-function computeStamp(csc, refs) {
+function computeStamp(csc, refs, sources = SOURCES) {
   const h = createHash('sha256');
-  for (const f of SOURCES) h.update(fs.readFileSync(f));
+  for (const f of sources) h.update(fs.readFileSync(f));
   h.update('\0' + csc);
   for (const r of refs) h.update('\0' + r);
   h.update('\0v2');
@@ -131,15 +147,59 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
   if (process.platform === 'darwin') return ensureMacHost({ force, log });
   if (process.platform !== 'win32') throw new BuildError('Native desktop control requires Windows or macOS.', 'Linux has no qualified native adapter.');
   const prebuilt = path.join(HERE, '..', 'bin', 'AxonHost.exe');
-  if (!force && fs.existsSync(prebuilt) && !SOURCES.some(f => fs.existsSync(f))) return { exe: prebuilt, rebuilt: false };
-  if (process.platform === 'darwin') return ensureMacHost({ force, log });
-  if (process.platform !== 'win32') {
-    throw new BuildError(
-      'Computer Use runs on Windows and macOS. This looks like ' + process.platform + '.',
-      'Linux would need an AT-SPI driver, which does not exist yet.'
-    );
+  if (!force && !SOURCES.some(f => fs.existsSync(f))) {
+    if (hostReadable(prebuilt)) return { exe: prebuilt, rebuilt: false };
+    // An installed copy whose prebuilt host is gone or unreadable (antivirus
+    // quarantine) rebuilds it from the source shipped beside it, with the
+    // system's own compiler. That source was checked against the release
+    // manifest when it was installed.
+    const shipped = bundledHostSources();
+    if (shipped) {
+      log('the prebuilt host is missing or unreadable; building it from the shipped source');
+      // A host built elsewhere cannot find the release's LiquidGlass helper
+      // beside its own folder; it reads this instead. Children inherit it.
+      process.env.AGCU_LIQUIDGLASS_DIR = path.join(HERE, '..', 'liquidglass');
+      return compileWindowsHost({ sources: shipped, force: false, log });
+    }
   }
+  return compileWindowsHost({ sources: SOURCES, force, log });
+}
 
+// The folder of an installed copy that holds the host's C# source.
+export const HOST_SOURCE_FOLDER = 'native-src';
+export const WINDOWS_HOST_SOURCE_NAMES = WIN_SOURCES.map((f) => path.basename(f));
+
+// True when the file exists and its first bytes can be read. Antivirus can
+// delete a file or leave it in place with every read refused.
+export function hostReadable(file) {
+  let fd = null;
+  try { fd = fs.openSync(file, 'r'); return fs.readSync(fd, Buffer.alloc(2), 0, 2, 0) === 2; }
+  catch { return false; }
+  finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
+}
+
+// True when a sealed Windows payload may lack its prebuilt host: the host is
+// listed, every host source file is sealed beside it, and the host file is
+// missing or unreadable (antivirus). `files` is the manifest's name list.
+export function hostRebuildable(folder, files, platform = process.platform) {
+  return hostSourcesSealed(files, platform) && !hostReadable(path.join(folder, 'bin', 'AxonHost.exe'));
+}
+
+// True when a Windows manifest lists the host and every host source file.
+export function hostSourcesSealed(files, platform = process.platform) {
+  const names = Array.isArray(files) ? files : Object.keys(files || {});
+  return platform === 'win32' && names.includes('bin/AxonHost.exe') &&
+    WINDOWS_HOST_SOURCE_NAMES.every((name) => names.includes(HOST_SOURCE_FOLDER + '/' + name));
+}
+
+function bundledHostSources(root = path.join(HERE, '..')) {
+  const files = WINDOWS_HOST_SOURCE_NAMES.map((name) => path.join(root, HOST_SOURCE_FOLDER, name));
+  return files.every((f) => fs.existsSync(f)) ? files : null;
+}
+
+// Compiles the Windows host from the given C# files into binDir() (or `dir`),
+// named after a hash of those files, the compiler and its references.
+export function compileWindowsHost({ sources, force = false, log = () => {}, dir = binDir() }) {
   const csc = findCsc();
   if (!csc) {
     throw new BuildError(
@@ -163,21 +223,25 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
     );
   }
 
-  const stamp = computeStamp(csc, refs);
-  const exe = exeFor(stamp);
+  // Windows OCR uses only the system's own WinRT metadata. Where any piece is
+  // missing (a stripped image), the host still builds, without OCR.
+  const ocrRefs = windowsOcrReferences();
+  if (ocrRefs) refs.push(...ocrRefs);
+  const stamp = computeStamp(csc, refs, sources);
+  const exe = path.join(dir, path.basename(exeFor(stamp)));
 
-  if (!force && fs.existsSync(exe)) {
+  if (!force && hostReadable(exe)) {
     log('host up to date');
     return { exe, rebuilt: false, csc };
   }
 
-  fs.mkdirSync(binDir(), { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
   log('compiling host with ' + csc);
 
   // Compile to a process-unique name first. Two sessions racing here each build
   // their own file and then try to claim the shared name, so neither can ever
   // write into a binary the other is executing.
-  const temp = path.join(binDir(), `.build-${process.pid}-${Date.now()}.exe`);
+  const temp = path.join(dir, `.build-${process.pid}-${Date.now()}.exe`);
 
   const args = [
     '-nologo',
@@ -186,13 +250,15 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
     '-platform:anycpu',
     '-out:' + temp,
     ...refs.map((r) => '-r:' + r),
+    ...(ocrRefs ? ['-define:WINRT_OCR'] : []),
     '-r:System.Web.Extensions.dll',
     '-r:System.Drawing.dll',
     '-r:System.Windows.Forms.dll',
-    ...SOURCES,
+    ...sources,
   ];
 
-  const res = spawnSync(csc, args, { encoding: 'utf8', windowsHide: true });
+  // Run from the source folder, never from wherever the caller happens to be.
+  const res = spawnSync(csc, args, { encoding: 'utf8', windowsHide: true, cwd: path.dirname(sources[0]) });
   if (res.error) {
     throw new BuildError('Could not run the C# compiler: ' + res.error.message, null);
   }
@@ -230,12 +296,14 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
   }
 
   try {
+    // A copy left unreadable by antivirus is replaced, not kept as the winner.
+    if (fs.existsSync(exe) && !hostReadable(exe)) try { fs.unlinkSync(exe); } catch {}
     fs.renameSync(temp, exe);
   } catch (err) {
     // Keep the winner for these source inputs. Legacy csc emits varying PE
     // metadata, so separate compilations need not have identical byte hashes.
     try { fs.unlinkSync(temp); } catch {}
-    if (!fs.existsSync(exe)) {
+    if (!hostReadable(exe)) {
       throw new BuildError('Could not place the compiled host: ' + err.message, null);
     }
   }

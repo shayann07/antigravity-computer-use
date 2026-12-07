@@ -16,7 +16,7 @@ const window={hwnd:37,pid:123456,title:app,process:app};
 
 test('ready shortcuts through the CLI preserve ownership, frames and recovery',async t=>{
   const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'ready-shortcuts-'));
-  let open=false,gate='discover_or_launch',launchFailure=false;
+  let open=false,gate='discover_or_launch',launchFailure=false,launchRefusal=null,stopHotkey=null;
   const calls=[];
   const runtime={
     status:()=>({state:'idle',task_open:open,build_id:BUILD_ID,build_version:VERSION,permission_mode:'standalone'}),
@@ -24,12 +24,13 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
       calls.push('ready');
       assert.deepEqual(args,{session_handle:'conversation'});
       open=true;
-      return {ready:gate!=='ask_human_before_resume',next_action:gate,session_handle:'conversation'};
+      return {ready:gate!=='ask_human_before_resume',next_action:gate,session_handle:'conversation',...(stopHotkey?{stop_hotkey:stopHotkey}:{})};
     },
     launch(input){
       calls.push('launch');
       assert.deepEqual(input,{app,reason:'Read the sample',observe:true});
       if(launchFailure)throw Object.assign(Error('Launch acknowledgement unavailable'),{code:'input_outcome_unknown'});
+      if(launchRefusal)throw Object.assign(Error(launchRefusal.message),{code:launchRefusal.code});
       return {input_completed:true,metadata:{hwnd:window.hwnd,observation_id:'reader-frame',tree:['Sample document']}};
     },
     guardian:{},driver:{async call(op){assert.equal(op,'list_apps');calls.push('apps');return {result:{windows:[window]}};}},
@@ -74,6 +75,7 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
         assert.equal(result.ok,true);
         assert.equal(ready.session_handle,'conversation');
         assert.ok(ready.task_command_prefix.endsWith('--task '+ready.task_token));
+        assert.equal(ready.stop_hotkey,undefined);
         if(action==='apps')assert.equal(result.windows[0].hwnd,window.hwnd);
         else{
           assert.equal(result.observation_id,'reader-frame');
@@ -85,6 +87,17 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
     }
     if(measure)t.diagnostic(action+' CLI wall milliseconds '+JSON.stringify(samples));
   }
+
+  // A fallback Stop hotkey (Ctrl+Alt+F12 held by another program) must reach
+  // the agent through the combined shortcuts too, so it names the right keys.
+  stopHotkey='Ctrl+Alt+Shift+F12';
+  for(const flags of [['--apps'],launch]){
+    const combined=await cli([...start,...flags]);
+    assert.equal(combined.ok,true);
+    assert.equal(combined.stop_hotkey,'Ctrl+Alt+Shift+F12');
+    await end(combined.task_token);
+  }
+  stopHotkey=null;
 
   for(const next of ['ask_human_before_resume','inspect_diagnostics']){
     gate=next;
@@ -106,6 +119,28 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
   assert.deepEqual(calls,['ready','launch']);
   assert.equal(unknown.session_handle,'conversation');
   await end(unknown.task_token);
+
+  // #164: a refused ready --launch keeps its wording and next step, keeps the
+  // task for a clean end, and never reads as an unknown delivery.
+  launchFailure=false;
+  for(const refusal of [
+    {code:'protected_app',message:'Cannot launch a protected application.',next:'choose_permitted_target'},
+    {code:'permission_denied',message:'Human denied application launch.',next:'await_user_decision'},
+  ]){
+    launchRefusal=refusal;calls.length=0;
+    const refused=await cli([...start,...launch]);
+    assert.equal(refused.ok,false);
+    assert.equal(refused.ready,true,'the task opened before the launch was refused');
+    assert.equal(refused.error.code,refusal.code);
+    assert.equal(refused.error.message,refusal.message);
+    assert.equal(refused.next_action,refusal.next);
+    assert.equal(refused.replay_allowed,false);
+    assert.equal(refused.delivery_unknown,undefined,'a refusal sent no input');
+    assert.deepEqual(calls,['ready','launch']);
+    assert.match(refused.task_token,/^[a-f0-9]{64}$/,'the reply carries the task so it can be ended');
+    await end(refused.task_token);
+  }
+  launchRefusal=null;
 });
 
 function createAppFixture(baseDir,name){

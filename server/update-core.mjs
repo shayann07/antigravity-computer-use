@@ -51,11 +51,16 @@ export function verifyUpdateBundle(directory,m,{node,host,storage}={}){
  if(sha256(JSON.stringify(bundle.files))!==bundle.build_id)throw Error('update_bundle_identity_mismatch');
 }
 export function acquireUpdateLock(target){const file=path.join(target,'update.lock');const fd=fs.openSync(file,'wx',0o600);fs.writeFileSync(fd,JSON.stringify({pid:process.pid,at:new Date().toISOString()}));return ()=>{fs.closeSync(fd);fs.unlinkSync(file);};}
-export function verifyStaged(directory,m){
+// hostMayBeAbsent: the caller has established that the Windows host is gone
+// or unreadable and that all of its source is sealed in m (build.mjs
+// hostRebuildable). This module stays free of other imports, for the release
+// pipeline's standalone verifier.
+export function verifyStaged(directory,m,{hostMayBeAbsent=false}={}){
  const actual=[];const walk=folder=>{for(const entry of fs.readdirSync(folder,{withFileTypes:true})){const file=path.join(folder,entry.name);if(entry.isSymbolicLink())throw Error('release_payload_link');if(entry.isDirectory())walk(file);else if(entry.isFile())actual.push(path.relative(directory,file).replaceAll('\\','/'));else throw Error('release_payload_invalid');}};
  if(!fs.lstatSync(directory).isDirectory()||fs.lstatSync(directory).isSymbolicLink())throw Error('release_payload_link');walk(directory);
- if(actual.length!==Object.keys(m.files).length||actual.some(name=>!Object.hasOwn(m.files,name)))throw Error('release_payload_inventory');
- for(const [name,f]of Object.entries(m.files)){const file=path.join(directory,name);const s=fs.lstatSync(file);if(s.size!==f.size||sha256(fs.readFileSync(file))!==f.sha256)throw Error('release_payload_mismatch');}
+ const hostGone=hostMayBeAbsent===true,expected=Object.keys(m.files).filter(name=>!(hostGone&&name==='bin/AxonHost.exe'&&!actual.includes(name)));
+ if(actual.length!==expected.length||actual.some(name=>!Object.hasOwn(m.files,name)))throw Error('release_payload_inventory');
+ for(const [name,f]of Object.entries(m.files)){if(hostGone&&name==='bin/AxonHost.exe')continue;const file=path.join(directory,name);const s=fs.lstatSync(file);if(s.size!==f.size||sha256(fs.readFileSync(file))!==f.sha256)throw Error('release_payload_mismatch');}
 }
 export function newerVersion(candidate,current){
  const parse=v=>{const match=/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?$/.exec(v);if(!match)throw Error('release_version_invalid');return match.slice(1);};

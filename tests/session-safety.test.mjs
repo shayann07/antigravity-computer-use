@@ -65,14 +65,14 @@ test('real input-fence helper death requests Stop and prevents replay',{timeout:
  }finally{release();if(assertion)await Promise.allSettled([assertion]);fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('native input fences prevent independent sessions from overlapping',{timeout:30000},async t=>{
- const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-input-fence-'));let releaseFirst,firstEntered,secondBlocked,first,second;
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-input-fence-'));let releaseFirst,firstEntered,secondBlocked,first,second,one;
  const gate=new Promise(resolve=>releaseFirst=resolve),entered=new Promise(resolve=>firstEntered=resolve),blocked=new Promise(resolve=>secondBlocked=resolve);
  try{
   try{storageOperation('data',dir);}catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){t.skip('native private storage qualification refused: '+error.code);return;}throw error;}
-  const one=new Sessions({dir}),two=new Sessions({dir,acquireInputLease:async folder=>{try{return await acquireServiceLease(folder);}catch(error){if(error.code==='service_already_running')secondBlocked();throw error;}}});let secondRan=false;
+  one=new Sessions({dir});const two=new Sessions({dir,acquireInputLease:async folder=>{try{return await acquireServiceLease(folder);}catch(error){if(error.code==='service_already_running')secondBlocked();throw error;}}});let secondRan=false;
   first=one.withInput('click',null,async()=>{firstEntered();await gate;return {ok:true};});await Promise.race([entered,first.then(()=>{throw Error('First action ended before its barrier');})]);
   second=two.withInput('click',null,async()=>{secondRan=true;return {ok:true};},{waitMs:10000});await Promise.race([blocked,second.then(()=>{throw Error('Second action completed before first released');})]);assert.equal(secondRan,false);releaseFirst();await first;await second;assert.equal(secondRan,true);
- }finally{releaseFirst();await Promise.allSettled([first,second].filter(Boolean));fs.rmSync(dir,{recursive:true,force:true});}
+ }finally{releaseFirst();await Promise.allSettled([first,second].filter(Boolean));one?.close();await one?.standbyClosed;fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('separate processes cannot overlap input actions under the native fence',{timeout:30000},async t=>{
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-input-processes-'));let first,second;
@@ -90,15 +90,15 @@ test('separate processes cannot overlap input actions under the native fence',{t
  }
 });
 test('a killed owner leaves stale metadata until explicitly verified cleanup',{timeout:30000},async t=>{
- const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-input-crash-'));let child;
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-input-crash-'));let child,s;
  try{
   try{storageOperation('data',dir);}catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){t.skip('native private storage qualification refused: '+error.code);return;}throw error;}
   const script=`import fs from 'node:fs';import {Sessions} from ${JSON.stringify(new URL('../server/sessions.mjs',import.meta.url).href)};const s=new Sessions({dir:process.argv[1]});await s.withInput('fixture',null,async()=>{console.log('entered');const b=Buffer.alloc(1);fs.readSync(0,b,0,1,null);});`;
   child=spawn(process.execPath,['--input-type=module','-e',script,dir],{stdio:['pipe','pipe','pipe'],windowsHide:true});let output='',errors='';child.stdout.on('data',x=>output+=x);child.stderr.on('data',x=>errors+=x);child.done=new Promise(resolve=>child.once('close',resolve));
   const deadline=Date.now()+15000;while(!output.includes('entered')&&child.exitCode===null&&child.signalCode===null&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));assert(output.includes('entered'),errors);const pid=child.pid;child.kill();await child.done;
-  const s=new Sessions({dir});await assert.rejects(s.withInput('fixture',null,async()=>assert.fail('must not execute'),{waitMs:10000}),e=>e.code==='input_lease_stale');assert(fs.existsSync(s.lease));
+  s=new Sessions({dir});await assert.rejects(s.withInput('fixture',null,async()=>assert.fail('must not execute'),{waitMs:10000}),e=>e.code==='input_lease_stale');assert(fs.existsSync(s.lease));
   // In production the caller reaches this internal method only after the
   // previous guard, processes and ledger are verified; this fixture sent no input.
   assert((await s.clearVerifiedStale(pid)).cleared);assert((await s.withInput('fixture',null,async()=>({ok:true}))).ok);
- }finally{if(child&&child.exitCode===null&&child.signalCode===null)child.kill();if(child)await child.done;fs.rmSync(dir,{recursive:true,force:true});}
+ }finally{if(child&&child.exitCode===null&&child.signalCode===null)child.kill();if(child)await child.done;s?.close();await s?.standbyClosed;fs.rmSync(dir,{recursive:true,force:true});}
 });

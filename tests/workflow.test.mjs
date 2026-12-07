@@ -1,7 +1,7 @@
 import {testDirectory} from './paths.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {Runtime,savedTakeoverMode,appKey,queryNodes} from '../server/runtime.mjs';
 import {Driver} from '../server/driver.mjs';
-import {failureReply} from '../scripts/desktop.mjs';
+import {failureReply} from '../scripts/desktop.mjs';import {call as callTool} from '../server/desktop-tools.mjs';
 import {EventEmitter} from 'node:events';import fs from 'node:fs';
 import path from 'node:path';import {dataDir} from '../server/build.mjs';
 import {spawn} from 'node:child_process';
@@ -259,6 +259,12 @@ test('a section query includes its real child controls without unrelated sibling
  const selected=queryNodes(nodes,'FORMAT');assert.deepEqual(selected.map(n=>n.i),[1,2,3]);assert.equal(selected[2],nodes[3]);assert.equal(selected[2].offscreen,true);assert.deepEqual(queryNodes(nodes,'JPEG').map(n=>n.i),[3]);
  assert.deepEqual(queryNodes([{i:1,role:'Slider',value:0},{i:2,name:'Other'}],'0').map(n=>n.i),[1]);
  assert.deepEqual(queryNodes(nodes,'missing'),[]);
+ // Antigravity's chat input (#157): the placeholder is a sibling Text node.
+ const chat=[{i:64,depth:4,role:'Button',name:'Branch'},{i:65,depth:3,role:'ComboBox',name:'Message input'},{i:66,depth:3,role:'Text',name:'Ask anything, @ to mention, / for actions'},{i:67,depth:3,role:'Button',name:'Add context'}];
+ assert.deepEqual(queryNodes(chat,'ask anything').map(n=>n.i),[65,66]);
+ assert.deepEqual(queryNodes(chat,'message input').map(n=>n.i),[65]);
+ assert.deepEqual(queryNodes([{i:1,depth:2,role:'Text',name:'Ask'},{i:2,depth:2,role:'Edit',name:'x'},{i:3,depth:1,role:'Edit',name:'y'},{i:4,depth:2,role:'Text',name:'Ask again'}],'ask').map(n=>n.i),[1,4],'only a sibling input just before the text counts');
+ assert.deepEqual(queryNodes([{i:1,depth:3,role:'ComboBox',name:'Message input'},{i:2,depth:4,role:'Text',name:'draft'},{i:3,depth:3,role:'Text',name:'Ask anything'}],'ask anything').map(n=>n.i),[1,2,3],'an input with children still counts');
 });
 
 test('explicit window fitting invalidates old frames and refuses a different virtual desktop before input',async()=>{
@@ -392,10 +398,20 @@ test('minimized and hidden windows allow one bounded focus recovery attempt and 
   assert.equal(reply.replay_allowed,false);
   return true;
  });
- // Polling observe again without focusing refuses as repeated_failure.
- await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
+ // Polling observe again without focusing refuses as repeated_failure, but
+ // the unused focus attempt stays on offer for two more polls (issue 159:
+ // agents that polled twice were sent to the human although focus was allowed).
+ for(let poll=2;poll<=3;poll++)await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
   const reply=failureReply(err);
   assert.equal(reply.error.code,'window_minimized');
+  assert.equal(reply.repeated_failure,true);
+  assert.equal(reply.recovery_attempts_remaining,1,'poll '+poll);
+  assert.equal(reply.next_action,'focus_target_then_observe');
+  assert.match(reply.error.message,/Run focus on it once/);
+  return true;
+ });
+ await assert.rejects(Runtime.prototype.observe.call(r,{hwnd:22}),err=>{
+  const reply=failureReply(err);
   assert.equal(reply.repeated_failure,true);
   assert.equal(reply.recovery_attempts_remaining,0);
   assert.equal(reply.next_action,'await_human_window_recovery');
@@ -463,6 +479,17 @@ test('stale window handles and missing capture permissions classify precisely an
   return true;
  });
  assert.equal(identityCalls,2);
+ // A handle wrongly flagged (Mac: a busy app briefly failed its liveness read)
+ // must recover the way the refusal says: once apps lists it again.
+ alive=true;
+ await assert.rejects(Runtime.prototype.app.call(r,33),{repeated_failure:true});
+ const listed=await callTool(r,'computer_apps',{});assert.deepEqual(listed.windows.map(w=>w.hwnd),[33]);
+ assert.equal((await Runtime.prototype.app.call(r,33)).hwnd,33);
+ // A listed handle now held by another process stays refused at its next use.
+ let reused=true;const original=r.driver.call;r.driver.call=async(op,args)=>op==='identity'&&reused?{result:{hwnd:33,pid:71,started:'birth-2',path:'/Applications/Calculator.app',title:'Calculator',rect:[0,0,230,400]}}:op==='list_apps'&&reused?{result:{windows:[{hwnd:33,pid:71,title:'Calculator',path:'/Applications/Calculator.app'}]}}:original(op,args);
+ await assert.rejects(Runtime.prototype.app.call(r,33),{code:'identity_changed'});
+ await callTool(r,'computer_apps',{});await assert.rejects(Runtime.prototype.app.call(r,33),{code:'identity_changed'});
+ reused=false;r.driver.call=original;alive=false;r.staleHandles.add(33);
 
  // Screen Recording permission unavailable classification:
  const permRuntime={generation:1,frames:new Map(),async grant(){return {hwnd:44,pid:80,started:'one',path:'/Applications/Safari.app',rect:[0,0,800,600]};},check(){},stamp(){return {};},

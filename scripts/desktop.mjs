@@ -3,7 +3,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {dataDir} from '../server/build.mjs';
 import {VERSION,BUILD_ID} from '../server/version.mjs';
 import {TOOLS,validate} from '../server/desktop-tools.mjs';
@@ -69,6 +69,7 @@ function validatePlanArguments(args){
  if(path.resolve(args.plan_file)===path.resolve(args.ledger))throw Object.assign(Error('The ledger must be a different file from the plan.'),{code:'bad_arguments'});
 }
 const printReply=value=>{
+  value=withCallerIntegrity(value);
   if(typeof value.task_token==='string'&&value.task_token.length===64&&/^[a-f0-9]{64}$/.test(value.task_token))value={...value,task_command_prefix:desktopCommand(process.execPath,process.argv[1])+' --task '+value.task_token};
   console.log(encodeReply(replyMode==='brief'?briefReply(value):value));
 };
@@ -79,6 +80,24 @@ export function failureReply(error){
  if(Number.isSafeInteger(error.recovery_attempts_remaining))result.recovery_attempts_remaining=error.recovery_attempts_remaining;
  Object.assign(result,recoveryAdvice(result));
  return result;
+}
+// #156: an agent that runs commands at Low integrity (a sandboxed terminal,
+// such as the Antigravity CLI's) cannot reach the controller's pipe or private
+// folder; Windows keeps them apart on purpose. Say so instead of reporting an
+// unreachable or unresponsive service. Checked only on these failures.
+const CONNECTION_FAILURES=new Set(['session_unavailable','session_unresponsive','session_disconnected','private_storage_unavailable']);
+const LOW_INTEGRITY=['S-1-16-0','S-1-16-4096'];
+export function callerIntegrityLow({platform=process.platform,run=spawnSync}={}){
+ if(platform!=='win32')return false;
+ try{const r=run('whoami',['/groups','/fo','csv','/nh'],{encoding:'utf8',windowsHide:true,timeout:5000});return r.status===0&&LOW_INTEGRITY.some(sid=>String(r.stdout).includes('"'+sid+'"'));}catch{return false;}
+}
+export function withCallerIntegrity(result,isLow=callerIntegrityLow){
+ if(!result||result.ok!==false)return result;
+ const code=result.error?.code;
+ if(!CONNECTION_FAILURES.has(code)&&result.diagnostic_error!=='private_diagnostic_storage_unavailable')return result;
+ if(!isLow())return result;
+ const {recovery,...rest}=result;
+ return {...rest,error:{code:'caller_low_integrity',message:'This command runs at Low integrity, so Windows keeps it away from the desktop controller (this is the agent sandbox, not a broken install). Run the agent so its terminal commands are not sandboxed, then ask again. Nothing was sent to the desktop.',cause:code},next_action:'run_agent_unsandboxed',replay_allowed:false};
 }
 export async function recordedFailureReply(error){
  const result=failureReply(error);
@@ -105,9 +124,40 @@ export async function callerGateNonce(session,timeout,expectedPermissionMode,con
   }catch{return undefined;}
 }
 
-export async function request(session,command,args={},timeout=100000,expectedPermissionMode){
+// Another agent's task that is live and will end on its own. Anything else
+// (Stop, pause, recovery, unverified owner, update, build or policy mismatch,
+// an orphan) is not waited for: claim answers it at once as before.
+export function waitableTurn(state){
+  if(state?.ok!==true||state.owner!=='other'||state.recovered_task===true||state.client_build_mismatch||state.controller_ownership_lost)return false;
+  // A fresh reservation: another agent claimed and is about to run ready.
+  if(state.task_open===false)return state.state==='idle';
+  // A held task reports state idle until it sends input, then active.
+  return state.task_open===true&&['idle','active'].includes(state.state)&&['active','idle'].includes(state.task_liveness);
+}
+// Wait in this process for another agent's task to end, so a killed shell
+// leaves nothing queued. Polls status (no side effects) and returns when the
+// controller looks free or the budget is spent. The whole ready must fit
+// under the 100 s request deadline and common 120 s agent shell limits.
+export const TURN_WAIT_MS=45000;
+export async function awaitTurn(status,{budgetMs=TURN_WAIT_MS,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now(),pollMs=1000}={}){
+  const start=now();let state=await status();
+  while(waitableTurn(state)&&now()-start<budgetMs){await sleep(Math.min(pollMs,Math.max(0,budgetMs-(now()-start))));state=await status();}
+  return {waited_ms:Math.max(0,now()-start),still_owned:waitableTurn(state)};
+}
+
+export async function request(session,command,args={},timeout=100000,expectedPermissionMode,{turnWait=awaitTurn}={}){
   if(session.task_protocol===1&&command==='ready'&&!session.task_token){
-    const claim=await request(session,'claim',{},timeout,expectedPermissionMode);
+    const status=()=>request(session,'status',{},5000,expectedPermissionMode).catch(()=>null);
+    let waited=0,claim;
+    for(;;){
+      const turn=await turnWait(status,{budgetMs:Math.max(0,TURN_WAIT_MS-waited)});waited+=turn.waited_ms;
+      if(turn.still_owned)return {ok:false,error:{code:'task_owned',message:`Another agent's task is still running after waiting ${Math.round(waited/1000)} s. No input was sent. Run ready again to keep waiting your turn; do not end or stop the other task.`},waited_ms:waited,next_action:'wait_for_turn_then_ready'};
+      claim=await request(session,'claim',{},timeout,expectedPermissionMode);
+      // Lost a race to another claimer: keep waiting only while its task is live.
+      if(claim.ok||claim.error?.code!=='task_owned'||waited>=TURN_WAIT_MS||!waitableTurn(await status()))break;
+    }
+    if(!claim.ok&&waited>0)claim.waited_ms=waited;
+    if(claim.ok&&waited>0)session.turn_waited_ms=waited;
     if(!claim.ok)return claim;
     if(typeof claim.task_token!=='string'||claim.task_token.length!==64||!/^[a-f0-9]{64}$/.test(claim.task_token))throw Object.assign(Error('Task reservation did not return valid context; no desktop action was requested.'),{code:'task_claim_unconfirmed'});
     session.task_token=claim.task_token;
@@ -120,7 +170,7 @@ export async function request(session,command,args={},timeout=100000,expectedPer
     const socket=net.createConnection(session.pipe);
     socket.setEncoding('utf8');
     const transportFailure=(code,message)=>Object.assign(Error(message),{code,...(connected?{delivery_unknown:true,observe_before_continuing:true,cancellation_requested:true}:{})});
-    const done=(error,result)=>{if(settled)return;settled=true;clearTimeout(deadline);socket.destroy();if(error&&session.task_token)error.task_token=session.task_token;error?reject(error):resolve(command==='ready'&&session.task_token?{...result,task_token:session.task_token}:result);};
+    const done=(error,result)=>{if(settled)return;settled=true;clearTimeout(deadline);socket.destroy();if(error&&session.task_token)error.task_token=session.task_token;error?reject(error):resolve(command==='ready'&&session.task_token?{...result,task_token:session.task_token,...(session.turn_waited_ms?{waited_ms:session.turn_waited_ms}:{})}:result);};
     // Absolute deadline: partial bytes cannot keep a hung action alive forever.
     // Closing the connection requests server cancellation, not proof of cleanup.
     const deadline=setTimeout(()=>done(transportFailure('request_timeout','Desktop request timed out. Cancellation was requested; completion is unconfirmed. Inspect status and the actual app before continuing; do not replay the action.')),timeout);
@@ -169,8 +219,8 @@ async function printStartup(session,status,options,permissionMode){
   // Keep the follow-up outside service discovery retries. A lost reply may
   // mean that the application already launched.
   const result=await request(session,options.command,options.input,100000,permissionMode).catch(recordedFailureReply);
-  const {task_token,session_handle,task_started,update_notice}=ready;
-  printReply({ready:true,task_token,session_handle,task_started,update_notice,...result});
+  const {task_token,session_handle,task_started,update_notice,stop_hotkey}=ready;
+  printReply({ready:true,task_token,session_handle,task_started,update_notice,...(stop_hotkey?{stop_hotkey}:{}),...result});
   if(!result.ok)process.exitCode=1;
 }
 

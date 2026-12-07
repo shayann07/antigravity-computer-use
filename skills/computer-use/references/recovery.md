@@ -18,6 +18,6 @@
 - UI still transitioning: re-observe before deciding an input failed. Screenshot and accessibility provider updates may arrive at different times.
 - There is no Pause and no `computer_resume`: only Esc or Stop halt automation, and they end the task (next line).
 - Stop/Esc (`control_stopped`, `report_and_wait_for_human`): input halted and the task ended. There is no re-arm. Report and wait for the human; never retry immediately. When the human asks you to continue, `ready --session-handle H` starts a fresh task after the runtime verifies that inputs were released; apps approved earlier in the conversation stay approved. An unconfirmed Stop (`guardian_stop_unconfirmed`) is different: it is never cleared automatically and never replayed; follow `inspect_input_cleanup`.
-- Esc, Ctrl+Alt+F12 and Stop invalidate control independently. Ordinary task completion is `computer_end`, not emergency Stop.
+- Esc, Ctrl+Alt+F12 (or the fallback `stop_hotkey` that `ready` names) and Stop invalidate control independently. Ordinary task completion is `computer_end`, not emergency Stop.
 - Human mouse and keyboard input never pause automation. Only Esc or Stop halt it. If the human wants the computer, they press Esc.
 

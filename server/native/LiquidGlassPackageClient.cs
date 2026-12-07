@@ -45,6 +45,11 @@ namespace Axon {
             if(DateTime.UtcNow < retryAfter) return false;
             if(process != null) { try { process.Dispose(); } catch { } process = null; inFlight = null; }
             string helper = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "liquidglass", "LiquidGlass.Host.exe"));
+            // A host rebuilt from source after antivirus removed the shipped one
+            // runs from the data folder; the controller then names the
+            // release's helper folder. Only that exact file name is started.
+            string named = Environment.GetEnvironmentVariable("AGCU_LIQUIDGLASS_DIR");
+            if(!File.Exists(helper) && !String.IsNullOrEmpty(named) && Path.IsPathRooted(named)) helper = Path.GetFullPath(Path.Combine(named, "LiquidGlass.Host.exe"));
             if(!File.Exists(helper)) { retryAfter = DateTime.UtcNow.AddSeconds(5); return false; }
             var child = new Process { StartInfo = new ProcessStartInfo {
                 FileName = helper, Arguments = "--stdio", UseShellExecute = false,

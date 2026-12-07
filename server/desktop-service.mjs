@@ -25,7 +25,7 @@ export function compact(result,dir){
   if(value.metadata){value.metadata={...value.metadata};delete value.metadata.elements;delete value.metadata.image;}
   const stepHolders=[value.batch,value].filter(h=>h&&Array.isArray(h.completed)&&h.completed.some(step=>step?.image?.data));
   const burst=Array.isArray(result.images)&&result.images.some(image=>image?.data);
-  if(result.image?.data||stepHolders.length||burst){
+  if(result.image?.data||result.sheet?.data||stepHolders.length||burst){
    try {
     const folder=path.join(dir,'observations');fs.mkdirSync(folder,{recursive:true});
     const save=(name,image)=>{
@@ -34,6 +34,7 @@ export function compact(result,dir){
     };
     const stem=result.metadata?.observation_id||randomUUID();
     if(result.image?.data)value.image=save(stem,result.image);
+    if(result.sheet?.data)value.sheet={...save(stem+'-sheet',result.sheet),cells:result.sheet.cells,view_only:true};
     if(burst){const id=randomUUID();value.images=result.images.map((image,i)=>image?.data?{...save(`burst-${id}-${i}`,image),at_ms:image.at_ms}:image);}
     // images:"all" step pictures get their own files next to the final one (#53).
     for(const holder of stepHolders){
@@ -87,7 +88,13 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
   const shutdown=()=>{
     if(shutdownPending)return shutdownPending;
     shutdownPending=(async()=>{closing=true;
-    try{await runtime.close();if(coordinator?.held)await coordinator.release();while(pendingIncidents.size)await Promise.allSettled([...pendingIncidents]);}catch(error){closing=false;throw error;}
+    try{await runtime.close();
+    // A signal can arrive with a stopped task still open (the shutdown command
+    // refuses that case). Releasing shared ownership must then refuse, which
+    // left the service running after SIGTERM; keep the crash-equivalent
+    // recovery evidence instead and let the process exit.
+    if(coordinator?.held){let open=true;try{open=runtime.status().task_open!==false;}catch{}if(open)await coordinator.abandon();else await coordinator.release();}
+    while(pendingIncidents.size)await Promise.allSettled([...pendingIncidents]);}catch(error){closing=false;throw error;}
     clearInterval(expiry);
     for(const socket of sockets)socket.end();server.close();
     try{const saved=JSON.parse(fs.readFileSync(file));if(saved.pid===process.pid&&saved.secret===secret)fs.unlinkSync(file);}catch{}
@@ -205,7 +212,7 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
           queueIncident(name,reply);
           finished=true;socket.end(JSON.stringify(reply)+'\n');
         }finally{if(!control)busy=false;}
-      })().catch(async error=>{const human=['computer_status','computer_stop','computer_shutdown','computer_ready'].includes(ticket?.command)?null:await runtime.awaitHumanStopError?.(error).catch(()=>null);finished=true;const result={ok:false,...(safeWaitMetrics(error.wait_metrics)?{wait_metrics:safeWaitMetrics(error.wait_metrics)}:{}),...(error.delivery_unknown===true||error.code==='input_outcome_unknown'?{delivery_unknown:true,observe_before_continuing:true}:{}),...(error.repeated_failure===true?{repeated_failure:true}:{}),...(Number.isSafeInteger(error.recovery_attempts_remaining)?{recovery_attempts_remaining:error.recovery_attempts_remaining}:{}),error:{code:error.code||'refused',message:error.message,...(error.hint?{hint:error.hint}:{})}};if(human)Object.assign(result,human);Object.assign(result,recoveryAdvice(result,ticket?.command));queueIncident(ticket?.command,result);if(ticket)result.receipt=receipts.finish(ticket,result);socket.end(JSON.stringify(result)+'\n');});
+      })().catch(async error=>{const human=['computer_status','computer_stop','computer_shutdown','computer_ready'].includes(ticket?.command)?null:await runtime.awaitHumanStopError?.(error).catch(()=>null);finished=true;const result={ok:false,...(safeWaitMetrics(error.wait_metrics)?{wait_metrics:safeWaitMetrics(error.wait_metrics)}:{}),...(error.delivery_unknown===true||error.code==='input_outcome_unknown'?{delivery_unknown:true,observe_before_continuing:true}:{}),...(error.repeated_failure===true?{repeated_failure:true}:{}),...(Number.isSafeInteger(error.recovery_attempts_remaining)?{recovery_attempts_remaining:error.recovery_attempts_remaining}:{}),error:{code:error.code||'refused',message:error.message,...(error.hint?{hint:error.hint}:{})}};const burst=runtime.constructor?.stoppedBurstResult?.(error);if(burst)result.result=burst;if(human)Object.assign(result,human);Object.assign(result,recoveryAdvice(result,ticket?.command));queueIncident(ticket?.command,result);if(ticket)result.receipt=receipts.finish(ticket,result);socket.end(JSON.stringify(result)+'\n');});
     });
   });
   server.on('error',()=>shutdown().catch(()=>{}));
@@ -225,12 +232,14 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
     if(state.state==='paused')return;
     if(idlePolicy==='shutdown'){shutdown().catch(()=>{});return;}
     // A local sidecar may keep its private listener, never its control grants.
-    // Preserve a human Pause/Stop; this is not an automatic Resume/re-arm.
+    // Preserve a human Pause/Stop; this is not an automatic Resume.
     if(idleReleased||state.state==='stopped')return;
     idleReleased=true;busy=true;
     Promise.resolve().then(()=>runtime.finish({preserveTask:true})).catch(()=>runtime.stop()).catch(()=>{}).finally(()=>{busy=false;});
   },idleCheckMs);expiry.unref();
-  const onSignal=()=>shutdown().catch(()=>{});
+  // A failed shutdown is reported, never swallowed: the once-listener is spent,
+  // so a silent failure made the first SIGTERM look ignored.
+  const onSignal=()=>shutdown().catch(error=>{try{process.stderr.write(`Desktop service shutdown failed: ${error?.code||'error'}: ${error?.message||error}\n`);}catch{}});
   process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
   server.once('close',()=>{process.removeListener('SIGTERM',onSignal);process.removeListener('SIGINT',onSignal);});
   return {shutdown,server,file,ownership,status:()=>({...runtime.status(),listener_idle_policy:idlePolicy,controller_ownership_lost:ownershipLost})};

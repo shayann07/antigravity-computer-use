@@ -59,7 +59,7 @@ Required physical Mac acceptance on the exact candidate:
    remains over the former HUD location. The task must pause and completing
    the old dialog must not reactivate it or publish a usable permit.
 4. Press physical Esc during confirmation. Verify latched Stop, no queued
-   execution and cleanup across restart; only the human may re-arm.
+   execution and cleanup across restart; only the next `ready` starts a new task.
 5. Complete a second task, End, and verify invisible passive state. Record
    actual AX/foreground/covering-window failures rather than widening exemptions.
 

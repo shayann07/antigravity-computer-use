@@ -54,7 +54,7 @@ test('Mac guardian never clears an unconfirmed, companion, invalid or recovered-
   ['companion',f=>{fs.writeFileSync(f.latch,'stopped',{mode:0o600});fs.writeFileSync(f.latch+'.unconfirmed','unconfirmed:x',{mode:0o600});},'guardian_stop_unconfirmed',{}],
   ['invalid',f=>fs.writeFileSync(f.latch,'stopped-ish',{mode:0o600}),'stop_persistence_failed',{}],
   ['directory',f=>fs.mkdirSync(f.latch,{mode:0o700}),'stop_persistence_failed',{}],
-  ['recovered',f=>fs.writeFileSync(f.latch,'stopped',{mode:0o600}),'recovered_cleanup_unverified',{AGCU_REARM_LOCKED:'1'}],
+  ['recovered',f=>fs.writeFileSync(f.latch,'stopped',{mode:0o600}),'recovered_cleanup_unverified',{AGCU_RECOVERY_LOCKED:'1'}],
  ]){
   const files=await privateDirectory(name);setup(files);
   const g=await start(files,extra);

@@ -1,5 +1,5 @@
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
-import {ensureHost,SOURCES} from '../server/build.mjs';
+import {ensureHost,SOURCES,HOST_SOURCE_FOLDER} from '../server/build.mjs';
 import {createHash} from 'node:crypto';
 import {ensureStorageGuard} from '../server/storage.mjs';
 import {nativePlatform} from '../server/platform.mjs';
@@ -18,6 +18,10 @@ const host=ensureHost();fs.mkdirSync(path.join(out,'bin'),{recursive:true});
 if(process.platform==='darwin')fs.cpSync(path.resolve(host.exe,'../../..'),path.join(out,'bin','AxonHost.app'),{recursive:true});
 else fs.copyFileSync(host.exe,path.join(out,'bin',platform.host));
 fs.copyFileSync(ensureStorageGuard(),path.join(out,'bin',platform.storage));
+// Windows ships the host's C# source too, sealed in the manifest like every
+// other file. If antivirus removes the prebuilt AxonHost.exe, the installer and
+// the runtime rebuild it from this source with the system's own compiler.
+if(process.platform==='win32'){fs.mkdirSync(path.join(out,HOST_SOURCE_FOLDER),{recursive:true});for(const file of SOURCES)fs.copyFileSync(file,path.join(out,HOST_SOURCE_FOLDER,path.basename(file)));}
 fs.copyFileSync(process.execPath,path.join(out,platform.node));
 const modules=['index.mjs','desktop-service.mjs','task-ownership.mjs','task-coordinator.mjs','service-lease.mjs','desktop-tools.mjs','receipts.mjs','incidents.mjs','update-core.mjs','storage.mjs','deployment.mjs','mcp.mjs','runtime.mjs','guardian.mjs','driver.mjs','build.mjs','sessions.mjs','policy.mjs','conversation-approvals.mjs','render.mjs','upstream-utils.mjs','version.mjs','platform.mjs','macos-build.mjs','control-contract.json'];
 fs.mkdirSync(path.join(out,'server'),{recursive:true});for(const f of modules)fs.copyFileSync(path.join(root,'server',f),path.join(out,'server',f));

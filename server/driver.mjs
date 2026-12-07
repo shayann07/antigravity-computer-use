@@ -10,7 +10,7 @@ import {verifyNativeContract} from './platform.mjs';
 
 // A lost response after submitting any of these operations cannot establish
 // whether the target changed, even if the operation uses accessibility APIs.
-const EFFECTFUL = new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','close_window','paste','paste_files','clipboard','open','file_dialog','launch']);
+const EFFECTFUL = new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog','launch']);
 const unknownOutcome = () => new HostError('input_outcome_unknown',
   'The native worker did not confirm the operation; its effect is unknown.',
   'Inspect the target before continuing. Do not repeat the operation automatically.');
@@ -155,6 +155,8 @@ export class Driver {
     } else {
       const e = msg.error || {};
       const error=new HostError(e.code || 'host_error', e.message || 'Unknown host error', e.hint);
+      // A Stop that cut a timed burst short reports what was already held.
+      if(e.details&&typeof e.details==='object'&&!Array.isArray(e.details))error.details=e.details;
       // Cleanup failure and uncertain action delivery can both be true. Keep
       // the cleanup error so the controller remains stopped, and carry the
       // delivery uncertainty separately to prevent an automatic replay.
@@ -193,7 +195,7 @@ export class Driver {
 
       // file_dialog can type a path/chord. A failure or hard worker exit during
       // it needs the same independent held-input recovery as ordinary typing.
-      const input = ['move','click','type','set_value','key','scroll','drag','paste','paste_files','focus','fit_window','resize_window','file_dialog'].includes(op);
+      const input = ['move','click','type','set_value','key','scroll','drag','paste','paste_files','focus','fit_window','resize_window','window_state','file_dialog'].includes(op);
       if (input) this.inputMayBeHeld = true;
       this.pending.set(id, { resolve, reject, timer, input, effectful });
 

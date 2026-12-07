@@ -1,6 +1,6 @@
 // Recovery guidance, bounded evidence inspection and monotonic Stop persistence.
-// These helpers never replay input, clear Stop or perform human re-arm.
-import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
+// These helpers never replay input or clear Stop.
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
 import {writeAtomicText} from './atomic-json.mjs';
 
 // Stop is monotonic until trusted local recovery: an ordinary Stop never
@@ -76,7 +76,7 @@ export function persistStopLatch(file,{unconfirmed=false,nonce,io=fs}={}){
  return saved;
 }
 // Internal settlement after a validated current-process receipt and independent
-// driver cleanup. The primary Stop remains; this never re-arms control.
+// driver cleanup. The primary Stop remains; this never restores control.
 export function settleFreshStopLatch(file,nonce,rootIdentity,{io=fs}={}){
  if(!path.isAbsolute(file)||typeof nonce!=='string'||nonce.length!==32||!/^[a-f0-9]{32}$/.test(nonce))throw Error('Invalid Stop settlement');
  const directory=path.dirname(file),pendingFile=file+'.unconfirmed',value='unconfirmed:'+nonce;
@@ -130,17 +130,24 @@ export function currentStopNonce(file,guard){
  return null;
 }
 // Requires native old-actor/ledger verification again at this boundary. It
-// settles only uncertainty, retaining ordinary Stop for local human re-arm.
-export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds}={}){
+// settles only uncertainty, retaining an ordinary Stop that the next ready clears after cleanup proof.
+export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,allowActive=false}={}){
  const directory=path.dirname(file);
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,fs));
  if(!context||context.schema!==1||context.guard!==record?.guard||!guardName.test(context.guard)||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  if(typeof context.nonce!=='string'||!/^[a-f0-9]{32}$/.test(context.nonce))throw Error('Invalid prior Stop nonce');
  const pending=stopRecord(file+'.unconfirmed',fs),primary=stopRecord(file,fs);
  if(pending?.value!=='unconfirmed:'+context.nonce||primary&&primary.value!=='stopped'&&primary.value!==pending.value)throw Error('Stop episode changed');
- const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
+ const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe,allowActive})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
  if(!verify())throw Error('Prior actors or ledger remain unverified');
  return context.nonce;
+}
+// The guard an unconfirmed Stop names, when it is a well-formed context for a
+// guard other than the given one (an earlier controller's orphan Stop), else null.
+export function otherStopGuard(file,guard,{io=fs}={}){
+ try{const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
+  if(context?.schema===1&&guardName.test(context.guard??'')&&context.guard!==guard&&Object.keys(context).sort().join(',')==='guard,nonce,schema')return context.guard;}catch{}
+ return null;
 }
 export function settlePriorStop(file,record,options){
  const root=fs.lstatSync(path.dirname(file),{bigint:true});
@@ -173,7 +180,7 @@ export function readRecoveryFile(file,limit,io=fs){
 // is accepted only when every actor the old task recorded is gone and the
 // ledger is a plain, single-link, readable file holding the empty ledger, which
 // is the evidence the Windows guardian relies on (no held input, all workers
-// exited). Settling still only writes an ordinary "stopped" for a human re-arm;
+// exited). Settling still only writes an ordinary "stopped", which the next ready clears after cleanup proof;
 // it never resumes the old task or lets a queued action run.
 //
 // "Gone" for an actor with a recorded start time: no process at that pid, or a
@@ -283,7 +290,39 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
  return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
 }
-export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs}={}){
+// Windows: a Stop that arrived after its controller had already ended (for
+// example an Esc after an idle release) stays unconfirmed because no guardian
+// was left to acknowledge it. It settles only when the guard it names is
+// stopped or idle, its ledger is exactly empty, and its process, watchdog and
+// workers are all gone. Nothing is injected.
+// Windows reuses process ids, so after a restart a recorded id can belong to an
+// unrelated process. An actor whose recorded start (UTC .NET ticks) or whose
+// record file predates this boot by more than a minute cannot still be running.
+// Fast Startup keeps the old boot time, which only makes this check stricter.
+// It trusts the wall clock: a large clock correction after boot could make a
+// live actor look older than this boot.
+const TICKS_AT_UNIX_EPOCH=621355968000000000n,BOOT_MARGIN_MS=60000;
+export function bootTimeMs(){return Date.now()-os.uptime()*1000;}
+function startedBeforeBoot(ticks,boot){try{const ms=Number((BigInt(ticks)-TICKS_AT_UNIX_EPOCH)/10000n);return Number.isFinite(boot)&&ms>0&&ms<boot-BOOT_MARGIN_MS;}catch{return false;}}
+function writtenBeforeBoot(file,boot,io){try{const m=io.lstatSync(file).mtimeMs;return Number.isFinite(boot)&&Number.isFinite(m)&&m>0&&m<boot-BOOT_MARGIN_MS;}catch{return false;}}
+export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,io=fs,boot=bootTimeMs()}={}){
+ if(platform!=='win32')throw Error('Orphan Stop settlement here is Windows only');
+ const directory=path.dirname(file),root=io.lstatSync(directory,{bigint:true});
+ const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
+ if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
+ const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+ const guard=path.join(directory,context.guard),parent=Number(/^guard-(\d+)-/.exec(context.guard)[1]);
+ const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
+ const actorsGone=()=>(gone(parent)||writtenBeforeBoot(guard,boot,io))&&priorUndispatchedActorsGone(directory,record,{probe,io,boot});
+ if(!actorsGone())throw Error('Prior actors remain');
+ const fields=readRecoveryFile(guard,4096,io).split('|');
+ if(fields.length<4||!['idle','stopped'].includes(fields[0]))throw Error('Prior guard was not idle or stopped');
+ // Windows InputLedger.Save writes exactly zero bytes for an empty ledger.
+ if(readRecoveryFile(guard+'.inputs',65536,io)!=='')throw Error('Prior ledger is not empty');
+ if(!actorsGone())throw Error('Prior actors remain');
+ return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
+}
+export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs,allowActive=false}={}){
  if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
  const read=(file,limit)=>readRecoveryFile(file,limit,io);
  const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
@@ -291,11 +330,35 @@ export function priorWindowsCleanupVerified(directory,record,{platform=process.p
   const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
   const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(read(guard+'.watchdog',128));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
   const pids=[parent,...record.children,Number(watchdog[1])];if(!pids.every(gone))return false;
-  const fields=read(guard,4096).split('|');if(fields.length<4||!['idle','stopped'].includes(fields[0]))return false;
+  const fields=read(guard,4096).split('|');if(fields.length<4||!(['idle','stopped'].includes(fields[0])||allowActive&&fields[0]==='active'))return false;
   // Windows InputLedger.Save writes exactly zero bytes for an empty ledger.
   if(read(guard+'.inputs',65536)!=='')return false;
   return pids.every(gone);
  }catch{return false;}
+}
+// A guardian that died mid-action leaves its state 'active'. Read-only: every
+// actor it recorded (service, children, watchdog, listed workers) must be gone.
+// Settlement additionally needs settlePriorWindowsCrash to replay the ledger.
+export function priorWindowsCrashActorsGone(directory,record,{platform=process.platform,probe=process.kill,io=fs}={}){
+ if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
+ const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+ try{
+  const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
+  const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
+  if(![parent,...record.children,Number(watchdog[1])].every(gone))return false;
+  const fields=readRecoveryFile(guard,4096,io).split('|');if(fields.length<4||!['idle','stopped','active'].includes(fields[0]))return false;
+  readRecoveryFile(guard+'.inputs',65536,io);
+  return priorUndispatchedActorsGone(directory,record,{probe,io});
+ }catch{return false;}
+}
+// Settles a crashed Windows guardian without injecting input: every actor is
+// gone, the old ledger is already exactly empty, and the cursor restore
+// (release) succeeds; then the full proof runs again.
+export function settlePriorWindowsCrash(directory,record,{release,platform=process.platform,probe=process.kill,io=fs}={}){
+ if(!priorWindowsCrashActorsGone(directory,record,{platform,probe,io}))return false;
+ try{if(readRecoveryFile(path.join(directory,record.guard)+'.inputs',65536,io)!=='')return false;}catch{return false;}
+ if(typeof release!=='function'||release(path.join(directory,record.guard))!==true)return false;
+ return priorWindowsCleanupVerified(directory,record,{platform,probe,io,allowActive:true});
 }
 export function priorMacCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
  if(platform!=='darwin'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!guardName.test(record.guard))return false;
@@ -327,12 +390,13 @@ export function priorUndispatchedCleanupVerified(directory,record,{platform=proc
 // workers before recordDispatch() records any identity. Settling Stop for an
 // undispatched task additionally requires every actor named by the old guard's
 // markers to be gone. A marker that exists but cannot be read fails closed.
-export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,io=fs}={}){
+// boot is opt-in (0 = unknown): only orphan Stop settlement passes it.
+export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,io=fs,boot=0}={}){
  const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  try{
   const guard=path.join(directory,record.guard),missing=file=>{try{io.lstatSync(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}};
-  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|[1-9][0-9]{0,19}(?:\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!gone(Number(m[1])))return false;}
-  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):[1-9][0-9]{0,19}$/.exec(line);if(!m||!gone(Number(m[1])))return false;}
+  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})(\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!(gone(Number(m[1]))||!m[3]&&startedBeforeBoot(m[2],boot)))return false;}
+  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):([1-9][0-9]{0,19})$/.exec(line);if(!m||!(gone(Number(m[1]))||startedBeforeBoot(m[2],boot)))return false;}
   return true;
  }catch{return false;}
 }
@@ -345,18 +409,20 @@ export function recoveryAdvice(result,operation){
   ...(Number.isSafeInteger(result.recovery_attempts_remaining)?{recovery_attempts_remaining:result.recovery_attempts_remaining}:{})
  };
  // A human stop outranks every other reading of the failure it caused.
+ if(code==='caller_low_integrity')return {...extra,next_action:'run_agent_unsandboxed',replay_allowed:false};
  if(result.stopped_by_human===true)return {...extra,next_action:'report_and_wait_for_human',replay_allowed:false};
  if(['input_cleanup_failed','guardian_end_unconfirmed','guardian_stop_unconfirmed','stop_cleanup_unverified'].includes(code))return {...extra,next_action:'inspect_input_cleanup',replay_allowed:false};
  if(result.delivery_unknown===true||result.input_completed===true&&code||code==='input_outcome_unknown')return {...extra,next_action:'inspect_effect_without_replay',replay_allowed:false};
  if(['wait_failure_observed','wait_observation_incomplete','wait_observation_timeout','wait_condition_timeout','wait_change_timeout','op_timeout','capture_preparation_timeout'].includes(code))return {...extra,next_action:'inspect_effect_without_replay',replay_allowed:false};
  if(code==='wait_label_not_observed'&&typeof result.metadata?.observation_id==='string')return {...extra,next_action:'use_returned_frame',replay_allowed:false};
  if(['stale_observation','element_stale','window_moved','no_image','control_changed','focus_changed','wait_label_not_observed','window_not_responding'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
- if(['window_minimized','window_hidden','window_capture_unavailable'].includes(code))return {...extra,next_action:result.repeated_failure===true?'await_human_window_recovery':'focus_target_then_observe',replay_allowed:false};
+ if(['window_minimized','window_hidden','window_capture_unavailable'].includes(code))return {...extra,next_action:result.repeated_failure===true&&result.recovery_attempts_remaining!==1?'await_human_window_recovery':'focus_target_then_observe',replay_allowed:false};
  if(code==='other_desktop')return {...extra,next_action:'await_human_space_switch',replay_allowed:false};
  if(code==='window_fullscreen')return {...extra,next_action:'await_human_fullscreen_exit',replay_allowed:false};
  if(['identity_changed','window_not_found','ambiguous_selector'].includes(code))return {...extra,next_action:'discover_apps_then_observe',replay_allowed:false};
  if(['mac_permissions_required','accessibility_denied'].includes(code))return {...extra,next_action:'await_human_permission_grant',replay_allowed:false};
- if(code==='desktop_context_unavailable')return {...extra,next_action:'human_start_on_visible_desktop',replay_allowed:false};
+ if(code==='desktop_context_unavailable'||code==='input_monitoring_unavailable')return {...extra,next_action:'human_start_on_visible_desktop',replay_allowed:false};
+ if(code==='stop_hotkey_unavailable')return {...extra,next_action:'human_free_stop_hotkey',replay_allowed:false};
  if(code==='input_lease_held')return {...extra,next_action:'human_close_other_copy',replay_allowed:false};
  if(code==='version_mismatch')return {...extra,next_action:'resolve_version_mismatch',replay_allowed:false};
  if(code==='recovered_task_requires_end')return {...extra,next_action:'inspect_recovered_task',replay_allowed:false};
@@ -375,6 +441,7 @@ export function recoveryAdvice(result,operation){
  if(code==='control_inactive')return {...extra,next_action:'inspect_status_then_human_controls',replay_allowed:false};
  // Ordinary refusals raised before the input they guard. Any reply where input
  // already ran returned inspect_effect_without_replay above.
+ if(['window_not_maximizable','window_not_resizable'].includes(code))return {...extra,next_action:'keep_window_size',replay_allowed:false};
  if(code==='obscured')return {...extra,next_action:'observe_and_retarget',replay_allowed:false};
  if(['bad_points','points_unsupported'].includes(code))return {...extra,next_action:'fix_drag_points',replay_allowed:false};
  if(code==='invalid_application')return {...extra,next_action:'fix_app_path',replay_allowed:false};
@@ -397,5 +464,5 @@ export function recoveryAdvice(result,operation){
  if(['index_out_of_range','bad_observed_target','invalid_observation'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
  return {...extra,next_action:'inspect_diagnostics',replay_allowed:false};
 }
-const FIXABLE_CODES=new Set('bad_arguments bad_point bad_selector bad_text bad_wait bad_files bad_path invalid_steps no_steps too_many_steps text_limit not_text file_too_large is_directory no_app no_target no_window unsupported_action unknown_command invalid_feedback'.split(' '));
+const FIXABLE_CODES=new Set('bad_arguments bad_keys bad_point bad_selector bad_text bad_wait bad_files bad_path invalid_steps no_steps too_many_steps text_limit not_text file_too_large is_directory no_app no_target no_window unsupported_action unknown_command invalid_feedback'.split(' '));
 const POLICY_BLOCK_CODES=new Set('protected_app app_blocked open_blocked key_blocked self_window blocked_on_screen app_tier_read app_tier_click'.split(' '));

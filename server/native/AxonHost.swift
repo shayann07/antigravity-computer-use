@@ -23,6 +23,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 // Marks every event Axon posts. Real hardware input carries 0 here, so the
 // presence tracker can tell the user apart from Axon - the macOS counterpart of
@@ -46,8 +47,11 @@ struct AxonError: Error {
     let code: String
     let message: String
     let hint: String?
-    init(_ code: String, _ message: String, _ hint: String? = nil) {
-        self.code = code; self.message = message; self.hint = hint
+    // What an operation cut short by a Stop had already done, when that is
+    // known for certain (a timed burst's segments and held time).
+    let details: [String: Any]?
+    init(_ code: String, _ message: String, _ hint: String? = nil, details: [String: Any]? = nil) {
+        self.code = code; self.message = message; self.hint = hint; self.details = details
     }
 }
 
@@ -251,6 +255,18 @@ func axAlive(_ el: AXUIElement) -> Bool {
     return axAttr(el, kAXRoleAttribute as String) != nil
 }
 
+// Whether a window is proven gone. An app busy opening another window (Cmd+N)
+// can fail the read with "cannot complete" or a timeout for a moment; retiring
+// the handle then made a window that still existed refuse every later call.
+// Only an invalid element (or a dead app) is proof the window is gone.
+func axWindowGone(_ el: AXUIElement, pid: pid_t) -> Bool {
+    var value: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &value)
+    if err == .success { return false }
+    if err == .invalidUIElement { return true }
+    return kill(pid, 0) != 0 && errno == ESRCH
+}
+
 // The element under a screen point, for point clicks and describe.
 // The name a snapshot lists for an element. A pixel click's approval label
 // uses the same rule (MacFence.preview), so a target is named the same way.
@@ -322,7 +338,7 @@ final class WindowRegistry {
     func lookup(_ h: Int) -> (AXUIElement, pid_t)? {
         lock.lock(); defer { lock.unlock() }
         guard let e = entries[h] else { return nil }
-        if !axAlive(e.el) {
+        if axWindowGone(e.el, pid: e.pid) {
             entries.removeValue(forKey: h)
             retired.insert(h)
             return nil
@@ -337,7 +353,7 @@ final class WindowRegistry {
 
     func prune() {
         lock.lock(); defer { lock.unlock() }
-        for (h, e) in entries where !axAlive(e.el) {
+        for (h, e) in entries where axWindowGone(e.el, pid: e.pid) {
             entries.removeValue(forKey: h)
             retired.insert(h)
         }
@@ -347,7 +363,7 @@ final class WindowRegistry {
         lock.lock(); defer { lock.unlock() }
         var result: [(handle: Int, el: AXUIElement, pid: pid_t)] = []
         for (h, e) in entries {
-            if axAlive(e.el) {
+            if !axWindowGone(e.el, pid: e.pid) {
                 result.append((h, e.el, e.pid))
             } else {
                 entries.removeValue(forKey: h)
@@ -468,7 +484,8 @@ func requireTrust() throws {
     if !trusted() {
         throw AxonError("accessibility_denied",
                         "Axon does not have Accessibility permission.",
-                        "Grant it in System Settings > Privacy & Security > Accessibility for the terminal or app running Claude Code, then restart it.")
+                        macGrantsAreSettingsOnly ? macSettingsOnlySteps + " Then restart the agent."
+                            : "Grant it in System Settings > Privacy & Security > Accessibility for the terminal or app running Claude Code, then restart it.")
     }
 }
 
@@ -1123,12 +1140,181 @@ let keyCodes: [String: CGKeyCode] = [
     "\\": 42, "backslash": 42, "`": 50, "grave": 50,
 ]
 
+// A timed key burst ("w:1200,w+a:800,none:200"), mirroring KeyBurstPolicy:
+// the same shape and limits. Esc stops the skill, and modifiers (and Caps
+// Lock) are refused because a held modifier would turn every other key into
+// a shortcut the sensitive-key check never saw as a chord.
+struct MacBurstSegment { let keys: [CGKeyCode]; let ms: Int }
+let macBurstRefused: Set<String> = ["esc", "escape", "cmd", "command", "meta", "win", "ctrl", "control", "alt", "option", "shift", "fn", "capslock"]
+func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
+    let s = spec.replacingOccurrences(of: " ", with: "").lowercased()
+    func bad(_ message: String) -> AxonError { AxonError("bad_keys", message, "Fix the burst and send it again; nothing was pressed.") }
+    guard s.range(of: "^[a-z0-9+]+:[0-9]{1,4}(,[a-z0-9+]+:[0-9]{1,4})*$", options: .regularExpression) != nil else {
+        throw bad("A timed burst looks like \"w:1200,w+a:800,none:200\": keys, colon, milliseconds, separated by commas. No input was sent.")
+    }
+    var segments: [MacBurstSegment] = [], total = 0
+    for segment in s.split(separator: ",").map(String.init) {
+        let pieces = segment.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard pieces.count == 2, let ms = Int(pieces[1]) else { throw bad("Burst segment \"\(segment)\" is not keys:milliseconds. No input was sent.") }
+        var keys: [CGKeyCode] = []
+        if pieces[0] != "none" {
+            for part in pieces[0].split(separator: "+", omittingEmptySubsequences: false).map(String.init) {
+                if part.isEmpty { throw bad("Empty key in burst segment \"\(segment)\". No input was sent.") }
+                if macBurstRefused.contains(part) { throw bad("Esc, Caps Lock and the Cmd, Ctrl, Option, Shift and Fn modifiers cannot be held in a burst on macOS. No input was sent.") }
+                guard let code = keyCodes[part] else { throw bad("Unrecognised key \"\(part)\" in burst segment \"\(segment)\". No input was sent.") }
+                if !keys.contains(code) { keys.append(code) }
+            }
+        }
+        segments.append(MacBurstSegment(keys: keys, ms: ms)); total += ms
+    }
+    guard segments.count <= 32, total <= 15000 else {
+        throw bad("A burst allows at most 32 segments and 15000 ms in total. No input was sent.")
+    }
+    return segments
+}
+
+// Takes evenly spaced pictures of the window on a second thread while a burst
+// holds its keys, so the burst's own timing loop is never delayed by a
+// capture. The capture filter is resolved before the burst starts, so this
+// thread never touches accessibility. Mirrors BurstRecorder.
+final class MacBurstRecorder {
+    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int
+    private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
+    private var frames: [(CGImage, String)] = [], stopping = false
+    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int) {
+        self.filter = filter; self.rect = rect; self.count = max(1, min(8, count)); self.totalMs = totalMs; self.width = width
+    }
+    private var isStopping: Bool { lock.lock(); defer { lock.unlock() }; return stopping }
+    func start(_ started: UInt64) {
+        let thread = Thread { [self] in
+            defer { finished.signal() }
+            for i in 0..<count {
+                // Evenly spaced; the last one just before the keys are released.
+                let due = i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
+                while !isStopping && Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) < due { Thread.sleep(forTimeInterval: 0.005) }
+                if isStopping { return }
+                let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
+                guard let image = macCaptureFiltered(filter, rect: rect, pixelWidth: width, timeout: 1) else { continue }
+                lock.lock(); frames.append((image, "t=\(at) ms")); lock.unlock()
+            }
+        }
+        thread.start()
+    }
+    func stop() -> [(CGImage, String)] {
+        lock.lock(); stopping = true; lock.unlock()
+        _ = finished.wait(timeout: .now() + 2)
+        lock.lock(); defer { lock.unlock() }; return frames
+    }
+}
+
+// Holds the keys for each segment in turn. Every held key is recorded in the
+// input ledger before it is pressed and released on every exit: at the end,
+// on Stop, on expiry and when the app loses the foreground.
+func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any]) throws -> [String: Any] {
+    var res = initial
+    let src = CGEventSource(stateID: .hidSystemState)
+    let total = segments.reduce(0) { $0 + $1.ms }
+    let frameCount = max(0, min(8, int(a["frames"], 0)))
+    var recorder: MacBurstRecorder?
+    if frameCount > 0 {
+        do {
+            let target = try macCaptureTarget(a)
+            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))))
+        } catch let error as AxonError { res["sheet_error"] = error.message }
+    }
+    // Between key events only the cheap Stop and control-state checks run;
+    // every key event itself still passes the full fence in post().
+    func stillAllowed() throws {
+        if MacFence.latchBlocks(MacFence.latch) {
+            throw AxonError("control_stopped", "The human stopped this task. Held keys were released. Report and wait for the human.")
+        }
+        let state = try MacFence.read()
+        guard state.state == "active", state.token == str(MacFence.current["__session"]), state.until > MacFenceState.now else {
+            throw AxonError("control_stopped", "Control is paused, stopped or expired. Held keys were released; ask the human before continuing.")
+        }
+    }
+    let started = DispatchTime.now().uptimeNanoseconds
+    func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
+    var down: [CGKeyCode] = [], done = 0, scheduled = 0, misses = 0, focusLost = false, finished = false
+    var failure: Error?
+    recorder?.start(started)
+    do {
+        for segment in segments {
+            for key in down.filter({ !segment.keys.contains($0) }) {
+                down.removeAll { $0 == key }
+                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false))
+            }
+            for key in segment.keys where !down.contains(key) {
+                // Tracked before sending, so a failed send is still released below.
+                down.append(key)
+                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true))
+            }
+            // Ends are scheduled from the burst's start, so a slow key send at
+            // one boundary does not push every later segment back.
+            scheduled += segment.ms
+            while elapsed() < scheduled {
+                try stillAllowed()
+                // The front app can read as another for an instant while macOS
+                // switches; two misses in a row is a real change.
+                if macFrontmostPid() != pid { misses += 1; if misses >= 2 { focusLost = true; break } } else { misses = 0 }
+                Thread.sleep(forTimeInterval: Double(max(1, min(15, scheduled - elapsed()))) / 1000)
+            }
+            if focusLost { break }
+            done += 1
+        }
+        finished = true
+    } catch let error as AxonError where error.code == "focus_changed" {
+        // The fence refuses a key event once the app has lost the foreground,
+        // before that event is sent. Losing focus between two waits is the same
+        // interruption as losing it during one: a partial result, not an
+        // unknown outcome.
+        focusLost = true; finished = true
+    } catch { failure = error }
+    // post() goes through the fence, which refuses after a Stop; whatever it
+    // cannot release is released from the input ledger, which skips the fence
+    // by design: a Stop must never leave a key down.
+    var released = true
+    for key in down.reversed() {
+        do { try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false)) } catch { released = false }
+    }
+    if !released || failure != nil { released = MacInputLedger.recover() }
+    let shots = recorder?.stop() ?? []
+    if !released { MacFence.emergency("input_cleanup_failed") }
+    // A Stop between key events leaves a known partial burst once every key is
+    // released: report it with the fields a finished burst carries.
+    if released, let stop = failure as? AxonError, stop.code == "control_stopped" {
+        throw AxonError(stop.code, stop.message, stop.hint, details: ["sent": spec, "segments": segments.count, "segments_completed": done,
+                                                                      "held_ms": elapsed(), "interrupted": "stopped", "keys_released": true])
+    }
+    if let failure = failure { throw failure }
+    if !released { throw AxonError("input_cleanup_failed", "Held keys could not be confirmed released; inspect before continuing.") }
+    if finished && !shots.isEmpty {
+        do { res["sheet"] = try macComposeImages(shots, quality: 70) }
+        catch let error as AxonError { res["sheet_error"] = error.message }
+    }
+    res["sent"] = spec
+    res["segments"] = segments.count
+    res["segments_completed"] = done
+    res["held_ms"] = elapsed()
+    // Keys were sent before focus left, so this is a partial result, not a
+    // refusal: the agent observes and decides, it never replays the burst.
+    if focusLost { res["interrupted"] = "focus_lost"; res["keys_released"] = true }
+    return res
+}
+
 func opKey(_ a: [String: Any]) throws -> [String: Any] {
+    let chord = (str(a["keys"]) ?? "").lowercased()
+    if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
+    // A burst is parsed and refused before anything is focused or pressed.
+    var burst: [MacBurstSegment]? = nil
+    if chord.contains(":") {
+        if a["index"] != nil { throw AxonError("bad_keys", "A timed burst goes to the focused window; drop index.", nil) }
+        if a["hwnd"] == nil && a["title"] == nil { throw AxonError("bad_keys", "A timed burst needs the target window.", nil) }
+        burst = try macParseKeyBurst(chord)
+    }
     try macBringToFront(a)
     try macEnsureTyping(a)
     var res: [String: Any] = [:]
-    let chord = (str(a["keys"]) ?? "").lowercased()
-    if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
 
     // Keys go wherever the keyboard focus is. When a window is named, its app
     // has to be in front - or be brought forward, in the modes that allow it.
@@ -1151,6 +1337,10 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     let waited = try guardDisturb(a)
     if waited > 0 { res["waited_for_user_ms"] = waited }
     try checkStop()
+    if let burst = burst {
+        let (_, pid, _, _) = try resolveWindow(a)
+        return try macRunKeyBurst(a, pid: pid, segments: burst, spec: chord.replacingOccurrences(of: " ", with: ""), into: res)
+    }
 
     var parts = chord.split(separator: "+").map { String($0) }
     guard let last = parts.popLast(), let code = keyCodes[last] else {
@@ -1174,10 +1364,26 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     }
     if let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
         up.flags = flags
-        try post(up)
+        try postRelease(up)
     }
     res["sent"] = chord
     return res
+}
+
+// Ends a chord whose key-down has already landed. A release is cleanup, not new
+// input: Cmd+N or Cmd+W can move focus to another window before the key-up, and
+// the focus fence in post() would turn a delivered chord into an unknown
+// outcome. Ledger recovery posts the same release with no fence; this does it
+// in order and keeps the ledger exact.
+func postRelease(_ e: CGEvent?) throws {
+    guard let event = markedEvent(e), event.type == .keyUp else { throw AxonError("event_creation_failed", "Cannot construct native input.") }
+    guard CGPreflightPostEventAccess() else {
+        throw AxonError("mac_permissions_required", "Native input permission was revoked. No further input was sent.")
+    }
+    try MacInputLedger.withLock {
+        event.post(tap: .cghidEventTap)
+        try MacInputLedger.record(event, before: false)
+    }
 }
 
 func opScroll(_ a: [String: Any]) throws -> [String: Any] {
@@ -1457,6 +1663,8 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
         guard let point = pair(a["point"]) else { throw AxonError("bad_point", "Move needs an observed point.") }
         return ["motion": try macMoveCursor(CGPoint(x: point[0], y: point[1]), a), "clicked": false]
     case "fit_window": return try macFitWindow(a)
+    case "window_state": return try macWindowState(a)
+    case "resize_window": return try macResizeWindow(a)
     case "paste": return try macPaste(a)
     case "file_dialog": return try macFileDialog(a)
     case "open": return try macOpen(a)
@@ -1475,6 +1683,8 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     case "close_window": try MacFence.dispatched(); return try opCloseWindow(a)
     case "wait_for": return try opWaitFor(a)
     case "screenshot": return try opScreenshot(a)
+    case "luma": return try macLuma(a)
+    case "compose_sheet": return try macComposeSheet(a)
     case "clipboard": return try opClipboard(a)
     case "describe": return try opDescribe(a)
     case "busy": return try opBusy(a)
@@ -1514,8 +1724,12 @@ func readLoop() {
         } catch let e as AxonError {
             let cleaned = MacInputLedger.recover()
             if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : e.code, "message": e.message]
+            // Details are only attached when the partial outcome is known, so
+            // they keep their own code instead of an unknown outcome.
+            let known = cleaned && e.details != nil
+            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": e.message]
             if let h = e.hint { err["hint"] = h }
+            if known, let d = e.details { err["details"] = d }
             emit(["id": reqId, "ok": false, "error": err])
         } catch {
             let cleaned = MacInputLedger.recover()

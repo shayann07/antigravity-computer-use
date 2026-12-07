@@ -27,6 +27,20 @@ test('a call cut short by Esc reports the human stop, not a crash',()=>{
   assert.equal(stopped('hotkey').humanStopError({code:'input_outcome_unknown'}).error.code,'control_stopped');
 });
 
+// Esc during a timed burst used to come back with no held time or segment
+// counts, unlike a burst that finishes or loses focus. The host now attaches
+// them once every key is released, and the stop reply carries them.
+test('a burst cut short by Esc reports held_ms and segment counts like a finished burst',()=>{
+  const details={sent:'j:5000,j:5000',segments:2,segments_completed:0,held_ms:2210,interrupted:'stopped',keys_released:true};
+  const human=stopped('escape').humanStopError({code:'control_stopped',details});
+  assert.equal(human.error.code,'control_stopped');
+  assert.deepEqual(human.result,{sent:'j:5000,j:5000',segments:2,segments_completed:0,held_ms:2210,interrupted:'stopped',keys_released:true});
+  assert.equal(human.error.interrupted,undefined,'a known partial burst is not an unknown outcome');
+  // Without host details nothing is invented.
+  assert.equal(stopped('escape').humanStopError({code:'host_exited'}).result,undefined);
+  assert.equal(Runtime.stoppedBurstResult({details:{segments_completed:'1',held_ms:5}}),null);
+});
+
 test('only a stop a person caused is reported as a human stop',()=>{
   assert.equal(stopped('requested_stop').humanStopError({code:'host_exited'}),null,'an agent-sent stop is not the human');
   assert.equal(stopped('guardian_stop_unconfirmed').humanStopError({code:'host_exited'}),null);

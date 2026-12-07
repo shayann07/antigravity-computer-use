@@ -36,7 +36,7 @@ npm run build
   after, and how you verified it.
 - **Test the risky areas:** changes to input, cancellation, permissions,
   coordinates or installation need focused regression tests.
-- **Keep the safety rules:** independent Stop, human-only re-arm, native
+- **Keep the safety rules:** independent Stop that ends the task, native
   identity checks, one-use observations, and no automatic replay of uncertain
   input. Never add approval flags the model could set.
 - **Update provenance:** if you change a tracked source file, run
