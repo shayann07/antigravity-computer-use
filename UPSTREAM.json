@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "0b0bc8c20bd8e6c5025219ad9892a53c87443fe41431af775e31fe816be260c4",
+      "local_sha256": "e728db7477a3d4d18ccbfeaf723099741b93ccbac4fc82c11aa1992e98662d65",
       "modified": true
     },
     {
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "e90a6066503fb6b65817ae5ea771e0ff98899061c662d487f9a895e4f3793e19"
+      "sha256": "a0d3a4b6c461c74f090e711b78e21f9bd24645e9626ae54262ae8e9ba4600c87"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -532,7 +532,7 @@
     },
     {
       "path": "scripts/quick-install.mjs",
-      "sha256": "bc891eb424a326d4ab3fbd6e50a370064949dc274709f00b7bd1959867524855"
+      "sha256": "45a48ea6b56aab3e103e4c5b8e525a4ec9a3faeb2995612691d94088cd676f8f"
     },
     {
       "path": "tests/quick-install.test.mjs",

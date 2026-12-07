@@ -175,6 +175,16 @@ export function hostReadable(file) {
   finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
 }
 
+// True when a sealed Windows payload may lack its prebuilt host: the host is
+// listed, every host source file is sealed beside it, and the host file is
+// missing or unreadable (antivirus). `files` is the manifest's name list.
+export function hostRebuildable(folder, files, platform = process.platform) {
+  const names = Array.isArray(files) ? files : Object.keys(files || {});
+  return platform === 'win32' && names.includes('bin/AxonHost.exe') &&
+    WINDOWS_HOST_SOURCE_NAMES.every((name) => names.includes(HOST_SOURCE_FOLDER + '/' + name)) &&
+    !hostReadable(path.join(folder, 'bin', 'AxonHost.exe'));
+}
+
 function bundledHostSources(root = path.join(HERE, '..')) {
   const files = WINDOWS_HOST_SOURCE_NAMES.map((name) => path.join(root, HOST_SOURCE_FOLDER, name));
   return files.every((f) => fs.existsSync(f)) ? files : null;

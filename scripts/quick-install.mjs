@@ -6,6 +6,7 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
+import {hostRebuildable} from '../server/build.mjs';
 
 const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
@@ -19,8 +20,13 @@ export function verifyPayload(folder,manifest,{installed=false}={}){
   if(entry.isDirectory())visit(file);else if(entry.isFile()&&!['bundle-manifest.json',...(installed?['desktop-policy.json']:[])].includes(name))actual.push(name);
  }}
  visit(folder);
- if(JSON.stringify(actual.sort())!==JSON.stringify(expected))throw Error('Release inventory does not match its sealed manifest.');
+ // A Windows host removed by antivirus is rebuilt from its sealed source by the
+ // installer, so that one file may be absent; everything else must match.
+ const hostGone=hostRebuildable(folder,manifest.files);
+ const present=hostGone&&!actual.includes('bin/AxonHost.exe')?expected.filter(name=>name!=='bin/AxonHost.exe'):expected;
+ if(JSON.stringify(actual.sort())!==JSON.stringify(present))throw Error('Release inventory does not match its sealed manifest.');
  for(const [name,digest]of Object.entries(manifest.files)){
+  if(hostGone&&name==='bin/AxonHost.exe')continue;
   if(path.isAbsolute(name)||name.includes('\\')||name.split('/').some(p=>!p||p==='.'||p==='..')||!/^[a-f0-9]{64}$/.test(digest)||sha(path.join(folder,name))!==digest)throw Error('Release integrity check failed: '+name);
  }
  return expected.length;

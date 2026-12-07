@@ -98,3 +98,19 @@ test('an installed copy whose host was removed later rebuilds it from native-src
  const second=JSON.parse(run().stdout.trim().split('\n').at(-1));
  assert.equal(second.exe,path.join(release,'bin',platform.host));assert.equal(second.rebuilt,false);
 });
+
+test('quick-install accepts a payload whose host alone was removed, and still refuses changed source',windowsOnly,async()=>{
+ const {verifyPayload}=await import('../scripts/quick-install.mjs');
+ const fixture=bundleFixture();const manifest=JSON.parse(fs.readFileSync(path.join(fixture.bundle,'bundle-manifest.json')));manifest.build_id='x'.repeat(64);
+ fs.unlinkSync(path.join(fixture.bundle,'bin',platform.host));
+ assert.equal(verifyPayload(fixture.bundle,manifest),Object.keys(manifest.files).length);
+ fs.appendFileSync(path.join(fixture.bundle,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES[1]),'\n// changed');
+ assert.throws(()=>verifyPayload(fixture.bundle,manifest),/Release integrity check failed: native-src\//);
+});
+
+test('quick-install still refuses a missing host when no source is sealed',windowsOnly,async()=>{
+ const {verifyPayload}=await import('../scripts/quick-install.mjs');
+ const fixture=bundleFixture({withSource:false});const manifest=JSON.parse(fs.readFileSync(path.join(fixture.bundle,'bundle-manifest.json')));manifest.build_id='x'.repeat(64);
+ fs.unlinkSync(path.join(fixture.bundle,'bin',platform.host));
+ assert.throws(()=>verifyPayload(fixture.bundle,manifest),/Release inventory does not match/);
+});

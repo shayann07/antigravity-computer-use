@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState,readTaskRecord} from '../server/atomic-json.mjs';
 import {deploymentPinned} from '../server/update-core.mjs';
-import {compileWindowsHost,hostReadable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
+import {compileWindowsHost,hostRebuildable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
 import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
@@ -63,7 +63,7 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  // Only this one file may be missing, and only when all its source is sealed.
  const hostName='bin/'+platform.host;
  const hostSources=process.platform==='win32'?WINDOWS_HOST_SOURCE_NAMES.map(name=>HOST_SOURCE_FOLDER+'/'+name):[];
- const rebuildHost=hostSources.length>0&&hostSources.every(name=>Object.hasOwn(metadata.files,name))&&Object.hasOwn(metadata.files,hostName)&&!hostReadable(path.join(bundle,hostName));
+ const rebuildHost=hostRebuildable(bundle,metadata.files);
  const expected=Object.keys(metadata.files).filter(name=>!(rebuildHost&&name===hostName&&!inventory.includes(name)));
  if(inventory.length!==expected.length||inventory.some(name=>!Object.hasOwn(metadata.files,name)))throw new Error('Bundle inventory differs from the manifest; every payload file must be sealed.');
  // Validate before making backups, writing config or installing executable bytes.
