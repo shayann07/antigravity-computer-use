@@ -5,8 +5,8 @@ import {generateKeyPairSync,sign} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {updateNotice} from '../server/update-notice.mjs';
 import {install} from '../scripts/install.mjs';import {rollback} from '../scripts/rollback.mjs';import {update} from '../scripts/update.mjs';
-import {sha256,newerVersion,updateSettings} from '../server/update-core.mjs';import {nativePlatform} from '../server/platform.mjs';import {testDirectory} from './paths.mjs';
-function fixture({omitFresh=null,badFreshHash=false}={}){
+import {sha256,newerVersion,updateSettings} from '../server/update-core.mjs';import {HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';import {nativePlatform} from '../server/platform.mjs';import {testDirectory} from './paths.mjs';
+function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDownload=false}={}){
  const directory=fs.mkdtempSync(path.join(testDirectory('tmp'),'update-transaction-')),target=path.join(directory,'installed'),home=path.join(directory,'home');
  const native=nativePlatform(),storage=()=>({ok:true,private_storage:true});
  const createBundle=(name,version)=>{
@@ -16,21 +16,22 @@ function fixture({omitFresh=null,badFreshHash=false}={}){
   for(const file of ['server/control-contract.json','scripts/arguments.mjs','scripts/diagnostics.mjs','scripts/agent-report.mjs','scripts/install.mjs','scripts/update.mjs','scripts/rollback.mjs','scripts/sidecar.mjs','release-public-key.pem',...(process.platform==='win32'?['install.cmd']:['install.command','Setup.Mac.Permissions.command'])])data[file]='inert fixture';
   if(process.platform==='win32'){data['liquidglass/LiquidGlass.Host.exe']='inert visual fixture';data['liquidglass/libSkiaSharp.dll']='inert visual library fixture';}
   if(process.platform==='darwin')for(const name of ['sliders-horizontal-fill','pause-fill','play-fill','stop-fill','x-fill'])data['bin/AxonHost.app/Contents/Resources/Phosphor/'+name+'.svg']='inert icon fixture';
+  if(hostSource)for(const source of WINDOWS_HOST_SOURCE_NAMES)data[HOST_SOURCE_FOLDER+'/'+source]='// inert source fixture '+source;
   if(name==='fresh'&&omitFresh)delete data[omitFresh];
   for(const [name,bytes]of Object.entries(data)){const file=path.join(bundle,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes);}
   const files=Object.fromEntries(Object.entries(data).map(([name,bytes])=>[name,sha256(bytes)]));if(name==='fresh'&&badFreshHash)files['server/runtime.mjs']='0'.repeat(64);const build_id=sha256(JSON.stringify(files));
   fs.writeFileSync(path.join(bundle,'bundle-manifest.json'),JSON.stringify({version,build_id,platform:process.platform,arch:process.arch,files}));return {bundle,build_id};
  };
  const old=createBundle('old','1.0.0'),fresh=createBundle('fresh','1.1.0');
- const installer=options=>install({home,prepareStorage:storage,...options});
+ const builds=[];const installer=options=>install({home,prepareStorage:storage,buildHost:o=>{builds.push(o);return {exe:path.join(o.dir,'AxonHost-fixture.exe'),rebuilt:true};},...options});
  installer({bundle:old.bundle,target,sidecar:true});
  const {privateKey,publicKey}=generateKeyPairSync('ed25519'),keyFile=path.join(directory,'public.pem');fs.writeFileSync(keyFile,publicKey.export({type:'spki',format:'pem'}));
  const payload={};const files={};const walk=folder=>{for(const entry of fs.readdirSync(folder,{withFileTypes:true})){const file=path.join(folder,entry.name);if(entry.isDirectory())walk(file);else {const name=path.relative(fresh.bundle,file).replaceAll('\\','/'),bytes=fs.readFileSync(file),url='https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/'+sha256(bytes);files[name]={size:bytes.length,sha256:sha256(bytes),url};payload[url]=bytes;}}};walk(fresh.bundle);
  const note=(sequence,expires)=>{const bytes=Buffer.from(JSON.stringify({schema:1,version:'1.1.0',build_id:fresh.build_id,platform:process.platform,arch:process.arch,sequence,min_os:'0.0.0',expires,files}));return {manifest:bytes.toString('base64'),signature:sign(null,bytes,privateKey).toString('base64')};};
  let envelope=note(2,'2099-01-01');let fetches=0,state='idle',failHealth=false;const calls=[];
  const adapters={storage,install:installer,keyFile,rollback,prepare:async()=>({ok:true,prepared:true}),cli(record,args){calls.push(args[0]);if(args[0]==='shutdown'){state='not_running';return {ok:true,closed:true};}if(args[0]==='start'){const b=JSON.parse(fs.readFileSync(path.join(record.release,'bundle-manifest.json')));if(failHealth&&b.build_id===fresh.build_id)throw Error('native health fixture failure');state='idle';return {ok:true,state,task_open:false,build_id:b.build_id};}return {ok:true,state,task_open:false,approved_apps:[]};}};
- const fetcher=async url=>{fetches++;if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};return {ok:true,body:(async function*(){yield payload[url];})()};};
- return {directory,target,home,old,fresh,adapters,fetcher,calls,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
+ const fetcher=async url=>{fetches++;if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw Error('blocked by antivirus fixture');return {ok:true,body:(async function*(){yield payload[url];})()};};
+ return {directory,target,home,old,fresh,adapters,fetcher,calls,builds,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
 }
 test('uncertain Stop defers apply, rollback and recovery before service reservation or shutdown',async()=>{
  const f=fixture();try{
@@ -122,6 +123,21 @@ test('signed incomplete bundle is refused before shutdown or configuration chang
 test('signed Windows update cannot omit the promised LiquidGlass helper',{skip:process.platform!=='win32'},async()=>{
  const f=fixture({omitFresh:'liquidglass/LiquidGlass.Host.exe'});try{
   await assert.rejects(update(f.target,'check',f),/update_bundle_incomplete/);
+  assert(!f.calls.includes('shutdown'));
+ }finally{f.cleanup();}
+});
+test('signed Windows update whose host download antivirus blocked applies and rebuilds the host from sealed source',{skip:process.platform!=='win32'},async()=>{
+ const f=fixture({hostSource:true,blockHostDownload:true});try{
+  await update(f.target,'check',f);assert((await update(f.target,'status',f)).available);
+  const result=await update(f.target,'apply',f);assert(result.applied);
+  const current=JSON.parse(fs.readFileSync(path.join(f.target,'installation.json')));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(current.release,'bundle-manifest.json'))).build_id,f.fresh.build_id);
+  assert.equal(f.builds.length,1,'the host was rebuilt once');assert(!fs.existsSync(path.join(current.release,'bin/AxonHost.exe')));
+ }finally{f.cleanup();}
+});
+test('signed Windows update without sealed host source still refuses a blocked host download',{skip:process.platform!=='win32'},async()=>{
+ const f=fixture({blockHostDownload:true});try{
+  await assert.rejects(update(f.target,'check',f),/blocked by antivirus fixture/);
   assert(!f.calls.includes('shutdown'));
  }finally{f.cleanup();}
 });

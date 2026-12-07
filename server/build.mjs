@@ -179,10 +179,14 @@ export function hostReadable(file) {
 // listed, every host source file is sealed beside it, and the host file is
 // missing or unreadable (antivirus). `files` is the manifest's name list.
 export function hostRebuildable(folder, files, platform = process.platform) {
+  return hostSourcesSealed(files, platform) && !hostReadable(path.join(folder, 'bin', 'AxonHost.exe'));
+}
+
+// True when a Windows manifest lists the host and every host source file.
+export function hostSourcesSealed(files, platform = process.platform) {
   const names = Array.isArray(files) ? files : Object.keys(files || {});
   return platform === 'win32' && names.includes('bin/AxonHost.exe') &&
-    WINDOWS_HOST_SOURCE_NAMES.every((name) => names.includes(HOST_SOURCE_FOLDER + '/' + name)) &&
-    !hostReadable(path.join(folder, 'bin', 'AxonHost.exe'));
+    WINDOWS_HOST_SOURCE_NAMES.every((name) => names.includes(HOST_SOURCE_FOLDER + '/' + name));
 }
 
 function bundledHostSources(root = path.join(HERE, '..')) {
