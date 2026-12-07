@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "554c200762ec8eafe9444940b50e4276561c6d0ff66ce4b2591e3d0514835239"
+      "sha256": "36ebfca1d8d01b2c0d0cba77c2924a4116fb882627de1ae030454b1b669d0f38"
     },
     {
       "path": "server/mcp.mjs",
@@ -272,11 +272,11 @@
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "29741ce1c47ec7b28cd3801a6aaf4370c7ea962cd99a7bc5e449b23d80bfb512"
+      "sha256": "ed401861b240b13adf99300135727518615368b923998e2e6749b10b208acf3b"
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "cf25d39631efeda6b4a272102f28522320a58652bcc27d869449b2f84dbe844b"
+      "sha256": "bb4599bd7197ef3357d38404c476003e727350182373fa585528eebac906d387"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "cde7607e92bc9eb4095d56a770e43518273c60da252ce00ba9d99c2271cab20c"
+      "sha256": "1bb4b7f5663d55b2a7f2e36f9e4c4d7a1152283a222a1388560b047a78c46c31"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

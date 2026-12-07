@@ -620,7 +620,7 @@ namespace Axon {
                 }
                 if(leaseAbandoned)try {ControlFence.Recover();}catch {}
                 registered = RegisterHotKey(Handle, 1, 0x4003, 0x7B);
-                if (!registered) { Emit(new { ev="error", message="Ctrl+Alt+F12 is unavailable; refusing control" }); return false; }
+                if (!registered) { Emit(new { ev="error", code="stop_hotkey_unavailable", message="Ctrl+Alt+F12 is unavailable, so the emergency Stop hotkey cannot work; refusing control. Another program, often an older copy of Computer Use, is holding it." }); return false; }
                 // Reinstall the hooks for every activation: Windows can remove a
                 // low-level hook silently after a slow callback, and HooksOk
                 // would still report the original install.
@@ -633,7 +633,7 @@ namespace Axon {
                         ThreadPool.QueueUserWorkItem(delegate { Emergency("escape"); });
                     }
                 };
-                if (!Presence.HooksOk) { Emit(new { ev="error", message="Physical-input monitoring unavailable" }); UnregisterHotKey(Handle,1);Presence.Stop();return false; }
+                if (!Presence.HooksOk) { Emit(new { ev="error", code="input_monitoring_unavailable", message="Physical-input monitoring is unavailable here, so Esc cannot stop the agent; refusing control." }); UnregisterHotKey(Handle,1);Presence.Stop();return false; }
                 Overlay.Configure(1, "Antigravity", 0); Overlay.Start(true);
                 Overlay.RecordVisuals(recordVisuals);
                 SetState(ControlFence.LatchBlocks(StopLatch)?"stopped":"idle");

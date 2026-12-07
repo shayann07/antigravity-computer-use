@@ -21,11 +21,17 @@ export class Guardian extends EventEmitter {
     this.stderr='';proc.stderr.on('data',d=>{if(this.proc===proc)this.stderr=(this.stderr+d).slice(-2048);});
     proc.stdin.on('error',()=>{
       if(this.proc!==proc||this.closing||this.expectedIdleExit||this.pipeFailed)return;
-      this.pipeFailed=true;this.state='stopped';
+      this.pipeFailed=true;
+      // A pipe that breaks before the controls were ever ready is a failed
+      // start, not an unconfirmed Stop: nothing was shown or released yet.
+      // The broken process stays unusable here (state stopped until it
+      // closes), but the controller is told it is a failed start.
+      this.state='stopped';
+      if(!this.initialized)try{this.emit('state','idle','guardian_start_failed');}catch{}
       // A successful write only queues bytes; an asynchronous pipe error can
       // still mean Stop or another request was never delivered to the guardian.
       // Invalidate control immediately instead of waiting for request timeouts.
-      try{this.emit('state','stopped','guardian_unresponsive');}catch{}
+      if(this.initialized)try{this.emit('state','stopped','guardian_unresponsive');}catch{}
       for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Object.assign(Error('Local controls pipe failed; delivery and Stop are unconfirmed. Inspect status and do not replay.'),{code:'guardian_write_failed'}));}this.pending.clear();
       if(!this.initialized){clearTimeout(this.bootTimer);this.bootReject(failure('guardian_start_failed','Local controls pipe failed during startup. Inspect diagnostics before retrying.'));try{proc.kill();}catch{}}
     });
@@ -37,8 +43,8 @@ export class Guardian extends EventEmitter {
     createInterface({input:proc.stdout}).on('line',line=>{
       if(this.proc!==proc||this.pipeFailed)return;
       let m;try{m=JSON.parse(line);}catch{return;}
-      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
-      if(m.ev==='error'){clearTimeout(this.bootTimer);this.bootReject(failure(['desktop_context_unavailable','input_lease_held','input_lease_unavailable'].includes(m.code)?m.code:'guardian_start_failed',m.message));proc.kill();}
+      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.everInitialized=true;this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
+      if(m.ev==='error'){clearTimeout(this.bootTimer);this.bootReject(Object.assign(failure(['desktop_context_unavailable','input_lease_held','input_lease_unavailable','stop_hotkey_unavailable','input_monitoring_unavailable'].includes(m.code)?m.code:/^Ctrl\+Alt\+F12 is unavailable/.test(String(m.message))?'stop_hotkey_unavailable':/^Physical-input monitoring/.test(String(m.message))?'input_monitoring_unavailable':'guardian_start_failed',typeof m.message==='string'?m.message.slice(0,300):m.message),{native_code:typeof m.code==='string'?m.code.slice(0,64):null}));proc.kill();}
       if(m.ev==='state'){this.state=m.state;this.customCursor=m.custom_cursor;this.emit('state',m.state,m.reason);}
       if(m.ev==='human_resume'||m.ev==='host_resume')this.emit('resume',m.state,m.ev);
       if(m.ev==='human_end'&&m.state==='stopped')this.emit('human_end');
@@ -47,8 +53,12 @@ export class Guardian extends EventEmitter {
     });
     proc.on('close',(code,signal)=>{
       if(this.proc!==proc)return;
+      // Controls that never reported ready never showed a bar, held a hotkey
+      // or released input to the agent, so their failed start is not a Stop.
+      // Read before initialized is reset below.
+      const neverReady=!this.initialized&&!this.expectedIdleExit;
       clearTimeout(this.bootTimer);this.lastExit={code,signal};this.bootReject(failure('guardian_exited','Local controls exited before readiness. Run diagnostics; restarting cannot clear Stop.'));this.initialized=false;
-      this.proc=null;this.cleanupFailed=false;this.pipeFailed=false;this.state=this.expectedIdleExit?'idle':'stopped';this.emit('state',this.state,this.expectedIdleExit?'normal_shutdown':'guardian_exited');
+      this.proc=null;this.cleanupFailed=false;this.pipeFailed=false;this.state=this.expectedIdleExit||neverReady?'idle':'stopped';this.emit('state',this.state,this.expectedIdleExit?'normal_shutdown':neverReady?'guardian_start_failed':'guardian_exited');
       for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('Permission UI closed'));}this.pending.clear();
     });
     proc.on('error',e=>{if(this.proc!==proc)return;clearTimeout(this.bootTimer);this.bootReject(failure('guardian_spawn_failed',e.message));});

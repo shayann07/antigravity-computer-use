@@ -421,7 +421,8 @@ export function recoveryAdvice(result,operation){
  if(code==='window_fullscreen')return {...extra,next_action:'await_human_fullscreen_exit',replay_allowed:false};
  if(['identity_changed','window_not_found','ambiguous_selector'].includes(code))return {...extra,next_action:'discover_apps_then_observe',replay_allowed:false};
  if(['mac_permissions_required','accessibility_denied'].includes(code))return {...extra,next_action:'await_human_permission_grant',replay_allowed:false};
- if(code==='desktop_context_unavailable')return {...extra,next_action:'human_start_on_visible_desktop',replay_allowed:false};
+ if(code==='desktop_context_unavailable'||code==='input_monitoring_unavailable')return {...extra,next_action:'human_start_on_visible_desktop',replay_allowed:false};
+ if(code==='stop_hotkey_unavailable')return {...extra,next_action:'human_free_stop_hotkey',replay_allowed:false};
  if(code==='input_lease_held')return {...extra,next_action:'human_close_other_copy',replay_allowed:false};
  if(code==='version_mismatch')return {...extra,next_action:'resolve_version_mismatch',replay_allowed:false};
  if(code==='recovered_task_requires_end')return {...extra,next_action:'inspect_recovered_task',replay_allowed:false};

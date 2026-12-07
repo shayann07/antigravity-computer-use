@@ -476,7 +476,7 @@ export class Runtime {
       // A refused second copy never had controls and sent nothing, so the
       // task this call opened is closed again; a later end has nothing to do.
       if(error.code==='input_lease_held'&&taskStarted&&!this.dispatchStarted){try{if(this.taskFile)writeAtomicJSON(this.taskFile,{schema:1,open:false});this.taskOpen=false;}catch{}}
-      this.recoveryVisibility=controls?.controls_visible===false?false:null;this.recoveryFailure={code:error.code||'guardian_unavailable',message:error.code==='input_lease_held'?'Another copy of Computer Use is controlling this PC; multiple copies are not supported yet. Close the other copy (or end its task), then run ready again. No input was sent.':error.code==='desktop_context_unavailable'?'Start the installed local launcher on the visible desktop. No desktop was switched and Stop remains latched.':'Local controls failed to start. Run diagnostics; do not repeat launch commands.'};return unavailable();}
+      this.recoveryVisibility=controls?.controls_visible===false?false:null;this.recoveryFailure={code:error.code||'guardian_unavailable',message:error.code==='input_lease_held'?'Another copy of Computer Use is controlling this PC; multiple copies are not supported yet. Close the other copy (or end its task), then run ready again. No input was sent.':error.code==='desktop_context_unavailable'?'Start the installed local launcher on the visible desktop. No desktop was switched and Stop remains latched.':error.code==='stop_hotkey_unavailable'?'Another program is holding Ctrl+Alt+F12, the emergency Stop hotkey (often an older copy of Computer Use or its sidecar). The human closes it or restarts Windows; then run end, then ready. No input was sent.':error.code==='input_monitoring_unavailable'?'Windows did not allow physical-input monitoring here, so Esc could not stop the agent. The human starts the installed launcher on the normal desktop; then run end, then ready. No input was sent.':'Local controls failed to start'+(error.native_code!==undefined&&error.message?' ('+error.message+')':'')+'. No input was sent. Run end to close this task; run diagnostics before trying again.'};return unavailable();}
   }
   // The human stop that still holds ready back, or null.
   humanStopHold(now=Date.now()){
@@ -1065,9 +1065,15 @@ export class Runtime {
   }
   async finishTransaction({preserveTask=false,taskWindows=[]}={}){
     let focusReturned;
+    // Controls that never reported ready in this controller showed no bar and
+    // released no input, and nothing was dispatched: there is no native End to
+    // confirm. A recovered task keeps its own evidence checks below.
+    const neverControlled=this.guardian.everStarted===true&&this.guardian.everInitialized!==true&&!this.guardian.proc&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true&&this.state!=='stopped'&&this.state!=='paused';
     try{
       await this.driver.abort?.();
-      if(this.guardian.requiresStopAcknowledgement){
+      // The failed start is over once its task closes; the next ready may try again.
+      if(neverControlled)this.recoveryFailure=null;
+      else if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
         // Only a clean End of a task this controller ran asks the guardian to
         // return focus; it does so only if one of these windows is in front.
