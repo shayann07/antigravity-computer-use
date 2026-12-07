@@ -26,6 +26,16 @@ the app, then clicks, types, drags and fills in dialogs with your real mouse and
 keyboard. It uses the model you already have: no API key, no second LLM, no MCP
 server.
 
+Coding agents can write and run code, but they can't use the apps on your desktop. They
+can't click through a settings dialog, test the UI they just built, or fill in a form in a
+program with no API. This skill lets them.
+
+- **Drives real apps.** It reads the accessibility tree and a screenshot, then clicks, types, drags and fills in dialogs with your mouse and keyboard.
+- **Safe by default.** Every app needs your approval, terminals and editors are click-only, and Esc stops it at once.
+- **Windows and macOS.** The same commands and replies on both.
+- **Games and timing.** It holds keys for exact durations and shows what happened while they were down.
+- **Recovers on its own.** After a crash, a restart or a Stop, without sending input.
+
 ## Install
 
 **Ask your agent.** Paste this into Antigravity:

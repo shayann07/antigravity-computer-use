@@ -89,10 +89,11 @@ test('an installed copy whose host was removed later rebuilds it from native-src
  fs.mkdirSync(path.join(release,'server'));fs.mkdirSync(path.join(release,'bin'));fs.mkdirSync(path.join(release,HOST_SOURCE_FOLDER));
  for(const name of ['build.mjs','macos-build.mjs'])fs.copyFileSync(new URL('../server/'+name,import.meta.url),path.join(release,'server',name));
  for(const file of SOURCES)fs.copyFileSync(file,path.join(release,HOST_SOURCE_FOLDER,path.basename(file)));
- const run=()=>spawnSync(process.execPath,['--input-type=module','-e',"const m=await import(process.argv[1]);const r=m.ensureHost();console.log(JSON.stringify(r))",pathToFileURL(path.join(release,'server','build.mjs')).href],{encoding:'utf8',windowsHide:true,env:{...process.env,CU_PLUGIN_DATA:data,CLAUDE_PLUGIN_DATA:''}});
+ const run=()=>spawnSync(process.execPath,['--input-type=module','-e',"const m=await import(process.argv[1]);const r=m.ensureHost();console.log(JSON.stringify({...r,liquidglass:process.env.AGCU_LIQUIDGLASS_DIR??null}))",pathToFileURL(path.join(release,'server','build.mjs')).href],{encoding:'utf8',windowsHide:true,env:{...process.env,CU_PLUGIN_DATA:data,CLAUDE_PLUGIN_DATA:''}});
  const first=run();assert.equal(first.status,0,first.stderr);
  const built=JSON.parse(first.stdout.trim().split('\n').at(-1));
  assert.equal(path.dirname(built.exe),path.join(data,'bin'));assert(hostReadable(built.exe));
+ assert.equal(built.liquidglass,path.join(release,'liquidglass'),'the rebuilt host is told where the release helper is');
  // A readable prebuilt host wins again once it is back.
  fs.copyFileSync(built.exe,path.join(release,'bin',platform.host));
  const second=JSON.parse(run().stdout.trim().split('\n').at(-1));
@@ -120,4 +121,12 @@ test('quick-install loads on its own, as the bootstrap scripts download it, with
  assert.doesNotMatch(source,/^import[^\n]*from\s*['"]\.{1,2}\//m,'no static relative import');
  const alone=fs.mkdtempSync(path.join(root,'standalone-')),copy=path.join(alone,'quick-install.mjs');fs.copyFileSync(new URL('../scripts/quick-install.mjs',import.meta.url),copy);
  const loaded=await import(pathToFileURL(copy).href);assert.equal(typeof loaded.quickInstall,'function');assert.equal(typeof loaded.verifyPayload,'function');
+});
+
+test('a rebuilt host finds the release LiquidGlass helper, and the install checker accepts a rebuilt host',()=>{
+ const client=fs.readFileSync(new URL('../server/native/LiquidGlassPackageClient.cs',import.meta.url),'utf8');
+ assert.match(client,/GetEnvironmentVariable\("AGCU_LIQUIDGLASS_DIR"\)/);
+ assert.match(client,/!File\.Exists\(helper\) && !String\.IsNullOrEmpty\(named\) && Path\.IsPathRooted\(named\)/,'only a fallback, only an absolute folder');
+ const checker=fs.readFileSync(new URL('../scripts/verify-install.mjs',import.meta.url),'utf8');
+ assert.match(checker,/const hostGone=hostRebuildable\(install\.release,manifest\.files\);/);
 });

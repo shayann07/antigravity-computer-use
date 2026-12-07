@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "1e6da8173bb225b06215684efbeefe202d101cf058d80ce36b722eb72dc2f71b",
+      "local_sha256": "5ceedb0740c1f3013979e2d8c955393618d0a81a87e2c6974e1aa327d7585409",
       "modified": true
     },
     {
@@ -372,7 +372,7 @@
     },
     {
       "path": "scripts/verify-install.mjs",
-      "sha256": "e261b4d6453c5fa44957855657720e95166caf4b5574b6555f2c3220140fd942"
+      "sha256": "912d3c2d7d80b8f8737363b734530d020eedad72e6efb316e6d6f71c3aef2ecc"
     },
     {
       "path": "scripts/bundle.mjs",
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "4000595cc8fcb1d5b4d1062db24a3bc64c6d127ea5250248aaa7d0ed7f43eae6"
+      "sha256": "94deeeebea4136d1563d7798c2eac5fe1f358d37bda12bee3e55756a5ba660ac"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -808,7 +808,7 @@
     },
     {
       "path": "server/native/LiquidGlassPackageClient.cs",
-      "sha256": "350c78a92365936f3cf645beb0c5a175d90d92e199db56a33684307256d68b43"
+      "sha256": "d329491c2c261b4a5ced044c26e53930aa979fa03bb76fa1add40333938b4cc1"
     },
     {
       "path": "server/liquidglass-host/Program.cs",

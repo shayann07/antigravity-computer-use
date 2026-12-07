@@ -156,6 +156,9 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
     const shipped = bundledHostSources();
     if (shipped) {
       log('the prebuilt host is missing or unreadable; building it from the shipped source');
+      // A host built elsewhere cannot find the release's LiquidGlass helper
+      // beside its own folder; it reads this instead. Children inherit it.
+      process.env.AGCU_LIQUIDGLASS_DIR = path.join(HERE, '..', 'liquidglass');
       return compileWindowsHost({ sources: shipped, force: false, log });
     }
   }
@@ -254,7 +257,8 @@ export function compileWindowsHost({ sources, force = false, log = () => {}, dir
     ...sources,
   ];
 
-  const res = spawnSync(csc, args, { encoding: 'utf8', windowsHide: true });
+  // Run from the source folder, never from wherever the caller happens to be.
+  const res = spawnSync(csc, args, { encoding: 'utf8', windowsHide: true, cwd: path.dirname(sources[0]) });
   if (res.error) {
     throw new BuildError('Could not run the C# compiler: ' + res.error.message, null);
   }
