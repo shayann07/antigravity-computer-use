@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/
 To do it by hand instead:
 
 Download the macOS archive for your Mac (arm64 for Apple silicon, x64 for Intel)
-from the [1.0.6 release](https://github.com/shayann07/antigravity-computer-use/releases/tag/v1.0.6)
+from the [2.0.0 release](https://github.com/shayann07/antigravity-computer-use/releases/tag/v2.0.0)
 with curl (see [Gatekeeper](#gatekeeper) for why), for example
 `curl -LO <archive link copied from the release page>`, and check it against the
 release's checksums.
@@ -84,7 +84,7 @@ installer can remove this project's old entry from an existing
 `mcp_config.json`. Version 1.0.6 also creates an empty server map on a fresh
 install. Direct mode uses the terminal launcher.
 
-In bundles built after 1.0.6, the following command also installs the skill in
+From 2.0.0, the following command also installs the skill in
 `~/.claude/skills/computer-use/`. Both skills use the same controller. This
 example selects native permission dialogs for both hosts. Updates retain the
 additional skill and the installation's rollback journal covers both copies.
