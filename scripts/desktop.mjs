@@ -219,8 +219,8 @@ async function printStartup(session,status,options,permissionMode){
   // Keep the follow-up outside service discovery retries. A lost reply may
   // mean that the application already launched.
   const result=await request(session,options.command,options.input,100000,permissionMode).catch(recordedFailureReply);
-  const {task_token,session_handle,task_started,update_notice}=ready;
-  printReply({ready:true,task_token,session_handle,task_started,update_notice,...result});
+  const {task_token,session_handle,task_started,update_notice,stop_hotkey}=ready;
+  printReply({ready:true,task_token,session_handle,task_started,update_notice,...(stop_hotkey?{stop_hotkey}:{}),...result});
   if(!result.ok)process.exitCode=1;
 }
 

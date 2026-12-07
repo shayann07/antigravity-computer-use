@@ -16,7 +16,7 @@ const window={hwnd:37,pid:123456,title:app,process:app};
 
 test('ready shortcuts through the CLI preserve ownership, frames and recovery',async t=>{
   const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'ready-shortcuts-'));
-  let open=false,gate='discover_or_launch',launchFailure=false,launchRefusal=null;
+  let open=false,gate='discover_or_launch',launchFailure=false,launchRefusal=null,stopHotkey=null;
   const calls=[];
   const runtime={
     status:()=>({state:'idle',task_open:open,build_id:BUILD_ID,build_version:VERSION,permission_mode:'standalone'}),
@@ -24,7 +24,7 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
       calls.push('ready');
       assert.deepEqual(args,{session_handle:'conversation'});
       open=true;
-      return {ready:gate!=='ask_human_before_resume',next_action:gate,session_handle:'conversation'};
+      return {ready:gate!=='ask_human_before_resume',next_action:gate,session_handle:'conversation',...(stopHotkey?{stop_hotkey:stopHotkey}:{})};
     },
     launch(input){
       calls.push('launch');
@@ -75,6 +75,7 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
         assert.equal(result.ok,true);
         assert.equal(ready.session_handle,'conversation');
         assert.ok(ready.task_command_prefix.endsWith('--task '+ready.task_token));
+        assert.equal(ready.stop_hotkey,undefined);
         if(action==='apps')assert.equal(result.windows[0].hwnd,window.hwnd);
         else{
           assert.equal(result.observation_id,'reader-frame');
@@ -86,6 +87,17 @@ test('ready shortcuts through the CLI preserve ownership, frames and recovery',a
     }
     if(measure)t.diagnostic(action+' CLI wall milliseconds '+JSON.stringify(samples));
   }
+
+  // A fallback Stop hotkey (Ctrl+Alt+F12 held by another program) must reach
+  // the agent through the combined shortcuts too, so it names the right keys.
+  stopHotkey='Ctrl+Alt+Shift+F12';
+  for(const flags of [['--apps'],launch]){
+    const combined=await cli([...start,...flags]);
+    assert.equal(combined.ok,true);
+    assert.equal(combined.stop_hotkey,'Ctrl+Alt+Shift+F12');
+    await end(combined.task_token);
+  }
+  stopHotkey=null;
 
   for(const next of ['ask_human_before_resume','inspect_diagnostics']){
     gate=next;

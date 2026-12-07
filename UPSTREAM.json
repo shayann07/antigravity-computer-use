@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "420fafa9a941cab4da73710261c0d027992a34573e6b4448c51218f94329d142"
+      "sha256": "a5a8ab71ea39d08717985e8f901878ff4573032a2c8e7c6df3dca5384d69c63a"
     },
     {
       "path": "server/version.mjs",
@@ -880,7 +880,7 @@
     },
     {
       "path": "tests/ready-shortcuts.test.mjs",
-      "sha256": "354efa77e07491630022f0a7588a9c6dbc5f118358462b67dd655cf99f9bf4da"
+      "sha256": "1c0301916ae89f4455f631fca0b99b17d841e3c2de30dd187dbfdb7a75275810"
     },
     {
       "path": "tests/skill-guidance.test.mjs",
