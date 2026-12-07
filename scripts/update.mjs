@@ -151,7 +151,10 @@ async function updateLocked(target,command,{fetcher,adapters}){
      // Antivirus can remove or block the Windows host while it downloads. With
      // its source sealed in the same manifest, the installer rebuilds it, so
      // only that file may fail here; verifyStaged still checks everything else.
-     if(name!=='bin/AxonHost.exe'||!hostSourcesSealed(m.files,m.platform))throw error;
+     // Only file errors count: a network failure fails the check, which is
+     // retried later, rather than turning into a rebuild.
+     const blocked=['EPERM','EACCES','EBUSY','ENOENT','EIO'].includes(error?.code)||error?.message==='update_download_write_failed';
+     if(name!=='bin/AxonHost.exe'||!hostSourcesSealed(m.files,m.platform)||!blocked)throw error;
      for(const leftover of [destination,destination+'.part'])try{fs.rmSync(leftover,{force:true});}catch{}
     }if(process.platform!=='win32'&&(name==='node'||name.startsWith('bin/')||name.endsWith('.command')))fs.chmodSync(destination,0o700);}
    verifyStaged(stage,m,{hostMayBeAbsent:hostRebuildable(stage,m.files,m.platform)});verifyUpdateBundle(stage,m,nativePlatform());save({...prior,attempt_at:Date.now(),checked_at:Date.now(),staged:stage,envelope,available:true,available_version:m.version,last_error:null});

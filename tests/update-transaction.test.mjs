@@ -30,7 +30,7 @@ function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDo
  const note=(sequence,expires)=>{const bytes=Buffer.from(JSON.stringify({schema:1,version:'1.1.0',build_id:fresh.build_id,platform:process.platform,arch:process.arch,sequence,min_os:'0.0.0',expires,files}));return {manifest:bytes.toString('base64'),signature:sign(null,bytes,privateKey).toString('base64')};};
  let envelope=note(2,'2099-01-01');let fetches=0,state='idle',failHealth=false;const calls=[];
  const adapters={storage,install:installer,keyFile,rollback,prepare:async()=>({ok:true,prepared:true}),cli(record,args){calls.push(args[0]);if(args[0]==='shutdown'){state='not_running';return {ok:true,closed:true};}if(args[0]==='start'){const b=JSON.parse(fs.readFileSync(path.join(record.release,'bundle-manifest.json')));if(failHealth&&b.build_id===fresh.build_id)throw Error('native health fixture failure');state='idle';return {ok:true,state,task_open:false,build_id:b.build_id};}return {ok:true,state,task_open:false,approved_apps:[]};}};
- const urls=[];let direct=false;const fetcher=async url=>{fetches++;urls.push(url);if(url.includes('/releases/latest/download/'))return direct?{ok:true,text:async()=>JSON.stringify(envelope)}:{ok:false,status:404};if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw Error('blocked by antivirus fixture');return {ok:true,body:(async function*(){yield payload[url];})()};};
+ const urls=[];let direct=false;const fetcher=async url=>{fetches++;urls.push(url);if(url.includes('/releases/latest/download/'))return direct?{ok:true,text:async()=>JSON.stringify(envelope)}:{ok:false,status:404};if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw blockHostDownload==='network'?Error('network down fixture'):Object.assign(Error('blocked by antivirus fixture'),{code:'EPERM'});return {ok:true,body:(async function*(){yield payload[url];})()};};
  return {directory,target,home,old,fresh,adapters,fetcher,calls,builds,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),setDirect:v=>direct=v,urls,fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
 }
 test('uncertain Stop defers apply, rollback and recovery before service reservation or shutdown',async()=>{
@@ -139,6 +139,12 @@ test('signed Windows update without sealed host source still refuses a blocked h
  const f=fixture({blockHostDownload:true});try{
   await assert.rejects(update(f.target,'check',f),/blocked by antivirus fixture/);
   assert(!f.calls.includes('shutdown'));
+ }finally{f.cleanup();}
+});
+test('a network failure on the host download fails the check instead of rebuilding the host',{skip:process.platform!=='win32'},async()=>{
+ const f=fixture({hostSource:true,blockHostDownload:'network'});try{
+  await assert.rejects(update(f.target,'check',f),/network down fixture/);
+  assert.equal((await update(f.target,'status',f)).available,false);assert.equal(f.builds.length,0);assert(!f.calls.includes('shutdown'));
  }finally{f.cleanup();}
 });
 test('signed Mac updates cannot omit any official HUD icon',{skip:process.platform!=='darwin'},async()=>{

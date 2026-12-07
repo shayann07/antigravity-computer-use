@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "5ceedb0740c1f3013979e2d8c955393618d0a81a87e2c6974e1aa327d7585409",
+      "local_sha256": "6a281684ea37e8ebf47b7da35206c20e6982e179ed826e3a059430aba21d635e",
       "modified": true
     },
     {
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "770b9dfaf0ce63bd3e8b148a351037e4ee88747d87468d8d155d1a5fe0e9c3de"
+      "sha256": "7e5f182a7fc534dc118cfb23fdd3b8d6eff1fdc14c635e202f6312f34011f395"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "57f85839830b2013a4919e3b48ecea5bd0257ca7dca4dcaa395f57d3801ac749"
+      "sha256": "fbfd5db967e92c91c9e48acb9e48ee67221707860096084e053e8d8ae3236654"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",

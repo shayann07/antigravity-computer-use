@@ -148,6 +148,11 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
   if (process.platform !== 'win32') throw new BuildError('Native desktop control requires Windows or macOS.', 'Linux has no qualified native adapter.');
   const prebuilt = path.join(HERE, '..', 'bin', 'AxonHost.exe');
   if (!force && !SOURCES.some(f => fs.existsSync(f))) {
+    // Once this process rebuilt the host, it keeps using that copy even if
+    // antivirus later restores the prebuilt one, so the guardian and the
+    // input worker never run two different host builds side by side. The
+    // next start prefers the prebuilt host again.
+    if (rebuiltHost && hostReadable(rebuiltHost.exe)) return rebuiltHost;
     if (hostReadable(prebuilt)) return { exe: prebuilt, rebuilt: false };
     // An installed copy whose prebuilt host is gone or unreadable (antivirus
     // quarantine) rebuilds it from the source shipped beside it, with the
@@ -159,11 +164,12 @@ export function ensureHost({ force = false, log = () => {} } = {}) {
       // A host built elsewhere cannot find the release's LiquidGlass helper
       // beside its own folder; it reads this instead. Children inherit it.
       process.env.AGCU_LIQUIDGLASS_DIR = path.join(HERE, '..', 'liquidglass');
-      return compileWindowsHost({ sources: shipped, force: false, log });
+      return rebuiltHost = compileWindowsHost({ sources: shipped, force: false, log });
     }
   }
   return compileWindowsHost({ sources: SOURCES, force, log });
 }
+let rebuiltHost = null;
 
 // The folder of an installed copy that holds the host's C# source.
 export const HOST_SOURCE_FOLDER = 'native-src';
