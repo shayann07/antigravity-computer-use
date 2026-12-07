@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 - Verified text delivery, idle-restart recovery and more agent installs
+## 2.0.0 - Games and held keys, Windows and Mac parity, self-healing recovery, antivirus-proof install
 
 - On Windows, when the agent runs its commands at Low integrity (the Antigravity CLI sandbox does), the reply is now `caller_low_integrity` with the fix: run the agent without the sandbox. It used to say the service was unreachable or unresponsive. Nothing is bypassed (#156).
 - On macOS 27.3 and later, where the permission prompts no longer appear, setup and the permission errors say where to add AxonHost in System Settings, and setup opens the Screen Recording pane. Older macOS keeps the prompt flow (#154).
