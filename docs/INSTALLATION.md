@@ -1,6 +1,6 @@
 # Installation, update and removal
 
-Version **1.0.6** is the stable direct `/computer-use` release for Windows x64 and macOS with bundled Node and native helpers. Download the [complete Windows ZIP and checksums](https://github.com/shayann07/antigravity-computer-use/releases/tag/v1.0.6). Historical v0.2.0 uses the older MCP route, including the recording labelled as such in the README.
+Version **2.0.0** is the stable direct `/computer-use` release for Windows x64 and macOS with bundled Node and native helpers. Download the [complete Windows ZIP and checksums](https://github.com/shayann07/antigravity-computer-use/releases/tag/v2.0.0). Historical v0.2.0 uses the older MCP route, including the recording labelled as such in the README.
 
 For **macOS**, including architecture-matched prebuilt
 downloads and human OS permission setup, see [Mac installation](MACOS.md).
@@ -39,7 +39,7 @@ If you'd rather not do it by hand, paste this in Windows PowerShell:
 irm https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.ps1 | iex
 ```
 
-It downloads the 1.0.6 archive and pinned helper, verifies SHA-256, and
+It downloads the 2.0.0 archive and pinned helper, verifies SHA-256, and
 installs the global direct skill and Sidecar. A matching installation is verified
 and reused without shutting down a running session. Existing permission policy and
 emergency Stop are retained. Source: [install.ps1](../install.ps1). On unsafe
@@ -47,7 +47,7 @@ replaceable cache ancestors the installer refuses rather than changing parent AC
 
 ## Windows portable bundle (manual)
 
-1. Download the complete Windows ZIP and SHA256 checksums from [the 1.0.6 release](https://github.com/shayann07/antigravity-computer-use/releases/tag/v1.0.6). Source builds use Node 24.20.0 and the Windows compiler: `npm test`, then `npm run bundle`. Release packaging can use `node scripts/bundle.mjs --output <new-empty-folder>` to preserve previous output.
+1. Download the complete Windows ZIP and SHA256 checksums from [the 2.0.0 release](https://github.com/shayann07/antigravity-computer-use/releases/tag/v2.0.0). Source builds use Node 24.20.0 and the Windows compiler: `npm test`, then `npm run bundle`. Release packaging can use `node scripts/bundle.mjs --output <new-empty-folder>` to preserve previous output.
 2. Extract/copy the complete `dist/AntigravityComputerUse-windows-x64` folder. Its prebuilt helper and Node are used as shipped; normal installation needs no compiler, Python, new model account or credentials. If antivirus removes or blocks `bin/AxonHost.exe`, the installer rebuilds it from the sealed source in `native-src/` with the C# compiler built into Windows.
 3. For App-managed startup, run `install.cmd --integration direct --sidecar`. Direct integration is the default; omitting `--sidecar` uses manual local startup. Sidecar installs default to `host-managed` permission mode so Antigravity's host/Turbo policy can authorize ordinary actions without repeated native approval modals; an existing explicit mode is preserved. The installer prints the release and exact backup paths.
 4. Start a fresh Antigravity App conversation, invoke `/computer-use` and describe the task. The skill calls its pinned local script, opens returned screenshot files and uses native input. No MCP restart is required for this route. An old already-running MCP server may remain in an old conversation until the host refreshes; do not mix both controllers.
@@ -71,11 +71,11 @@ New Windows installations use private `D:\Apps\AntigravityComputerUse\<owner-has
 
 The installer verifies manifest file hashes before making changes and refuses to update a live service. A short `cu.mjs` entrypoint with bundled `cu-node.exe` calls the exact installed script without command-shell forwarding. Node uses a hard link to the immutable payload where supported, otherwise a copy. Project-local launchers have separate names so they cannot redirect an existing global skill. Updates and rollback preserve both launcher files alongside the skill and installation pointer. `verify-install.mjs` checks the launcher pin and Node bytes as well as the payload. Only this project's old MCP entry is removed during direct migration. Other servers, host security preferences and unrelated configuration survive. Backups are kept under `backups/<timestamp>`. `--legacy-profiles` is optional and never enabled implicitly.
 
-For Codex, run `.\install.cmd --integration direct --also-codex --permission-mode standalone` from a Windows bundle built after 1.0.6. Invoke `$antigravity-computer-use` in Codex. The installer writes the skill in `%USERPROFILE%\.agents\skills\antigravity-computer-use\` and retains the selection on update.
+For Codex, run `.\install.cmd --integration direct --also-codex --permission-mode standalone` from a 2.0.0 or later Windows bundle. Invoke `$antigravity-computer-use` in Codex. The installer writes the skill in `%USERPROFILE%\.agents\skills\antigravity-computer-use\` and retains the selection on update.
 
 ## Other local agents
 
-Give the global direct installer the absolute path to a skills directory your agent already searches. It creates an `antigravity-computer-use` subdirectory with the rendered `SKILL.md`, references and launcher location. Repeat `--skill-root` to add more hosts, or combine it with the Codex and Claude Code options. Updates remember the selected directories and rollbacks restore the previous installation. These options are available in bundles built after 1.0.6.
+Give the global direct installer the absolute path to a skills directory your agent already searches. It creates an `antigravity-computer-use` subdirectory with the rendered `SKILL.md`, references and launcher location. Repeat `--skill-root` to add more hosts, or combine it with the Codex and Claude Code options. Updates remember the selected directories and rollbacks restore the previous installation. These options are available from 2.0.0.
 
 ```powershell
 .\install.cmd --skill-root "$env:USERPROFILE\MyAgent\skills" --permission-mode standalone
@@ -85,7 +85,7 @@ Give the global direct installer the absolute path to a skills directory your ag
 ./install.command --skill-root "$HOME/MyAgent/skills" --permission-mode standalone
 ```
 
-With 1.0.6 or a host without skill discovery, tell your agent to read the installed `~/.gemini/config/skills/computer-use/SKILL.md` and run its first `ready` command. The agent needs a terminal on the computer running the controller. The installed instructions contain the exact launcher and explain task tokens, native approvals, and Stop. Agents that can open local image files can also inspect returned screenshots.
+With a release before 2.0.0 or a host without skill discovery, tell your agent to read the installed `~/.gemini/config/skills/computer-use/SKILL.md` and run its first `ready` command. The agent needs a terminal on the computer running the controller. The installed instructions contain the exact launcher and explain task tokens, native approvals, and Stop. Agents that can open local image files can also inspect returned screenshots.
 
 ## Permission policy
 

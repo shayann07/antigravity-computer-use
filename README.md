@@ -57,7 +57,17 @@ irm https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/in
 curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh
 ```
 
-**Using another agent?** Any agent with a local terminal and access to the interactive Windows or macOS desktop can follow the installed skill. In bundles built after 1.0.6, use `--also-codex`, `--also-claude-code`, or repeat `--skill-root` for other agents that load `SKILL.md`. In Codex, invoke `$antigravity-computer-use`. [Install for your agent](docs/INSTALLATION.md#other-local-agents)
+**Using another agent?** Any agent with a local terminal and access to the interactive Windows or macOS desktop can follow the installed skill. From 2.0.0, use `--also-codex`, `--also-claude-code`, or repeat `--skill-root` for other agents that load `SKILL.md`. In Codex, invoke `$antigravity-computer-use`. [Install for your agent](docs/INSTALLATION.md#other-local-agents)
+
+```powershell
+# Windows, also for Claude Code and Codex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.ps1))) -AlsoClaudeCode -AlsoCodex
+```
+
+```sh
+# macOS, also for Claude Code and Codex
+curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh -s -- --also-claude-code --also-codex
+```
 
 <details>
 <summary><b>Or by hand</b>, checking the SHA-256 yourself</summary>

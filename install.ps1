@@ -4,7 +4,9 @@
 param(
     [string]$CacheDirectory,
     [string]$Target,
-    [string]$PermissionMode
+    [string]$PermissionMode,
+    [switch]$AlsoClaudeCode,
+    [switch]$AlsoCodex
 )
 
 function Assert-ComputerUsePath {
@@ -104,7 +106,7 @@ function Expand-ComputerUseBundle {
 }
 
 function Invoke-ComputerUseInstall {
-    param([string]$CacheDirectory, [string]$Target, [string]$PermissionMode)
+    param([string]$CacheDirectory, [string]$Target, [string]$PermissionMode, [switch]$AlsoClaudeCode, [switch]$AlsoCodex)
     if ($PermissionMode -and $PermissionMode -notin @('standalone', 'host-managed')) { throw 'Invalid permission mode.' }
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or ![Environment]::Is64BitOperatingSystem) { throw 'Computer Use currently requires Windows x64.' }
     $ErrorActionPreference = 'Stop'
@@ -129,17 +131,19 @@ function Invoke-ComputerUseInstall {
         [Net.ServicePointManager]::SecurityProtocol = $oldTls -bor [Net.SecurityProtocolType]::Tls12
         Write-Host 'Installing Computer Use for Antigravity...' -ForegroundColor Cyan
         $archive = Join-Path $stage 'windows.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.0.6/AntigravityComputerUse-1.0.6-windows-x64.zip' -OutFile $archive
-        Assert-ComputerUseHash $archive 'b7b463a0b36f1155bafb2f5fa0ea3684f799cbb4e2ff8c45478af4bc1657a5a4'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/shayann07/antigravity-computer-use/releases/download/v2.0.0/AntigravityComputerUse-2.0.0-windows-x64.zip' -OutFile $archive
+        Assert-ComputerUseHash $archive '506c6106ea6c0174e93089f4dc75666849e42a0104baaf166705910b07cf4c44'
         $helper = Join-Path $stage 'quick-install.mjs'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/shayann07/antigravity-computer-use/4335f06a56d5bba0ba039ca887f7103a9210fe11/scripts/quick-install.mjs' -OutFile $helper
-        Assert-ComputerUseHash $helper '4f2548620e136c7c84ea39b348a279ab611f302c9e53aa9d03d24553d1fc0889'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/shayann07/antigravity-computer-use/9cfa27b8278513d04b4e6c51bd04e4f1ad155665/scripts/quick-install.mjs' -OutFile $helper
+        Assert-ComputerUseHash $helper '4ab57bde583561abe4806b75950649e77611ec6997075542d398355d1068afce'
         $expanded = Join-Path $stage 'payload'
         Expand-ComputerUseBundle $archive $expanded
         $bundle = Join-Path $expanded 'AntigravityComputerUse-windows-x64'
         $arguments = @($helper, '--bundle', $bundle)
         if ($Target) { $arguments += @('--target', [IO.Path]::GetFullPath($Target)) }
         if ($PermissionMode) { $arguments += @('--permission-mode', $PermissionMode) }
+        if ($AlsoClaudeCode) { $arguments += '--also-claude-code' }
+        if ($AlsoCodex) { $arguments += '--also-codex' }
         $reply = & (Join-Path $bundle 'node.exe') @arguments
         if ($LASTEXITCODE -ne 0) { throw 'Installation did not finish. Your existing configuration was not reset; inspect the error above.' }
         $result = ($reply -join "`n") | ConvertFrom-Json
@@ -164,6 +168,6 @@ function Invoke-ComputerUseInstall {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    try { $null = Invoke-ComputerUseInstall -CacheDirectory $CacheDirectory -Target $Target -PermissionMode $PermissionMode }
+    try { $null = Invoke-ComputerUseInstall -CacheDirectory $CacheDirectory -Target $Target -PermissionMode $PermissionMode -AlsoClaudeCode:$AlsoClaudeCode -AlsoCodex:$AlsoCodex }
     catch { Write-Error $_; throw }
 }
