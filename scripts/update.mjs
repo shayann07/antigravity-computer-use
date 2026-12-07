@@ -98,20 +98,33 @@ async function updateLocked(target,command,{fetcher,adapters}){
    // after an unsuccessful check.
    save({...state,available:false,attempt_at:Date.now()});
    const keyFile=adapters.keyFile||path.join(root,'release-public-key.pem');if(!fs.existsSync(keyFile)){save({...state,available:false,attempt_at:Date.now(),last_error:'release_signing_not_configured'});return {available:false,next_action:'release_signing_not_configured'};}
-   const endpoint='https://api.github.com/repos/shayann07/antigravity-computer-use/releases'+(settings.channel==='stable'?'/latest':'?per_page=20');
-   const response=await fetcher(endpoint,{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('update_release_unavailable');let release=await readBoundedJSON(response,4*1024*1024);
-   if(Array.isArray(release))release=release.find(r=>!r.draft);if(!release||release.draft)throw Error('update_release_unavailable');
-   const asset=release.assets?.find(a=>a.name===`update-${process.platform}-${process.arch}.json`);
-   if(!asset){
-    // A previous staged release must not be applied after the selected channel
-    // moves to a release that has no signed package for this platform.
-    const {staged,envelope,available_version,...rest}=state;
-    save({...rest,available:false,attempt_at:Date.now(),checked_at:Date.now(),last_error:null});
-    return {available:false,next_action:'no_signed_release_for_platform'};
+   const metadataName=`update-${process.platform}-${process.arch}.json`;
+   // Stable reads the latest release's signed note from its download link. The
+   // REST API allows 60 anonymous calls an hour per address, which shared
+   // networks exhaust; downloads have no such limit. The note is signed and
+   // pins every file URL, so its location adds no trust. Any failure here
+   // falls back to the API, which also tells a missing platform package apart.
+   let envelope=null;
+   if(settings.channel==='stable')try{
+    const direct=await fetcher('https://github.com/shayann07/antigravity-computer-use/releases/latest/download/'+metadataName,{signal:AbortSignal.timeout(15000)});
+    if(direct?.ok){const note=await readBoundedJSON(direct);if(typeof note?.manifest==='string'&&typeof note?.signature==='string')envelope=note;}
+   }catch{}
+   if(!envelope){
+    const endpoint='https://api.github.com/repos/shayann07/antigravity-computer-use/releases'+(settings.channel==='stable'?'/latest':'?per_page=20');
+    const response=await fetcher(endpoint,{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('update_release_unavailable');let release=await readBoundedJSON(response,4*1024*1024);
+    if(Array.isArray(release))release=release.find(r=>!r.draft);if(!release||release.draft)throw Error('update_release_unavailable');
+    const asset=release.assets?.find(a=>a.name===metadataName);
+    if(!asset){
+     // A previous staged release must not be applied after the selected channel
+     // moves to a release that has no signed package for this platform.
+     const {staged,envelope,available_version,...rest}=state;
+     save({...rest,available:false,attempt_at:Date.now(),checked_at:Date.now(),last_error:null});
+     return {available:false,next_action:'no_signed_release_for_platform'};
+    }
+    const assetURL=new URL(asset.browser_download_url);if(assetURL.protocol!=='https:'||assetURL.hostname!=='github.com'||!assetURL.pathname.startsWith('/shayann07/antigravity-computer-use/releases/download/'))throw Error('update_metadata_origin_invalid');
+    const envelopeResponse=await fetcher(asset.browser_download_url,{signal:AbortSignal.timeout(15000)});if(!envelopeResponse.ok)throw Error('update_metadata_unavailable');
+    envelope=await readBoundedJSON(envelopeResponse);
    }
-   const assetURL=new URL(asset.browser_download_url);if(assetURL.protocol!=='https:'||assetURL.hostname!=='github.com'||!assetURL.pathname.startsWith('/shayann07/antigravity-computer-use/releases/download/'))throw Error('update_metadata_origin_invalid');
-   const envelopeResponse=await fetcher(asset.browser_download_url,{signal:AbortSignal.timeout(15000)});if(!envelopeResponse.ok)throw Error('update_metadata_unavailable');
-   const envelope=await readBoundedJSON(envelopeResponse);
    const bytes=Buffer.from(envelope.manifest,'base64');let m;
    // An expired but correctly signed note is not a failure: keep the working
    // installation, record it quietly and accept a later higher-sequence note.
