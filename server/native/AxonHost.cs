@@ -3954,6 +3954,26 @@ namespace Axon
             int done = 0, misses = 0;
             long scheduled = 0;
             bool focusLost = false;
+            // Stop ends this worker at once, so it cannot answer for itself. It
+            // reports progress as it goes (at most every 100 ms and at each
+            // segment end); the controller keeps the last report for a Stop reply.
+            long lastProgress = -1000;
+            Action<bool> progress = delegate(bool force)
+            {
+                long now = clock.ElapsedMilliseconds;
+                if (!force && now - lastProgress < 100) return;
+                lastProgress = now;
+                try
+                {
+                    Dictionary<string, object> ev = new Dictionary<string, object>();
+                    ev["event"] = "burst_progress";
+                    ev["segments"] = segments.Count;
+                    ev["segments_completed"] = done;
+                    ev["held_ms"] = now;
+                    WriteLine(ev);
+                }
+                catch { }
+            };
             try
             {
                 for (int s = 0; s < segments.Count && !focusLost; s++)
@@ -3975,9 +3995,10 @@ namespace Axon
                         // Windows switches; two misses in a row is a real change.
                         if (window != IntPtr.Zero && !ControlFence.SameKeyboardWindow(window, fg)) { if (++misses >= 2) { focusLost = true; break; } }
                         else misses = 0;
+                        progress(false);
                         System.Threading.Thread.Sleep((int)Math.Max(1, Math.Min(15, end - clock.ElapsedMilliseconds)));
                     }
-                    if (!focusLost) done++;
+                    if (!focusLost) { done++; progress(true); }
                 }
                 finished = true;
             }

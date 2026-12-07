@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Runtime,HUMAN_STOP_HOLD_MS} from '../server/runtime.mjs';
+import {Driver} from '../server/driver.mjs';
 import {recoveryAdvice} from '../server/recovery.mjs';
 import {landedCount} from '../server/plan-runner.mjs';
 
@@ -39,6 +40,29 @@ test('a burst cut short by Esc reports held_ms and segment counts like a finishe
   // Without host details nothing is invented.
   assert.equal(stopped('escape').humanStopError({code:'host_exited'}).result,undefined);
   assert.equal(Runtime.stoppedBurstResult({details:{segments_completed:'1',held_ms:5}}),null);
+});
+
+// On Windows a Stop kills the input worker before it can answer, so a burst
+// cut short came back with no counts. The worker now streams burst_progress;
+// the controller attaches the last report to the cancelled call.
+test('a Windows burst killed by Stop carries its last progress report',()=>{
+  const driver=new Driver({onLog(){}});
+  let rejected=null;const entry={resolve(){},reject:e=>rejected=e,timer:null,input:true,effectful:true,burst:'j:5000,j:5000'};
+  driver.pending.set(1,entry);
+  driver._onLine(JSON.stringify({event:'burst_progress',segments:2,segments_completed:0,held_ms:1900}));
+  driver._onLine(JSON.stringify({event:'burst_progress',segments:2,segments_completed:0,held_ms:2210}));
+  driver._onLine(JSON.stringify({event:'burst_progress',segments:'2',segments_completed:0,held_ms:9999}));
+  driver._failAll(new Error('cancelled'));
+  assert.equal(rejected.code,'input_outcome_unknown');
+  assert.deepEqual(rejected.details,{sent:'j:5000,j:5000',segments:2,segments_completed:0,held_ms:2210},'a malformed report is ignored');
+  const human=stopped('escape').humanStopError(rejected);
+  assert.deepEqual(human.result,{sent:'j:5000,j:5000',segments:2,segments_completed:0,held_ms:2210,interrupted:'stopped'},'release is not claimed before it is confirmed');
+  assert.equal(driver.burstProgress,null);
+  // A call that is not a burst never borrows a stale report.
+  let plain=null;driver.burstProgress={segments:1,segments_completed:1,held_ms:5};
+  driver.pending.set(2,{resolve(){},reject:e=>plain=e,timer:null,input:true,effectful:true,burst:null});
+  driver._failAll(new Error('cancelled'));
+  assert.equal(plain.details,undefined);
 });
 
 test('only a stop a person caused is reported as a human stop',()=>{
