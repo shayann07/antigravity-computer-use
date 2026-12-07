@@ -708,7 +708,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "4ed80a8befd859c4f6a52036f811cbbc792f7e0396578aaad96181b3bc56236e"
+      "sha256": "ebdbd731959d334de55140c09c7c051e31441be696462c6b8957673e4dea381a"
     },
     {
       "path": "release-public-key.pem",
