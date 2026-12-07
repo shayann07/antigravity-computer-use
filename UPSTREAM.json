@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "81fe548ce5e3b3d284723eb722a81c5edea073f0afc470744ed0fff1e9af6b0a"
+      "sha256": "7eb89616b7d18f91bfad84a4277995b3287a1ae5ae6c51f99ba0d484b98de23b"
     },
     {
       "path": "server/native/Glow.cs",
@@ -492,7 +492,7 @@
     },
     {
       "path": "skills/computer-use/references/recovery.md",
-      "sha256": "aa4bbfe77cced9570f8f3de6d619a8f6d6d2d50b842d7d9aa31cfa7936227ce9"
+      "sha256": "85176ede562955dca117d9014bb9d179ddedb7bdd15f7860e600d5a3de2674ea"
     },
     {
       "path": "scripts/measure-run.mjs",

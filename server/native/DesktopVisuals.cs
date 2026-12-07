@@ -396,11 +396,12 @@ namespace Axon {
         internal static float TickAt(double ms,float from,float to) {
             double t=ms/Normal;return t>=1?to:from+(to-from)*EaseInOut((float)Math.Max(0,t));
         }
+        static bool FootWraps{get{return Guardian.StopHotkeyName.Split('+').Length>3;}}
         // Places the items; returns the panel's height.
         internal static float MenuLayout(System.Collections.Generic.List<MenuItem> items) {
             float y=6;
             foreach(MenuItem item in items) {
-                float height=item.Kind=="head"?30:item.Kind=="rule"?13:item.Kind=="foot"?58:44;
+                float height=item.Kind=="head"?30:item.Kind=="rule"?13:item.Kind=="foot"?(FootWraps?80:58):44;
                 item.Bounds=new RectangleF(6,y,MenuWidth-12,height);y+=height;
             }
             return y+6;
@@ -478,11 +479,13 @@ namespace Axon {
                 if(item.Kind=="head")Text(g,item.Text,small,Mist,new RectangleF(box.X+12,box.Y+6,box.Width-24,20));
                 else if(item.Kind=="rule")using(Pen rule=new Pen(Color.FromArgb(26,255,255,255),1))g.DrawLine(rule,box.X+8,box.Y+6.5f,box.Right-8,box.Y+6.5f);
                 else if(item.Kind=="foot") {
-                    // "Esc or Ctrl Alt F12 stops at once", with the keys as keys.
+                    // "Esc or Ctrl Alt F12 stops at once", with the keys as keys. The fallback
+                    // Stop hotkey has four keys and pushes "stops at once." to its own line.
                     float x=box.X+12,y=box.Y+8;
                     x=KeyCap(g,"Esc",x,y,cap,PaperText)+5;
                     float or=TextWidth(g,"or",small);Text(g,"or",small,Mist,new RectangleF(x,y,or+2,20));x+=or+5;
-                    foreach(string key in new string[]{"Ctrl","Alt","F12"})x=KeyCap(g,key,x,y,cap,PaperText)+4;
+                    foreach(string key in Guardian.StopHotkeyName.Split('+'))x=KeyCap(g,key,x,y,cap,PaperText)+4;
+                    if(FootWraps){x=box.X+11;y+=22;}
                     Text(g,"stops at once.",small,Mist,new RectangleF(x+1,y,box.Right-x-8,20));
                     Text(g,"Your own mouse and keyboard don't pause it.",small,Mist,new RectangleF(box.X+12,y+22,box.Width-24,20));
                 } else {
@@ -653,6 +656,17 @@ namespace Axon {
                 using(Bitmap image=new Bitmap((MenuWidth+2*MenuMargin)*2,(int)((tall+2*MenuMargin)*2),PixelFormat.Format32bppArgb)) {
                     using(Graphics g=Graphics.FromImage(image)){g.Clear(Color.FromArgb(31,33,40));g.ScaleTransform(2,2);Menu(g,items,tall,2,0);}
                     image.Save(Path.Combine(directory,"menu.png"),ImageFormat.Png);
+                }
+                // menu.fallback: the same menu while the fallback Stop hotkey is the live one.
+                {
+                    string live=Guardian.StopHotkeyName;Guardian.StopHotkeyName="Ctrl+Alt+Shift+F12";
+                    try {
+                        float fallbackTall=MenuLayout(items);
+                        using(Bitmap image=new Bitmap((MenuWidth+2*MenuMargin)*2,(int)((fallbackTall+2*MenuMargin)*2),PixelFormat.Format32bppArgb)) {
+                            using(Graphics g=Graphics.FromImage(image)){g.Clear(Color.FromArgb(31,33,40));g.ScaleTransform(2,2);Menu(g,items,fallbackTall,2,0);}
+                            image.Save(Path.Combine(directory,"menu-fallback.png"),ImageFormat.Png);
+                        }
+                    } finally {Guardian.StopHotkeyName=live;MenuLayout(items);}
                 }
                 using(Bitmap image=new Bitmap((MenuWidth+2*MenuMargin)*2,(int)((dockTall+2*MenuMargin)*2),PixelFormat.Format32bppArgb)) {
                     using(Graphics g=Graphics.FromImage(image)){g.Clear(Color.FromArgb(31,33,40));g.ScaleTransform(2,2);Menu(g,docks,dockTall,12,0);}

@@ -97,7 +97,7 @@ Manual direct installations default to standalone native app/session and sensiti
 
 This does not read or change Antigravity's Turbo preset. The host agent is responsible for required user/sensitive-effect review before running the script. Broad terminal grants grant broad desktop authority. Native identity, frame, budget, watchdog and Stop checks remain active. The mode is fixed deployment configuration, not a model-controlled action flag.
 
-Normal physical mouse and keyboard activity never pauses the agent, and there is no Pause or Resume. Esc, Ctrl+Alt+F12 or the bar's Stop ends the task at once; the next `ready` starts a fresh task. Never restart a service to bypass Stop. Windows virtual desktops share one mouse, keyboard and active screen capture.
+Normal physical mouse and keyboard activity never pauses the agent, and there is no Pause or Resume. Esc, Ctrl+Alt+F12 (Ctrl+Alt+Shift+F12 on Windows when another program holds Ctrl+Alt+F12; `ready` names it) or the bar's Stop ends the task at once; the next `ready` starts a fresh task. Never restart a service to bypass Stop. Windows virtual desktops share one mouse, keyboard and active screen capture.
 
 ## Recording the visible controls
 

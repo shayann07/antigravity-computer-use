@@ -146,7 +146,7 @@ always click-only, so it can't type commands into them.
 ## One key stops computer use
 
 <p align="center">
-  <img src="docs/media/settings-menu.png" width="380" alt="The Settings menu: show bar and glow in recordings, move the bar, glow brightness, and a reminder that Esc or Ctrl+Alt+F12 stops at once.">
+  <img src="docs/media/settings-menu.png" width="380" alt="The Settings menu: show bar and glow in recordings, move the bar, glow brightness, and a reminder that Esc or Ctrl+Alt+F12 stops at once (Ctrl+Alt+Shift+F12 if another program holds that key).">
 </p>
 
 <kbd>Esc</kbd> stops it at once, wherever you are, and lets go of every key and
