@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "40483dd854f1fe83ce52d5143ca5e6b61fc3f2e407e7dac6a9875a57d2d1874e",
+      "local_sha256": "0b0bc8c20bd8e6c5025219ad9892a53c87443fe41431af775e31fe816be260c4",
       "modified": true
     },
     {
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "c23752183cbfdafcaa9310ef9170e2a4b3d1d70c1a6baad5d995191877d84d72"
+      "sha256": "e90a6066503fb6b65817ae5ea771e0ff98899061c662d487f9a895e4f3793e19"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "dc7152a9cddddf3afe7bd64f93787b4af0c8810b936488807feb424d125d4429"
+      "sha256": "45998820ac4ccb88ba86b810f8f42c0ac3092d94f510c846d81c841724d822fe"
     },
     {
       "path": "tests/install.test.mjs",
@@ -940,7 +940,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "49f07e18df3763019a62882fc2f4784d59e4be53c98849667f0d5fb2cb4372d9"
+      "sha256": "62ee1f87e3e9999a57d558a8a1d315af254304beff6dd0622e65dfbfecc5e091"
     },
     {
       "path": "server/native/macos/MacPhosphorIcons.swift",

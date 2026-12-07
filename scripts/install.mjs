@@ -7,6 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState,readTaskRecord} from '../server/atomic-json.mjs';
 import {deploymentPinned} from '../server/update-core.mjs';
+import {compileWindowsHost,hostReadable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
 import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
@@ -34,7 +35,7 @@ function canonicalDestination(directory){
 }
 // Inert installer unit fixtures inject this filesystem boundary, like the
 // runtime's mock driver. No CLI/environment/model argument can disable it.
-export function install({bundle=here,target,home=os.homedir(),workspace=null,legacyProfiles=false,alsoClaudeCode,alsoCodex,skillRoots=[],integration='direct',permissionMode,sidecar,stagedUpdate=false,updateMode,updateChannel,updatePin,reporting,journalCreated,prepareStorage=(folder,helper,purpose='install')=>storageOperation(purpose,folder,{helper})}={}){
+export function install({bundle=here,target,home=os.homedir(),workspace=null,legacyProfiles=false,alsoClaudeCode,alsoCodex,skillRoots=[],integration='direct',permissionMode,sidecar,stagedUpdate=false,updateMode,updateChannel,updatePin,reporting,journalCreated,buildHost=compileWindowsHost,prepareStorage=(folder,helper,purpose='install')=>storageOperation(purpose,folder,{helper})}={}){
  if(!['direct','mcp'].includes(integration)||permissionMode!=null&&!['standalone','host-managed'].includes(permissionMode))throw new Error('Invalid integration/permission mode');
  bundle=path.resolve(bundle);
  const stamp=new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8);
@@ -56,10 +57,19 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
   }
  }
  enumerate(bundle);
- if(inventory.length!==Object.keys(metadata.files).length||inventory.some(name=>!Object.hasOwn(metadata.files,name)))throw new Error('Bundle inventory differs from the manifest; every payload file must be sealed.');
+ // Antivirus can remove the prebuilt Windows host or leave it unreadable. A
+ // bundle that seals the host's source can still install: the source is
+ // checked like every other file, and the host is rebuilt from it below.
+ // Only this one file may be missing, and only when all its source is sealed.
+ const hostName='bin/'+platform.host;
+ const hostSources=process.platform==='win32'?WINDOWS_HOST_SOURCE_NAMES.map(name=>HOST_SOURCE_FOLDER+'/'+name):[];
+ const rebuildHost=hostSources.length>0&&hostSources.every(name=>Object.hasOwn(metadata.files,name))&&Object.hasOwn(metadata.files,hostName)&&!hostReadable(path.join(bundle,hostName));
+ const expected=Object.keys(metadata.files).filter(name=>!(rebuildHost&&name===hostName&&!inventory.includes(name)));
+ if(inventory.length!==expected.length||inventory.some(name=>!Object.hasOwn(metadata.files,name)))throw new Error('Bundle inventory differs from the manifest; every payload file must be sealed.');
  // Validate before making backups, writing config or installing executable bytes.
  for(const [name,expected] of Object.entries(metadata.files)){
   if(!name||name.includes('\\')||name.split('/').some(p=>!p||p==='.'||p==='..')||path.isAbsolute(name)||!/^[a-f0-9]{64}$/.test(expected))throw new Error('Invalid bundle manifest entry: '+name);
+  if(rebuildHost&&name===hostName)continue;
   const actual=createHash('sha256').update(fs.readFileSync(path.join(bundle,name))).digest('hex');
   if(actual!==expected)throw new Error('Bundle integrity check failed: '+name);
  }
@@ -132,7 +142,7 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  const launcher=path.join(target,scope?`cu-${scope}.mjs`:'cu.mjs');
  const launcherNode=path.join(target,(scope?`cu-${scope}-node`:'cu-node')+(process.platform==='win32'?'.exe':''));
  const controllerStart=path.join(target,(scope?`Start Computer Use-${scope}`:'Start Computer Use')+(process.platform==='win32'?'.cmd':'.command'));
- if(!fs.existsSync(path.join(bundle,'bin',platform.host))||!fs.existsSync(path.join(bundle,platform.node)))throw new Error('Run the bundle build first; prebuilt native host and Node are required.');
+ if(!rebuildHost&&!fs.existsSync(path.join(bundle,'bin',platform.host))||!fs.existsSync(path.join(bundle,platform.node)))throw new Error('Run the bundle build first; prebuilt native host and Node are required.');
  const base=workspace?path.join(path.resolve(workspace),'.agents'):path.join(home,'.gemini','config');
  const configs=workspace?[path.join(base,'mcp_config.json')]:[...new Set([path.join(base,'mcp_config.json'),...(legacyProfiles?['antigravity','antigravity-ide','antigravity-cli'].filter(p=>fs.existsSync(path.join(home,'.gemini',p))).map(p=>path.join(home,'.gemini',p,'mcp_config.json')):[])])];
  const entry={command:path.join(release,platform.node),args:[path.join(release,'server','index.mjs')],env:{AGCU_DATA_DIR:path.join(target,'data'),AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual'}};
@@ -209,7 +219,15 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  journalCreated?.(rollbackFile);
  let switching=false;
  try{
- fs.mkdirSync(path.dirname(release),{recursive:true});fs.cpSync(bundle,release,{recursive:true});
+ fs.mkdirSync(path.dirname(release),{recursive:true});
+ const skippedHost=path.resolve(bundle,'bin',platform.host);
+ fs.cpSync(bundle,release,{recursive:true,filter:source=>!(rebuildHost&&path.resolve(source)===skippedHost)});
+ // The release keeps no host file of its own here; ensureHost finds the
+ // sealed source beside it and uses this build, named after that source.
+ if(rebuildHost){
+  console.error('AxonHost.exe in this download was removed or blocked, probably by antivirus. Building it from the included source with the Windows C# compiler.');
+  buildHost({sources:hostSources.map(name=>path.join(release,name)),dir:path.join(target,'data','bin'),log:line=>console.error(line)});
+ }
  fs.writeFileSync(path.join(release,'desktop-policy.json'),JSON.stringify({permission_mode:permissionMode,data_dir:path.join(target,'data'),idle_policy:sidecar||workspace&&registry.global?.sidecar===true?'release':'shutdown'},null,2));
  // No batch wrapper: CMD would reparse percent signs and shell metacharacters
  // in model-supplied text. A Node entrypoint preserves the actual argv.
