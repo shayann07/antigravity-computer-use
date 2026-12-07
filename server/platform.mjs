@@ -36,10 +36,39 @@ export function resolveMacApp(raw,{home=os.homedir(),isDir=p=>fs.statSync(p,{thr
   for(const dir of macAppDirs(home)){const candidate=path.posix.join(dir,name);if(isDir(candidate))return realpath(candidate);}
   return null;
 }
+// On Windows a bare name ("notepad", "notepad.exe", "chrome.exe") is looked
+// up as a person would expect it to open. Windows 11's Notepad, Paint and
+// Calculator are Store apps, whose System32 copies are stubs that hand off and
+// exit, so their package is tried first. Then the App Paths registrations
+// (Chrome, Edge, Office) and the Windows folders. Anything with a slash,
+// backslash or drive letter is a path and is used exactly as given.
+const STORE_APPS={notepad:['Microsoft.WindowsNotepad','Notepad\\Notepad.exe'],mspaint:['Microsoft.Paint','PaintApp\\mspaint.exe'],paint:['Microsoft.Paint','PaintApp\\mspaint.exe'],calc:['Microsoft.WindowsCalculator','CalculatorApp.exe'],calculator:['Microsoft.WindowsCalculator','CalculatorApp.exe']};
+const PACKAGES='HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
+export function regQuery(args){const r=spawnSync('reg',['query',...args],{encoding:'utf8',windowsHide:true,timeout:5000});return r.status===0?r.stdout:'';}
+const regValue=(text,name)=>{for(const line of String(text).split(/\r?\n/)){const m=line.match(/^\s+(\S.*?)\s+REG_(?:EXPAND_)?SZ\s+(.*)$/);if(m&&(name===null?m[1]==='(Default)':m[1]===name))return m[2].trim();}return null;};
+export function resolveWindowsApp(raw,{query=regQuery,exists=p=>fs.statSync(p,{throwIfNoEntry:false})?.isFile()===true,systemRoot=process.env.SystemRoot||'C:\\Windows'}={}){
+  if(typeof raw!=='string'||!raw||/[\\/:]/.test(raw)||raw.startsWith('.'))return null;
+  const base=raw.toLowerCase().replace(/\.exe$/,'');if(!/^[a-z0-9._-]+$/.test(base))return null;
+  const store=STORE_APPS[base];
+  if(store){
+    const versions=part=>part.split('_')[1]?.split('.').map(Number)||[];
+    const newer=(a,b)=>{const x=versions(a),y=versions(b);for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (y[i]||0)-(x[i]||0);}return 0;};
+    // reg prints each subkey with the long hive name (HKEY_CURRENT_USER\...).
+    const name=key=>key.slice(key.lastIndexOf('\\')+1);
+    const keys=String(query([PACKAGES])).split(/\r?\n/).map(l=>l.trim()).filter(l=>/\\AppModel\\Repository\\Packages\\[^\\]+$/i.test(l)&&name(l).startsWith(store[0]+'_'));
+    for(const key of keys.sort((a,b)=>newer(name(a),name(b)))){
+      const root=regValue(query([key,'/v','PackageRootFolder']),'PackageRootFolder');
+      if(root){const exe=path.win32.join(root,store[1]);if(exists(exe))return exe;}
+    }
+  }
+  for(const hive of ['HKCU','HKLM']){const exe=regValue(query([hive+'\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\'+base+'.exe','/ve']),null)?.replace(/^"|"$/g,'');if(exe&&exists(exe))return exe;}
+  for(const dir of [path.win32.join(systemRoot,'System32'),systemRoot]){const exe=path.win32.join(dir,base+'.exe');if(exists(exe))return exe;}
+  return null;
+}
 export function launchTarget(raw,platform=process.platform){
-  const app=platform==='darwin'?resolveMacApp(raw)??path.resolve(raw):path.resolve(raw);
+  const app=platform==='darwin'?resolveMacApp(raw)??path.resolve(raw):platform==='win32'?resolveWindowsApp(raw)??path.resolve(raw):path.resolve(raw);
   if(platform==='win32'){
-    if(!fs.existsSync(app)||path.extname(app).toLowerCase()!=='.exe')throw Object.assign(Error('Supply an existing .exe path. Store apps (Paint, Calculator, Notepad on Windows 11) have no usable alias in System32 or WindowsApps; pass the real executable inside the package, found with (Get-AppxPackage <name>).InstallLocation.'),{code:'invalid_application'});
+    if(!fs.existsSync(app)||path.extname(app).toLowerCase()!=='.exe')throw Object.assign(Error('Supply an existing .exe path, or a name Windows registers (notepad, mspaint, calc, chrome.exe, msedge.exe, winword.exe). For another Store app, pass the real executable inside its package, found with (Get-AppxPackage <name>).InstallLocation.'),{code:'invalid_application'});
     return {app,executable:app};
   }
   if(platform!=='darwin'||path.extname(app)!=='.app'||!fs.statSync(app,{throwIfNoEntry:false})?.isDirectory())

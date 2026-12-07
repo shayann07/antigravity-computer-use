@@ -7,7 +7,7 @@ Run `ready` once. Follow `next_action`:
 If `update_notice` is returned, mention its short message once. Do not dump update
 state, restart the host or interrupt the requested task to investigate it.
 - `discover_or_launch`: choose `apps` for an existing/unknown window or `launch --app 'D:\Apps\Example.exe' --observe --reason 'Open the requested app'` for a known executable.
-  Windows 11 Store apps (Paint, Calculator, Notepad) need the real `.exe` inside their package: `(Get-AppxPackage Microsoft.Paint).InstallLocation`; aliases in System32 or WindowsApps are refused.
+  On Windows a bare name works for `notepad`, `mspaint`, `calc` (their Store packages) and for apps Windows registers, such as `chrome.exe`, `msedge.exe` or `winword.exe`. Any other Store app needs the real `.exe` inside its package: `(Get-AppxPackage <name>).InstallLocation`.
 - `report_and_wait_for_human` or `control_stopped`: the human pressed Esc or Stop. That halted input and ended your task. Report what you did and what is left, then wait for the human. Never retry immediately or start another batch.
   When the human asks you to continue, `ready --session-handle H` starts a fresh task; apps approved earlier in this conversation are not asked again.
 - `ask_human_before_resume`: an older native helper still reports a pause. There is no Resume. Ask the human to press Esc, then run `ready` for a fresh task.

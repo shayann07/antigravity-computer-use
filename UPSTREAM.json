@@ -560,7 +560,7 @@
     },
     {
       "path": "server/platform.mjs",
-      "sha256": "0b2d72697a17dc1905781cf25fd88a46768f2edfe046e7b471486738509427d2"
+      "sha256": "15b7df8084d8abebded4eb33d1cd1c50c5d3e83582e8f30e3315d27473458cad"
     },
     {
       "path": "server/control-contract.json",
@@ -880,7 +880,7 @@
     },
     {
       "path": "tests/ready-shortcuts.test.mjs",
-      "sha256": "1c0301916ae89f4455f631fca0b99b17d841e3c2de30dd187dbfdb7a75275810"
+      "sha256": "58cddaffa83de1b1b4c3b91f66ee62dc8437a202a22426fff69f3d46742c303e"
     },
     {
       "path": "tests/skill-guidance.test.mjs",
