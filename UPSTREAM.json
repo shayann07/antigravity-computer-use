@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "7bcef57af4a44e676f785fa894ed80248a5b89d910bdff38366be5634cdcf5ad",
+      "local_sha256": "6902949dc708eebbcf4026c975b443ffb8739cea0f225c6d97ca7b6dae7831a3",
       "modified": true
     },
     {
@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "48f6f69923f1adf1b7eccbaa1cef79cd77e2b3350a320936e42d263b57a80431",
+      "local_sha256": "46f36e9a7c3fd7657b1ddd76ca09926d6497bd7986a3743ad2f2aecba601c00b",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "9a3fd10183609fec3273b13cd6930f72ce761b621ea9d58990e9695b706fff5c"
+      "sha256": "554c200762ec8eafe9444940b50e4276561c6d0ff66ce4b2591e3d0514835239"
     },
     {
       "path": "server/mcp.mjs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "0f904d52596d9eed1ae190d11c114b905f016e037c471c974aada898562bf0d0"
+      "sha256": "462bca5499948e9e0c44e8e122088667c2892351cbeb3c9cc175260983f6f053"
     },
     {
       "path": "server/desktop-tools.mjs",

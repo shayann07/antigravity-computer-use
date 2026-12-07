@@ -483,6 +483,12 @@ export class Runtime {
     const stop=this.humanStop;if(!stop||this.state!=='stopped'||!HUMAN_STOP_REASONS.has(this.lastControlReason))return null;
     const remaining=stop.at+HUMAN_STOP_HOLD_MS-now;return remaining>0?{reason:stop.reason,remaining}:null;
   }
+  // The fields a finished burst reports, for a burst a Stop cut short, or null.
+  // Only known counts pass: the host attaches them once every key is released.
+  static stoppedBurstResult(error){
+    const d=error?.details;if(!d||!Number.isSafeInteger(d.segments_completed)||!Number.isSafeInteger(d.held_ms))return null;
+    return {sent:String(d.sent??''),segments:Number.isSafeInteger(d.segments)?d.segments:null,segments_completed:d.segments_completed,held_ms:d.held_ms,interrupted:'stopped',keys_released:d.keys_released===true};
+  }
   // What a call cut short by a human stop reports instead of its own error.
   // Esc ends the native worker, so the call itself only sees host_exited or a
   // similar uncertain failure, which reads like a crash. null when no human
@@ -490,7 +496,8 @@ export class Runtime {
   humanStopError(error){
     if(this.state!=='stopped'||!HUMAN_STOP_REASONS.has(this.lastControlReason))return null;
     const reason=this.humanStop?.reason||this.lastControlReason;
-    return {stopped_by_human:true,stop_reason:reason,error:{code:'control_stopped',message:`The human ${HUMAN_STOP_WORDS[reason]||'stopped the task'} while this was running, so input stopped. Part of this action may already have been sent. Do not call ready or retry: report what was done and wait for the human to ask again.`,...(error?.code&&error.code!=='control_stopped'?{interrupted:error.code}:{})}};
+    const burst=Runtime.stoppedBurstResult(error);
+    return {stopped_by_human:true,stop_reason:reason,...(burst?{result:burst}:{}),error:{code:'control_stopped',message:`The human ${HUMAN_STOP_WORDS[reason]||'stopped the task'} while this was running, so input stopped. Part of this action may already have been sent. Do not call ready or retry: report what was done and wait for the human to ask again.`,...(error?.code&&error.code!=='control_stopped'?{interrupted:error.code}:{})}};
   }
   // Esc can end the native worker a moment before the guardian's stopped
   // state arrives, so a failure Esc typically causes waits briefly for it.

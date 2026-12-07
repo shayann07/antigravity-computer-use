@@ -155,6 +155,8 @@ export class Driver {
     } else {
       const e = msg.error || {};
       const error=new HostError(e.code || 'host_error', e.message || 'Unknown host error', e.hint);
+      // A Stop that cut a timed burst short reports what was already held.
+      if(e.details&&typeof e.details==='object'&&!Array.isArray(e.details))error.details=e.details;
       // Cleanup failure and uncertain action delivery can both be true. Keep
       // the cleanup error so the controller remains stopped, and carry the
       // delivery uncertainty separately to prevent an automatic replay.

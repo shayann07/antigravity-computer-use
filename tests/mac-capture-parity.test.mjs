@@ -79,6 +79,22 @@ test('macOS timed key bursts are parsed before focus, ledgered, and always relea
  for(const refused of ['esc','cmd','ctrl','option','shift','fn','capslock'])assert.ok(host.includes(`"${refused}"`),refused);
 });
 
+test('a macOS burst stopped by Esc still reports held_ms and segment counts',()=>{
+ const host=read('../server/native/AxonHost.swift'),driver=read('../server/driver.mjs'),service=read('../server/desktop-service.mjs');
+ const run=host.slice(host.indexOf('func macRunKeyBurst('),host.indexOf('func opKey('));
+ // Only after every key is released, and only for a Stop, is the partial burst known.
+ assert.match(run,/if released, let stop = failure as\? AxonError, stop\.code == "control_stopped" \{/);
+ for(const field of ['"sent"','"segments"','"segments_completed"','"held_ms": elapsed()','"interrupted": "stopped"','"keys_released": true'])assert.ok(run.includes(field),field);
+ assert.ok(run.indexOf('stop.code == "control_stopped"')<run.indexOf('if let failure = failure { throw failure }'),'the stop is reported before the general rethrow');
+ // The reply keeps control_stopped and its details instead of an unknown outcome.
+ const loop=host.slice(host.indexOf('func readLoop('));
+ assert.match(loop,/let known = cleaned && e\.details != nil/);
+ assert.match(loop,/MacFence\.didDispatch && !known \? "input_outcome_unknown" : e\.code/);
+ assert.match(loop,/if known, let d = e\.details \{ err\["details"\] = d \}/);
+ assert.match(driver,/if\(e\.details&&typeof e\.details==='object'&&!Array\.isArray\(e\.details\)\)error\.details=e\.details;/);
+ assert.match(service,/stoppedBurstResult\?\.\(error\);if\(burst\)result\.result=burst;/);
+});
+
 test('a macOS chord releases its key without the focus fence, so Cmd+N is not an unknown outcome',()=>{
  const host=read('../server/native/AxonHost.swift');
  const opKey=host.slice(host.indexOf('func opKey('),host.indexOf('func opScroll('));

@@ -47,8 +47,11 @@ struct AxonError: Error {
     let code: String
     let message: String
     let hint: String?
-    init(_ code: String, _ message: String, _ hint: String? = nil) {
-        self.code = code; self.message = message; self.hint = hint
+    // What an operation cut short by a Stop had already done, when that is
+    // known for certain (a timed burst's segments and held time).
+    let details: [String: Any]?
+    init(_ code: String, _ message: String, _ hint: String? = nil, details: [String: Any]? = nil) {
+        self.code = code; self.message = message; self.hint = hint; self.details = details
     }
 }
 
@@ -1277,6 +1280,12 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     if !released || failure != nil { released = MacInputLedger.recover() }
     let shots = recorder?.stop() ?? []
     if !released { MacFence.emergency("input_cleanup_failed") }
+    // A Stop between key events leaves a known partial burst once every key is
+    // released: report it with the fields a finished burst carries.
+    if released, let stop = failure as? AxonError, stop.code == "control_stopped" {
+        throw AxonError(stop.code, stop.message, stop.hint, details: ["sent": spec, "segments": segments.count, "segments_completed": done,
+                                                                      "held_ms": elapsed(), "interrupted": "stopped", "keys_released": true])
+    }
     if let failure = failure { throw failure }
     if !released { throw AxonError("input_cleanup_failed", "Held keys could not be confirmed released; inspect before continuing.") }
     if finished && !shots.isEmpty {
@@ -1715,8 +1724,12 @@ func readLoop() {
         } catch let e as AxonError {
             let cleaned = MacInputLedger.recover()
             if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : e.code, "message": e.message]
+            // Details are only attached when the partial outcome is known, so
+            // they keep their own code instead of an unknown outcome.
+            let known = cleaned && e.details != nil
+            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": e.message]
             if let h = e.hint { err["hint"] = h }
+            if known, let d = e.details { err["details"] = d }
             emit(["id": reqId, "ok": false, "error": err])
         } catch {
             let cleaned = MacInputLedger.recover()
