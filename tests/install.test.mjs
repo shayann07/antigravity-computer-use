@@ -138,6 +138,29 @@ test('a live desktop service blocks update before backups, executable or configu
  assert.throws(()=>install({bundle,target,home}),/still running.*(shutdown|Quit Antigravity)/);assert(!fs.existsSync(path.join(target,'backups')));assert(!fs.existsSync(path.join(target,'releases')));assert(!fs.existsSync(home));assert.equal(fs.readFileSync(path.join(target,'data/desktop-session.json'),'utf8'),session);
 });
 
+test('a stale update lock from an exited worker is cleared; a live one or an interrupted switch still blocks',()=>{
+ const dir=fs.mkdtempSync(path.join(root,'lock-')),bundle=path.join(dir,'bundle');
+ fs.mkdirSync(path.join(bundle,'skills/computer-use'),{recursive:true});
+ writeFixture(bundle);fs.writeFileSync(path.join(bundle,'skills/computer-use/SKILL.md'),'fixture');seal(bundle);
+ const exited=spawnSync(process.execPath,['-e','']).pid;assert(Number.isSafeInteger(exited)&&exited>0);
+ const lockAt=target=>{fs.mkdirSync(target,{recursive:true});const file=path.join(target,'update.lock');return file;};
+ // Live owner (this process): refused before any write.
+ const live=path.join(dir,'live');fs.writeFileSync(lockAt(live),JSON.stringify({pid:process.pid,at:new Date().toISOString()}));
+ assert.throws(()=>install({bundle,target:live,home:path.join(dir,'h1')}),/An update owns this installation/);
+ assert(!fs.existsSync(path.join(live,'releases')));assert(fs.existsSync(path.join(live,'update.lock')));
+ // Exited owner during an interrupted file switch: still the updater's to recover.
+ const switching=path.join(dir,'switching');fs.writeFileSync(lockAt(switching),JSON.stringify({pid:exited,at:new Date().toISOString()}));
+ fs.writeFileSync(path.join(switching,'update-switching.json'),'{}');
+ assert.throws(()=>install({bundle,target:switching,home:path.join(dir,'h2')}),/An update owns this installation/);
+ assert(fs.existsSync(path.join(switching,'update.lock')));
+ // Exited owner and no switch in progress: the stale lock is removed and the install proceeds.
+ const stale=path.join(dir,'stale');fs.writeFileSync(lockAt(stale),JSON.stringify({pid:exited,at:new Date().toISOString()}));
+ const result=install({bundle,target:stale,home:path.join(dir,'h3')});
+ assert(result.release&&fs.existsSync(result.release));assert(!fs.existsSync(path.join(stale,'update.lock')));
+ // A fresh, unreadable lock may still be mid-write by a live worker: refused.
+ const fresh=path.join(dir,'fresh');fs.writeFileSync(lockAt(fresh),'');
+ assert.throws(()=>install({bundle,target:fresh,home:path.join(dir,'h4')}),/An update owns this installation/);
+});
 test('unsealed extra code is refused before any installation write',()=>{
  const dir=fs.mkdtempSync(path.join(root,'extra-')),bundle=path.join(dir,'bundle'),target=path.join(dir,'installed');
  fs.mkdirSync(path.join(bundle,'skills/computer-use'),{recursive:true});
