@@ -86,7 +86,7 @@ keyboard input). Code signing through the SignPath Foundation is in progress ([#
 If Defender removes `AxonHost.exe` before or after you install, you usually don't need to do
 anything: the installer and the app rebuild it from the C# source included in the download,
 with the compiler built into Windows. That source is checked against the release manifest first.
-The steps below are for when you'd rather keep the prebuilt file.
+If Defender removed the whole download, or you'd rather keep the prebuilt file, use the steps below.
 
 1. Check that your copy is ours: compare the archive's SHA-256 with `SHA256SUMS.txt`
    from the release page (see "Or by hand" above).
