@@ -30,7 +30,11 @@ export class TaskOwnership {
   if(name==='computer_end'&&!this.owner&&state?.recovered_task===true)return;
   if(this.owner&&!this.owner.used&&this.now()>this.owner.until)this.owner=null;
   const owner=this.owner;
-  if(!owner)denied('task_required','Run ready once and use its task_token with --task on subsequent task commands.');
+  // A well-formed token with no task held is stale: its task ended, or the
+  // controller restarted. Say so; "run ready once" read as a usage error.
+  if(!owner)denied('task_required',typeof token==='string'&&/^[a-f0-9]{64}$/.test(token)
+   ?'This task token is no longer valid: its task ended or the controller restarted. Run ready to start a fresh task and use its new task_token.'
+   :'Run ready once and use its task_token with --task on subsequent task commands.');
   if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||token.length!==64||!timingSafeEqual(Buffer.from(token),Buffer.from(owner.token)))denyOwned(state,'This call does not own the current task. Wait for its owner to end it; emergency Stop remains available.');
   owner.used=true;
  }

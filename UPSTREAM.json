@@ -904,11 +904,11 @@
     },
     {
       "path": "server/task-ownership.mjs",
-      "sha256": "aa4a89c21027354e694e3dc7cec649d8782f808d4c8647c434c02efe468148d2"
+      "sha256": "fd52b512eaec8cfcf519e80ee0656f8bf9ce3a4c0e9aa204ecdecabbfd75288d"
     },
     {
       "path": "tests/task-ownership.test.mjs",
-      "sha256": "b6463ce951c7c4f0b659af7a1950c6d0f4b5ae623f6be326af5bef20fc50c858"
+      "sha256": "b28dd7716a20e0ebfa60749215e2ee07522872174e3a8e6dc0bc446da28321e0"
     },
     {
       "path": "tests/installation-location.test.mjs",

@@ -7,6 +7,14 @@ test('passive End is idempotent but cannot revoke an open task or grant',()=>{
  for(const state of [{state:'active',task_open:false},{state:'idle',task_open:true},{state:'idle',task_open:false,approved_apps:['app']}])assert.throws(()=>owner.authorize('computer_end',undefined,state),{code:'task_required'});
  owner.claim({state:'idle',task_open:false});assert.throws(()=>owner.authorize('computer_end',undefined,{state:'idle',task_open:false}),{code:'task_owned'});
 });
+// After a controller restart a Mac agent sent its old token and was told
+// "Run ready once", which read like a usage error. A stale token now says so.
+test('a well-formed token with no task held is reported as stale, not as missing',()=>{
+ const owner=new TaskOwnership(),open={state:'idle',task_open:true};
+ assert.throws(()=>owner.authorize('computer_type','a'.repeat(64),open),{code:'task_required',message:/no longer valid: its task ended or the controller restarted\. Run ready/});
+ assert.throws(()=>owner.authorize('computer_type',undefined,open),{code:'task_required',message:/^Run ready once/});
+ assert.throws(()=>owner.authorize('computer_type','not-a-token',open),{code:'task_required',message:/^Run ready once/});
+});
 test('unused claims expire; used claims never expire or transfer by age',()=>{
  let now=0;const owner=new TaskOwnership({now:()=>now}),idle={state:'idle',task_open:false};const old=owner.claim(idle);now=30001;const token=owner.claim(idle);assert.notEqual(token,old);assert.throws(()=>owner.authorize('computer_end',old,idle),{code:'task_owned'});owner.authorize('computer_ready',token,idle);now+=86400000;assert.throws(()=>owner.claim(idle),{code:'task_owned'});owner.authorize('computer_stop',null,idle);owner.ended();assert(owner.claim(idle));
 });
