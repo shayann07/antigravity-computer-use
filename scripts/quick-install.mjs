@@ -6,7 +6,14 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
-import {hostRebuildable} from '../server/build.mjs';
+// The bootstrap scripts download this file on its own, beside the archive, so
+// it must import nothing from the repository. The installer it calls applies
+// the full host-source rule (build.mjs hostRebuildable) before it builds.
+const HOST='bin/AxonHost.exe';
+function hostMayBeAbsent(folder,manifest){
+ if(process.platform!=='win32'||!Object.hasOwn(manifest.files,HOST)||!Object.hasOwn(manifest.files,'native-src/AxonHost.cs'))return false;
+ let fd=null;try{fd=fs.openSync(path.join(folder,HOST),'r');return fs.readSync(fd,Buffer.alloc(2),0,2,0)!==2;}catch{return true;}finally{if(fd!==null)try{fs.closeSync(fd);}catch{}}
+}
 
 const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
@@ -22,8 +29,8 @@ export function verifyPayload(folder,manifest,{installed=false}={}){
  visit(folder);
  // A Windows host removed by antivirus is rebuilt from its sealed source by the
  // installer, so that one file may be absent; everything else must match.
- const hostGone=hostRebuildable(folder,manifest.files);
- const present=hostGone&&!actual.includes('bin/AxonHost.exe')?expected.filter(name=>name!=='bin/AxonHost.exe'):expected;
+ const hostGone=hostMayBeAbsent(folder,manifest);
+ const present=hostGone&&!actual.includes('bin/AxonHost.exe')?expected.filter(name=>name!==HOST):expected;
  if(JSON.stringify(actual.sort())!==JSON.stringify(present))throw Error('Release inventory does not match its sealed manifest.');
  for(const [name,digest]of Object.entries(manifest.files)){
   if(hostGone&&name==='bin/AxonHost.exe')continue;

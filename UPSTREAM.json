@@ -532,7 +532,7 @@
     },
     {
       "path": "scripts/quick-install.mjs",
-      "sha256": "45a48ea6b56aab3e103e4c5b8e525a4ec9a3faeb2995612691d94088cd676f8f"
+      "sha256": "4ab57bde583561abe4806b75950649e77611ec6997075542d398355d1068afce"
     },
     {
       "path": "tests/quick-install.test.mjs",

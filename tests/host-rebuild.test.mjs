@@ -114,3 +114,10 @@ test('quick-install still refuses a missing host when no source is sealed',windo
  fs.unlinkSync(path.join(fixture.bundle,'bin',platform.host));
  assert.throws(()=>verifyPayload(fixture.bundle,manifest),/Release inventory does not match/);
 });
+
+test('quick-install loads on its own, as the bootstrap scripts download it, with no repository imports',async()=>{
+ const source=fs.readFileSync(new URL('../scripts/quick-install.mjs',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/^import[^\n]*from\s*['"]\.{1,2}\//m,'no static relative import');
+ const alone=fs.mkdtempSync(path.join(root,'standalone-')),copy=path.join(alone,'quick-install.mjs');fs.copyFileSync(new URL('../scripts/quick-install.mjs',import.meta.url),copy);
+ const loaded=await import(pathToFileURL(copy).href);assert.equal(typeof loaded.quickInstall,'function');assert.equal(typeof loaded.verifyPayload,'function');
+});
