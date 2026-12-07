@@ -619,8 +619,13 @@ namespace Axon {
                     return false;
                 }
                 if(leaseAbandoned)try {ControlFence.Recover();}catch {}
+                // Ctrl+Alt+F12 is the Stop hotkey. Intel's graphics utility (igfxEM)
+                // and other apps often hold it, so Ctrl+Alt+Shift+F12 is the
+                // fallback; Esc and the bar's Stop work with either. Control
+                // never starts with neither.
                 registered = RegisterHotKey(Handle, 1, 0x4003, 0x7B);
-                if (!registered) { Emit(new { ev="error", code="stop_hotkey_unavailable", message="Ctrl+Alt+F12 is unavailable, so the emergency Stop hotkey cannot work; refusing control. Another program, often an older copy of Computer Use, is holding it." }); return false; }
+                if (!registered && RegisterHotKey(Handle, 1, 0x4007, 0x7B)) { registered = true; StopHotkeyName = "Ctrl+Alt+Shift+F12"; }
+                if (!registered) { Emit(new { ev="error", code="stop_hotkey_unavailable", message="Ctrl+Alt+F12 and Ctrl+Alt+Shift+F12 are both unavailable, so the emergency Stop hotkey cannot work; refusing control. Another program is holding them: often Intel's graphics hotkeys (igfxEM.exe), another app's computer-use helper, or an older copy of Computer Use." }); return false; }
                 // Reinstall the hooks for every activation: Windows can remove a
                 // low-level hook silently after a slow callback, and HooksOk
                 // would still report the original install.
@@ -640,7 +645,7 @@ namespace Axon {
                 DismissControls();
                 initialized=true;
                 Emit(new {ev="settings",takeover_mode=takeover.Mode,record_visuals=recordVisuals});
-                Emit(new { ev="ready", pid=Process.GetCurrentProcess().Id, hotkey=true, presence=true,desktop_context=DesktopContext.Inspect(),clear_stop=true,session_reason=true,remembered_approvals=true,access_tiers=true,prompt_card=true });
+                Emit(new { ev="ready", pid=Process.GetCurrentProcess().Id, hotkey=true, stop_hotkey=StopHotkeyName, presence=true,desktop_context=DesktopContext.Inspect(),clear_stop=true,session_reason=true,remembered_approvals=true,access_tiers=true,prompt_card=true });
                 Thread reader = new Thread(Read); reader.IsBackground = true; reader.Start();
                 return true;
         }
@@ -727,11 +732,13 @@ namespace Axon {
             else {m.Line1=host+" is ready";m.Line2="Not controlling anything";m.Slot=2;}
             return m;
         }
+        // The Stop hotkey this guardian registered (see Initialize).
+        internal static string StopHotkeyName = "Ctrl+Alt+F12";
         internal static string StopReason(string reason) {
             switch(reason) {
                 case "escape":return "You pressed Esc";
                 case "button":return "You pressed Stop";
-                case "hotkey":return "You pressed Ctrl+Alt+F12";
+                case "hotkey":return "You pressed "+StopHotkeyName;
                 case "input_desktop_changed":return "The screen was locked or switched";
                 case "cursor_watchdog_failed":case "watchdog_unavailable":case "guard_persistence_failed":return "A safety check failed";
                 default:return "The task was ended";
@@ -778,7 +785,7 @@ namespace Axon {
             if(m.Slot!=shownSlot) {
                 shownSlot=m.Slot;
                 stopButton.AccessibleName=m.Slot==2?"Hide controls":"Stop computer use (Esc)";
-                tips.SetToolTip(stopButton,m.Slot==2?"Hide controls":m.Slot==1?"Stop computer use · Esc or Ctrl+Alt+F12":"");
+                tips.SetToolTip(stopButton,m.Slot==2?"Hide controls":m.Slot==1?"Stop computer use · Esc or "+StopHotkeyName:"");
                 stopButton.Cursor=m.Slot==0?Cursors.Default:Cursors.Hand;
                 modeButton.AccessibleName="Settings";tips.SetToolTip(modeButton,"Settings");
             }

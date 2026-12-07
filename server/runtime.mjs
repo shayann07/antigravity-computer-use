@@ -124,7 +124,7 @@ export function imagePoint(image,x,y){
 // stroke that cannot finish first must not start.
 const HOP_MS=16,MAX_STROKE_HOPS=1500;
 // What an app approval lets the agent do, shown on every app prompt.
-const APP_NOTICE="Its screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data.";
+const appNotice=(hotkey='Ctrl+Alt+F12')=>"Its screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or "+hotkey+" stops. Use a disposable account/VM for important data.";
 // The screen point a native action reports having used, or null. Only two
 // whole numbers in a sane range are passed on to native controls.
 export function actionPoint(result){
@@ -469,14 +469,14 @@ export class Runtime {
       // The guardian notes, natively, the window the human had in front as the
       // task opens. The agent never names or sees it; End may bring it back.
       if(taskStarted&&['win32','darwin'].includes(process.platform))try{this.guardian.send({op:'remember_foreground'});}catch{}
-      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
+      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(typeof this.guardian.stopHotkey==='string'&&this.guardian.stopHotkey!=='Ctrl+Alt+F12'?{stop_hotkey:this.guardian.stopHotkey}:{}),...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
     }catch(error){
       // A refused second copy never had controls and sent nothing, so the
       // task this call opened is closed again; a later end has nothing to do.
       if(error.code==='input_lease_held'&&taskStarted&&!this.dispatchStarted){try{if(this.taskFile)writeAtomicJSON(this.taskFile,{schema:1,open:false});this.taskOpen=false;}catch{}}
-      this.recoveryVisibility=controls?.controls_visible===false?false:null;this.recoveryFailure={code:error.code||'guardian_unavailable',message:error.code==='input_lease_held'?'Another copy of Computer Use is controlling this PC; multiple copies are not supported yet. Close the other copy (or end its task), then run ready again. No input was sent.':error.code==='desktop_context_unavailable'?'Start the installed local launcher on the visible desktop. No desktop was switched and Stop remains latched.':error.code==='stop_hotkey_unavailable'?'Another program is holding Ctrl+Alt+F12, the emergency Stop hotkey (often an older copy of Computer Use or its sidecar). The human closes it or restarts Windows; then run end, then ready. No input was sent.':error.code==='input_monitoring_unavailable'?'Windows did not allow physical-input monitoring here, so Esc could not stop the agent. The human starts the installed launcher on the normal desktop; then run end, then ready. No input was sent.':'Local controls failed to start'+(error.native_code!==undefined&&error.message?' ('+error.message+')':'')+'. No input was sent. Run end to close this task; run diagnostics before trying again.'};return unavailable();}
+      this.recoveryVisibility=controls?.controls_visible===false?false:null;this.recoveryFailure={code:error.code||'guardian_unavailable',message:error.code==='input_lease_held'?'Another copy of Computer Use is controlling this PC; multiple copies are not supported yet. Close the other copy (or end its task), then run ready again. No input was sent.':error.code==='desktop_context_unavailable'?'Start the installed local launcher on the visible desktop. No desktop was switched and Stop remains latched.':error.code==='stop_hotkey_unavailable'?'Other programs are holding Ctrl+Alt+F12 and its fallback Ctrl+Alt+Shift+F12, the emergency Stop hotkeys: often Intel graphics hotkeys (igfxEM.exe; turn them off in Intel Graphics Command Center or close igfxEM.exe), another computer-use helper or an older copy of Computer Use. The human frees one of them; then run end, then ready. No input was sent.':error.code==='input_monitoring_unavailable'?'Windows did not allow physical-input monitoring here, so Esc could not stop the agent. The human starts the installed launcher on the normal desktop; then run end, then ready. No input was sent.':'Local controls failed to start'+(error.native_code!==undefined&&error.message?' ('+error.message+')':'')+'. No input was sent. Run end to close this task; run diagnostics before trying again.'};return unavailable();}
   }
   // The human stop that still holds ready back, or null.
   humanStopHold(now=Date.now()){
@@ -630,8 +630,8 @@ export class Runtime {
       // card:1 asks native controls for the app row (name and tier tag from
       // their own look at the window); task and notice are its detail text.
       // message stays for controls that only show text.
-      card:1,task:String(purpose).slice(0,500),notice:APP_NOTICE,
-      message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${w.path}\r\nPID ${w.pid}\r\n${tierText}\r\n\r\nTask: ${purpose}\r\n\r\n${APP_NOTICE}`});
+      card:1,task:String(purpose).slice(0,500),notice:appNotice(this.guardian.stopHotkey),
+      message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${w.path}\r\nPID ${w.pid}\r\n${tierText}\r\n\r\nTask: ${purpose}\r\n\r\n${appNotice(this.guardian.stopHotkey)}`});
     if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Local application approval timed out.':'The human denied this application.');
     this.guardian.send({op:'attach',pid:this.driver.info?.pid});
     const current=await this.app(hwnd);if(appKey(current)!==key)fail('identity_changed','Application restarted during approval.');

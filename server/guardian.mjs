@@ -43,7 +43,7 @@ export class Guardian extends EventEmitter {
     createInterface({input:proc.stdout}).on('line',line=>{
       if(this.proc!==proc||this.pipeFailed)return;
       let m;try{m=JSON.parse(line);}catch{return;}
-      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.everInitialized=true;this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
+      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.everInitialized=true;this.stopHotkey=typeof m.stop_hotkey==='string'?m.stop_hotkey.slice(0,40):'Ctrl+Alt+F12';this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
       if(m.ev==='error'){clearTimeout(this.bootTimer);this.bootReject(Object.assign(failure(['desktop_context_unavailable','input_lease_held','input_lease_unavailable','stop_hotkey_unavailable','input_monitoring_unavailable'].includes(m.code)?m.code:/^Ctrl\+Alt\+F12 is unavailable/.test(String(m.message))?'stop_hotkey_unavailable':/^Physical-input monitoring/.test(String(m.message))?'input_monitoring_unavailable':'guardian_start_failed',typeof m.message==='string'?m.message.slice(0,300):m.message),{native_code:typeof m.code==='string'?m.code.slice(0,64):null}));proc.kill();}
       if(m.ev==='state'){this.state=m.state;this.customCursor=m.custom_cursor;this.emit('state',m.state,m.reason);}
       if(m.ev==='human_resume'||m.ev==='host_resume')this.emit('resume',m.state,m.ev);
