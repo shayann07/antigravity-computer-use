@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "584c15537b9650ae0b19141d6a38b14a555451b60e7d9a50076cba46cfa0bf47"
+      "sha256": "b791dd36fb348aa173ddedea884c0951d2ac6f711c753d1af3b8bdacffbffb42"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -816,7 +816,7 @@
     },
     {
       "path": "server/liquidglass-host/LiquidGlass.Host.csproj",
-      "sha256": "d7967d14680fa5fdbe0a027a16b93de390a79bdd2d7f91c4b736b7aca1646947"
+      "sha256": "1ee4a908bd6f0b2626d6e6d3ca60fe289eb626587075be97cda59a5c5da6fb5c"
     },
     {
       "path": "tests/LiquidGlassClientProbe.cs",
