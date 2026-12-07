@@ -400,11 +400,11 @@
     },
     {
       "path": "server/native/StorageGuard.cs",
-      "sha256": "eaa39c1c30c115c43336951d882f09ae3b05748a7d0a679842799e6f85b4fd94"
+      "sha256": "dfb20957ec342c2e290e61e6acf2030a2d66df68fc87cfe97405accc2e6edc72"
     },
     {
       "path": "server/storage.mjs",
-      "sha256": "04517a4e5c8079f6e215ac8b6e6c0118f87482a9ee64bf4f985155702622f184"
+      "sha256": "b005d4e516f5d137fb7bc3c99c688fe79fb7a5bf9153b8bff01920d86179371f"
     },
     {
       "path": "tests/storage.test.mjs",
@@ -540,7 +540,7 @@
     },
     {
       "path": "install.ps1",
-      "sha256": "9e7253ff258c64ed2bc3583ef1d5b00295efb4decc1a768c1fc563bc1b7d1152"
+      "sha256": "fe27de75cf71bd4717f3d549fe5f5da66d7e121cee0a1c038216b0791ce76e9b"
     },
     {
       "path": "tests/bootstrap.test.mjs",
@@ -912,7 +912,7 @@
     },
     {
       "path": "tests/installation-location.test.mjs",
-      "sha256": "1d46de0c9807bfe9ef9d450e9ec5184ccce288935254e0e86409cdff345f0ccc"
+      "sha256": "d49249801c6b9b71682aee8b4f94dd223defa1b9707bbb5b3f18d73d6c62c485"
     },
     {
       "path": "tests/stop-context.test.mjs",

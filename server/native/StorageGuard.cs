@@ -256,9 +256,16 @@ internal static class StorageGuard {
         }catch{}
         return false;
     }
+    // D: holds installs only when it is a ready, fixed NTFS disk. A CD-ROM,
+    // card reader or USB stick lettered D: must not be chosen (it fails the
+    // ancestor checks, and removable media can disappear).
+    static bool DriveDUsable(){
+        try { var d=new DriveInfo("D"); return d.IsReady&&d.DriveType==DriveType.Fixed&&String.Equals(d.DriveFormat,"NTFS",StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
     static string SaveOriginalAcls(string root,List<object> original){
         string audit;
-        if(Directory.Exists("D:\\")){
+        if(DriveDUsable()){
             string suffix;using(var hash=SHA256.Create())suffix=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Me.Value))).Replace("-","").ToLowerInvariant().Substring(0,10);
             audit=Path.Combine("D:\\","Apps","AntigravityComputerUse",suffix);
         }else audit=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AntigravityComputerUse");
@@ -281,7 +288,7 @@ internal static class StorageGuard {
         try{Console.OutputEncoding=new UTF8Encoding(false);}catch{}
         Console.OutputEncoding=new UTF8Encoding(false);
         try {
-            if(args.Length==1&&args[0]=="identity"){Console.WriteLine(new JavaScriptSerializer().Serialize(new {ok=true,owner_sid=Me.Value}));return 0;}
+            if(args.Length==1&&args[0]=="identity"){Console.WriteLine(new JavaScriptSerializer().Serialize(new {ok=true,owner_sid=Me.Value,d_drive_usable=DriveDUsable()}));return 0;}
             if(args.Length!=2)throw new ArgumentException("Pass install/data/legacy/verify/verify-tree/verify-data-tree and one dedicated folder.");
             string mode=args[0],root=Canonical(args[1]);
             if(mode=="lease")return Lease(root);

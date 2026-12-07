@@ -35,11 +35,14 @@ export async function storageOperationAsync(mode,directory,{helper=ensureStorage
  if(failure||!reply?.ok)throw Object.assign(Error(reply?.error?.message||failure?.message||'Private storage verification failed.'),{code:reply?.error?.code||'storage_permissions_failed',path:reply?.error?.path});
  return reply;
 }
-export function defaultInstallationRoot({helper,home,localAppData,hasD=fs.existsSync('D:\\')}={}){
+// D: is used only when the storage helper reports a ready, fixed NTFS disk
+// there (a CD-ROM or USB stick lettered D: is not). Tests may pass hasD.
+export function defaultInstallationRoot({helper,home,localAppData,hasD}={}){
  if(process.platform==='darwin')return path.join(home,'Library','Application Support','AntigravityComputerUse');
  const result=spawnSync(helper||ensureStorageGuard(),['identity'],{windowsHide:true,encoding:'utf8',timeout:10000});
  let identity;try{identity=JSON.parse(result.stdout);}catch{}
  if(result.status!==0||!identity?.owner_sid)throw Error('Cannot determine the Windows installation owner.');
  const suffix=createHash('sha256').update(identity.owner_sid).digest('hex').slice(0,10);
- return hasD?path.join('D:\\','Apps','AntigravityComputerUse',suffix):path.join(localAppData||home,'AntigravityComputerUse');
+ const useD=hasD??(identity.d_drive_usable===true);
+ return useD?path.join('D:\\','Apps','AntigravityComputerUse',suffix):path.join(localAppData||home,'AntigravityComputerUse');
 }
