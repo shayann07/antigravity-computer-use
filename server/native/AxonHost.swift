@@ -1193,10 +1193,13 @@ func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
 // holds its keys, so the burst's own timing loop is never delayed by a
 // capture. The capture filter is resolved before the burst starts, so this
 // thread never touches accessibility. Mirrors BurstRecorder.
+// Each picture is requested at its due time without waiting for the one
+// before: a capture takes about 100 ms on a large window, more on a busy Mac,
+// and waiting made that the real spacing and dropped the last frames.
 final class MacBurstRecorder {
     private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int
     private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
-    private var frames: [(CGImage, String)] = [], stopping = false
+    private var frames: [(Int, CGImage, String)] = [], stopping = false
     init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int) {
         self.filter = filter; self.rect = rect; self.count = max(1, min(8, count)); self.totalMs = totalMs; self.width = width
     }
@@ -1204,22 +1207,28 @@ final class MacBurstRecorder {
     func start(_ started: UInt64) {
         let thread = Thread { [self] in
             defer { finished.signal() }
+            let pending = DispatchGroup()
             for i in 0..<count {
                 // Evenly spaced; the last one just before the keys are released.
                 let due = i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
                 while !isStopping && Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) < due { Thread.sleep(forTimeInterval: 0.005) }
-                if isStopping { return }
+                if isStopping { break }
                 let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
-                guard let image = macCaptureFiltered(filter, rect: rect, pixelWidth: width, timeout: 1) else { continue }
-                lock.lock(); frames.append((image, "t=\(at) ms")); lock.unlock()
+                pending.enter()
+                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: width) { [self] image in
+                    if let image = image { lock.lock(); frames.append((i, image, "t=\(at) ms")); lock.unlock() }
+                    pending.leave()
+                }
             }
+            _ = pending.wait(timeout: .now() + 1)
         }
         thread.start()
     }
     func stop() -> [(CGImage, String)] {
         lock.lock(); stopping = true; lock.unlock()
         _ = finished.wait(timeout: .now() + 2)
-        lock.lock(); defer { lock.unlock() }; return frames
+        lock.lock(); defer { lock.unlock() }
+        return frames.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
     }
 }
 

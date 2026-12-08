@@ -175,3 +175,19 @@ test('macOS warms Vision once per worker during the first snapshot, and OCR wait
  // Settings unchanged, so the text read stays the same.
  assert.match(ops,/req\.recognitionLevel = \.fast\s+req\.usesLanguageCorrection = true/);
 });
+test('a macOS key burst requests each frame on schedule without waiting for the previous capture',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift');
+ const rec=host.slice(host.indexOf('final class MacBurstRecorder'),host.indexOf('func macRunKeyBurst('));
+ // A capture that takes longer than the spacing used to push every later
+ // frame back and drop the last ones; now it only delays its own picture.
+ assert.doesNotMatch(rec,/macCaptureFiltered\(/,'no blocking capture inside the schedule loop');
+ assert.match(rec,/macCaptureFilteredAsync\(filter, rect: rect, pixelWidth: width\)/);
+ assert.match(rec,/pending\.enter\(\)/);assert.match(rec,/pending\.leave\(\)/);
+ assert.match(rec,/pending\.wait\(timeout:/,'in-flight pictures are collected before the sheet is made');
+ assert.match(rec,/sorted \{ \$0\.0 < \$1\.0 \}/,'frames keep their scheduled order');
+ // Still scheduled from the burst start.
+ assert.match(rec,/totalMs \* \(i \+ 1\) \/ count/);
+ const asyncCapture=ops.slice(ops.indexOf('func macCaptureFilteredAsync('),ops.indexOf('func macWindowImage('));
+ assert.match(asyncCapture,/SCScreenshotManager\.captureImage\(contentFilter: filter, configuration: macCaptureConfiguration\(/);
+ assert.match(ops,/func macCaptureFiltered\([\s\S]*?let configuration = macCaptureConfiguration\(/,'one size rule for both');
+});

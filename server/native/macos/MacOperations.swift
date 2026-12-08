@@ -1659,18 +1659,30 @@ func macCaptureTarget(_ args: [String: Any]) throws -> (filter: SCContentFilter,
 
 // One picture through a prepared filter, scaled to pixelWidth (never above
 // the window's on-screen size, or upscale times it for a zoom). Nil on failure.
-func macCaptureFiltered(_ filter: SCContentFilter, rect r: [Int], pixelWidth: Int, upscale: Int = 1, timeout: Double = 10) -> CGImage? {
+func macCaptureConfiguration(rect r: [Int], pixelWidth: Int, upscale: Int = 1) -> SCStreamConfiguration {
     let configuration = SCStreamConfiguration()
     let width = min(max(1, r[2]) * max(1, upscale), max(100, pixelWidth))
     let ratio = Double(width) / Double(max(1, r[2]))
     configuration.width = max(1, Int(Double(r[2]) * ratio)); configuration.height = max(1, Int(Double(r[3]) * ratio))
     configuration.showsCursor = false
+    return configuration
+}
+func macCaptureFiltered(_ filter: SCContentFilter, rect r: [Int], pixelWidth: Int, upscale: Int = 1, timeout: Double = 10) -> CGImage? {
+    let configuration = macCaptureConfiguration(rect: r, pixelWidth: pixelWidth, upscale: upscale)
     let signal = DispatchSemaphore(value: 0); var captured: CGImage?
     SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
         captured = image; signal.signal()
     }
     guard signal.wait(timeout: .now() + timeout) == .success else { return nil }
     return captured
+}
+// The same picture without waiting for it: done runs on a capture thread with
+// the image, or nil on failure. A burst asks for its frames on schedule this
+// way, so one slow capture does not hold back the next.
+func macCaptureFilteredAsync(_ filter: SCContentFilter, rect r: [Int], pixelWidth: Int, done: @escaping (CGImage?) -> Void) {
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: macCaptureConfiguration(rect: r, pixelWidth: pixelWidth)) { image, _ in
+        done(image)
+    }
 }
 
 // The approved window's own pixels with the screenshot's checks, including
