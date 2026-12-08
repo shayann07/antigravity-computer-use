@@ -42,7 +42,7 @@
     {
       "path": "server/render.mjs",
       "upstream_sha256": "5ff0044fd2becc4b2232f6c370a73ff8245aa258a5b82caadcf118cb46f1d3c4",
-      "local_sha256": "f47ced6d28dec440804f1093fd2621e30a5d751bc2b50a3952b4c2db755b56f6",
+      "local_sha256": "2902f7a1e65767587815ff3e9c775d9bd27fec7bff77c12cb64652133628b3d0",
       "modified": true
     },
     {
@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "b60e735ec0a2bf06acf380eb76f481d9108cbb78aaaeed60f8fbcc45f46b84a0",
+      "local_sha256": "f5122cfc495b9b82dac0a61a4e6b134622206cf14d4dee48ba0ae3d4e46d98b4",
       "modified": true
     },
     {

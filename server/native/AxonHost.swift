@@ -577,6 +577,7 @@ func resolveWindow(_ a: [String: Any]) throws -> (AXUIElement, pid_t, String, In
 
 let interestingActions: Set<String> = ["AXPress", "AXIncrement", "AXDecrement", "AXShowMenu", "AXPick", "AXConfirm"]
 let toggleRoles: Set<String> = ["AXCheckBox", "AXRadioButton", "AXToggle", "AXSwitch"]
+let macFrameSubroles: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
 
 func macEnableWebAccessibility(_ pid: pid_t) {
     let axApp = AXUIElementCreateApplication(pid)
@@ -705,6 +706,10 @@ func opSnapshot(_ a: [String: Any]) throws -> [String: Any] {
                 state["toggle"] = v == 1 ? "on" : (v == 2 ? "mixed" : "off")
             }
             if !state.isEmpty { node["state"] = state }
+            // The window's own frame, which macOS describes for every window,
+            // so it is no evidence the app is readable (the TitleBar rule on
+            // Windows). Without this a canvas window never got OCR.
+            if depth == 1 && (macFrameSubroles.contains(subrole) || (role == "AXStaticText" && !title.isEmpty && (name == title || textVal == title))) { node["frame_control"] = true }
             nodes.append(node)
             elements.append(el)
         }
