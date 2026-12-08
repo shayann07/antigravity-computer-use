@@ -1238,6 +1238,15 @@ final class MacBurstRecorder {
 func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any]) throws -> [String: Any] {
     var res = initial
     let src = CGEventSource(stateID: .hidSystemState)
+    // A .hidSystemState event starts with that source's modifier flags, and
+    // after a chord such as Cmd+N they can still say Cmd: "s" went out as
+    // Cmd+S and "x" as Cmd+X. A burst never holds a modifier, so every event
+    // says so itself, as opKey does.
+    func burstKey(_ key: CGKeyCode, _ down: Bool) -> CGEvent? {
+        let event = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
+        event?.flags = []
+        return event
+    }
     let total = segments.reduce(0) { $0 + $1.ms }
     let frameCount = max(0, min(8, int(a["frames"], 0)))
     var recorder: MacBurstRecorder?
@@ -1267,12 +1276,12 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         for segment in segments {
             for key in down.filter({ !segment.keys.contains($0) }) {
                 down.removeAll { $0 == key }
-                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false))
+                try post(burstKey(key, false))
             }
             for key in segment.keys where !down.contains(key) {
                 // Tracked before sending, so a failed send is still released below.
                 down.append(key)
-                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true))
+                try post(burstKey(key, true))
             }
             // Ends are scheduled from the burst's start, so a slow key send at
             // one boundary does not push every later segment back.
@@ -1300,7 +1309,7 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     // by design: a Stop must never leave a key down.
     var released = true
     for key in down.reversed() {
-        do { try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false)) } catch { released = false }
+        do { try post(burstKey(key, false)) } catch { released = false }
     }
     if !released || failure != nil { released = MacInputLedger.recover() }
     let shots = recorder?.stop() ?? []

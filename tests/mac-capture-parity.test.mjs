@@ -191,3 +191,12 @@ test('a macOS key burst requests each frame on schedule without waiting for the 
  assert.match(asyncCapture,/SCScreenshotManager\.captureImage\(contentFilter: filter, configuration: macCaptureConfiguration\(/);
  assert.match(ops,/func macCaptureFiltered\([\s\S]*?let configuration = macCaptureConfiguration\(/,'one size rule for both');
 });
+test('macOS burst keys carry no modifiers, even when the HID state still has Cmd from an earlier chord',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const run=host.slice(host.indexOf('func macRunKeyBurst('),host.indexOf('func opKey('));
+ // A .hidSystemState event starts with that source's flags; after Cmd+N they
+ // can still say Cmd, which made "s" a Cmd+S and "x" a Cmd+X.
+ assert.match(run,/func burstKey\(_ key: CGKeyCode, _ down: Bool\) -> CGEvent\? \{[\s\S]*?event\?\.flags = \[\][\s\S]*?\}/);
+ assert.doesNotMatch(run,/post\(CGEvent\(keyboardEventSource:/,'every burst event goes through burstKey');
+ assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,3,'press, release between segments, and final release');
+});
