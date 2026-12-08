@@ -1,0 +1,9 @@
+{
+  "workload": "bench-notes-v1",
+  "task": "notes",
+  "variable": "model",
+  "variants": [
+    { "name": "medium", "model": "gemini-4-neon-medium", "skill": "installed" },
+    { "name": "high", "model": "gemini-4-neon-high", "skill": "installed" }
+  ]
+}

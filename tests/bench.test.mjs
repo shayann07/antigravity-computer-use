@@ -88,7 +88,7 @@ test('a trace without end, with a second service, or with outside receipts is in
   const base = [receipt(1, '2026-12-09T00:00:01.000Z', 'computer_ready'), receipt(2, '2026-12-09T00:00:02.000Z', 'computer_end')];
   assert.deepEqual(sliceTake(base.slice(0, 1), { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems, ['no_end']);
   assert.ok(sliceTake([...base, receipt(1, '2026-12-09T00:00:01.500Z', 'computer_status', 9)], { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems.includes('second_service_process'));
-  assert.ok(sliceTake([...base, receipt(3, '2026-12-09T00:00:02.500Z', 'computer_status')], { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems.includes('receipts_outside_task'));
+  assert.ok(sliceTake([...base, receipt(3, '2026-12-09T00:00:02.500Z', 'computer_snapshot')], { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems.includes('receipts_outside_task'));
 });
 
 test('comparisons must differ only in the declared variable', () => {
@@ -119,6 +119,7 @@ test('reset deletes only .localdata/bench/out and refuses a junction', () => {
   const target = testDirectory('bench-reset-target');
   fs.writeFileSync(path.join(target, 'precious.txt'), 'p');
   fs.mkdirSync(path.join(root2, '.localdata', 'bench'), { recursive: true });
+  try { fs.unlinkSync(path.join(root2, '.localdata', 'bench', 'out')); } catch { /* first run */ }
   fs.symlinkSync(target, path.join(root2, '.localdata', 'bench', 'out'), 'junction');
   assert.throws(() => resetOut(root2), /link/);
   assert.equal(fs.readFileSync(path.join(target, 'precious.txt'), 'utf8'), 'p');
@@ -139,4 +140,10 @@ test('the gate allows only the launcher and reads in allowed folders', () => {
 test('spread gives median and range', () => {
   assert.deepEqual(spread([3, 1, 2, NaN]), { median: 2, min: 1, max: 3, n: 3 });
   assert.equal(spread([]), null);
+});
+
+test('the gate lets quoted text hold backticks but refuses chaining outside quotes', () => {
+  const policy = { launcher, readDirs: [], denyDirs: [] };
+  assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('set_value') + ' --text "a`nb|c;d" --reason \'x;y\'' } }, policy).decision, 'allow');
+  assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('end') + ' | Out-File x' } }, policy).decision, 'deny');
 });

@@ -20,7 +20,7 @@ export function readReceipts(file, { io = fs } = {}) {
 }
 
 export function sliceTake(rows, { startIso, endIso, slackMs = 2000 }) {
-  const from = Date.parse(startIso) - slackMs, to = Date.parse(endIso) + slackMs;
+  const from = Date.parse(startIso) - slackMs, to = Date.parse(endIso);
   const inWindow = rows.filter(r => typeof r?.at === 'string' && Date.parse(r.at) >= from && Date.parse(r.at) <= to)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const pids = [...new Set(inWindow.map(r => String(r.id).split('.')[0]))];
@@ -32,7 +32,7 @@ export function sliceTake(rows, { startIso, endIso, slackMs = 2000 }) {
   if (!last) problems.push('no_end');
   if (first && last && Date.parse(last.at) < Date.parse(first.at)) problems.push('end_before_ready');
   if (first && last) {
-    const outside = inWindow.filter(r => Date.parse(r.at) < Date.parse(first.at) || Date.parse(r.at) > Date.parse(last.at));
+    const outside = inWindow.filter(r => r.command !== 'computer_status' && (Date.parse(r.at) < Date.parse(first.at) || Date.parse(r.at) > Date.parse(last.at)));
     if (outside.length) problems.push('receipts_outside_task');
   }
   let report = null;

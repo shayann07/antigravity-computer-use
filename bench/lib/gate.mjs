@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const READ_TOOLS = new Set(['view_file', 'read_file', 'list_dir']);
-const FREE_TOOLS = new Set(['command_status', 'wait', 'wait_5_seconds', 'finish']);
+const FREE_TOOLS = new Set(['command_status', 'manage_task', 'wait', 'wait_5_seconds', 'finish']);
 const norm = value => path.resolve(String(value || '')).replaceAll('/', '\\').toLowerCase();
 
 export function decide(call, policy) {
@@ -20,8 +20,12 @@ export function decide(call, policy) {
     const lower = line.replaceAll('/', '\\').toLowerCase();
     const node = policy.launcher.node.toLowerCase(), script = policy.launcher.script.toLowerCase();
     const prefixes = [`& '${node}' '${script}'`, `& "${node}" "${script}"`, `"${node}" "${script}"`, `'${node}' '${script}'`];
-    const chained = /[;&|`]|\$\(|\r|\n/.test(lower.slice(lower.indexOf(script) + script.length));
-    if (prefixes.some(p => lower.startsWith(p)) && !chained) return { decision: 'allow' };
+    const prefix = prefixes.find(p => lower.startsWith(p));
+    // Quoted text may hold any character (PowerShell `n newlines too); outside
+    // quotes, chaining, pipes and subexpressions are refused.
+    const bare = prefix === undefined ? '' : lower.slice(prefix.length).replace(/'[^']*'|"(?:[^"`]|`.)*"/g, "''");
+    const chained = /[;&|`]|\$\(|\r|\n/.test(bare);
+    if (prefix !== undefined && !chained) return { decision: 'allow' };
     return { decision: 'deny', reason: 'Benchmark run: only the computer-use controller command may run, one per call.' };
   }
   if (READ_TOOLS.has(name)) {
