@@ -389,7 +389,21 @@ func enumerateWindows() -> [WindowInfo] {
     var out: [WindowInfo] = []
     var seenHandles: Set<Int> = []
     var appsByPid: [pid_t: NSRunningApplication] = [:]
-    for app in NSWorkspace.shared.runningApplications {
+    // NSWorkspace refreshes runningApplications from the main run loop, and
+    // requests run on the read thread, so an app launched after the list was
+    // first read can be missing for a while: its windows were not listed. The
+    // window server's owners are always current, so any app with a normal
+    // window joins as a fresh record.
+    var apps = NSWorkspace.shared.runningApplications
+    var known = Set(apps.map { $0.processIdentifier })
+    if let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for row in rows where (row[kCGWindowLayer as String] as? Int) == 0 {
+            guard let owner = row[kCGWindowOwnerPID as String] as? Int, owner > 0, !known.contains(pid_t(owner)),
+                  let app = NSRunningApplication(processIdentifier: pid_t(owner)) else { continue }
+            known.insert(pid_t(owner)); apps.append(app)
+        }
+    }
+    for app in apps {
         guard app.activationPolicy == .regular, app.localizedName != nil else { continue }
         let pid = app.processIdentifier
         appsByPid[pid] = app

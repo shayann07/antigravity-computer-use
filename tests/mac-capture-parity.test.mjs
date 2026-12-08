@@ -150,3 +150,14 @@ test('a macOS window handle is retired only when the window is proven gone, not 
  assert.doesNotMatch(registry,/axAlive\(/,'a slow liveness read must not retire a handle');
  assert.equal(registry.match(/axWindowGone\(e\.el, pid: e\.pid\)/g)?.length,3);
 });
+test('macOS window listing finds an app launched after the worker first read NSWorkspace',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const list=host.slice(host.indexOf('func enumerateWindows()'),host.indexOf('// MARK: - Session state'));
+ // runningApplications read off the main thread can lag a launch; the window
+ // server's owners are always current, so they are added as fresh app records.
+ assert.match(list,/CGWindowListCopyWindowInfo\(\[\.optionAll, \.excludeDesktopElements\], kCGNullWindowID\)/,'minimised windows count too');
+ assert.match(list,/kCGWindowLayer as String\] as\? Int\) == 0/,'only normal windows name an app');
+ assert.match(list,/NSRunningApplication\(processIdentifier: pid_t\(owner\)\)/);
+ assert.ok(list.indexOf('CGWindowListCopyWindowInfo')<list.indexOf('for app in apps {'),'the window-server owners join before the walk');
+ assert.match(list,/guard app\.activationPolicy == \.regular/,'helpers and agents stay out');
+});
