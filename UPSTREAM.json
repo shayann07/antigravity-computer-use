@@ -504,7 +504,7 @@
     },
     {
       "path": "docs/PERFORMANCE.md",
-      "sha256": "d926091ea0828bd0e8f16e1f7557e510e06fd16b56be835232606329168fca4f"
+      "sha256": "1fbd89b9c8b1600e32d3dc661e2e5ffb8b20e717ae811475457abee0182a5d2a"
     },
     {
       "path": "docs/internal/HANDOFF.md",
@@ -852,13 +852,13 @@
     },
     {
       "path": "scripts/compare-runs.mjs",
-      "sha256": "8c3f87160414130df4d65997d4adb78ad421b5032df9ddde50d3da91f6244264",
+      "sha256": "e6e66ca12a5b2a997fd12ef2a2e5a2f69162568872fba88fe5aa9813306befda",
       "origin_revision": "a44e532a74fe6863e8c31fd612af99a80ee1273a",
       "modifications": "Qualification, trace validation and evidence preservation repairs"
     },
     {
       "path": "tests/compare-runs.test.mjs",
-      "sha256": "caa2b4268799417e80ec2993667457face38ad707e6dd9619f323460f2857685",
+      "sha256": "cd0469246298aaf0dbf084683c05bb8581160c900fb988ece7d127d52193dde8",
       "origin_revision": "a44e532a74fe6863e8c31fd612af99a80ee1273a",
       "modifications": "Qualification, trace validation and evidence preservation repairs"
     },
