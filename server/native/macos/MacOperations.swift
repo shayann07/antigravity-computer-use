@@ -1713,10 +1713,43 @@ func macCapture(_ args: [String: Any]) throws -> [String: Any] {
     return out
 }
 
-func macRecognizeText(_ image: CGImage) -> [[String: Any]] {
+func macTextRequest() -> VNRecognizeTextRequest {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .fast
     req.usesLanguageCorrection = true
+    return req
+}
+
+// Vision loads its text models on a process's first recognition, about 0.3 to
+// 0.5 s, and a worker lives for one task, so every task's first OCR paid that
+// on top of the snapshot. The first snapshot starts the load on a background
+// thread while the accessibility walk runs; the OCR waits for it rather than
+// loading the models a second time.
+enum MacOcrWarmup {
+    private static let lock = NSLock(), done = DispatchGroup()
+    private static var started = false
+    static func start() {
+        lock.lock(); defer { lock.unlock() }
+        if started { return }
+        started = true; done.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { done.leave() }
+            guard let ctx = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
+            guard let blank = ctx.makeImage() else { return }
+            try? VNImageRequestHandler(cgImage: blank, options: [:]).perform([macTextRequest()])
+        }
+    }
+    static func wait() {
+        lock.lock(); let begun = started; lock.unlock()
+        if begun { _ = done.wait(timeout: .now() + 2) }
+    }
+}
+
+func macRecognizeText(_ image: CGImage) -> [[String: Any]] {
+    MacOcrWarmup.wait()
+    let req = macTextRequest()
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
     do { try handler.perform([req]) } catch { return [] }
     guard let observations = req.results else { return [] }

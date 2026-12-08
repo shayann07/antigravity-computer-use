@@ -632,6 +632,8 @@ func opSnapshot(_ a: [String: Any]) throws -> [String: Any] {
     let (win, pid, title, handle) = try resolveWindow(a)
     let budgetMs = int(a["time_budget_ms"], 4000)
     let started = MacDeadline.now
+    // Overlaps Vision's one-time model load with the walk below.
+    MacOcrWarmup.start()
 
     macEnableWebAccessibility(pid)
     let isWebCandidate = macIsWebOrElectronApp(pid: pid, window: win)
