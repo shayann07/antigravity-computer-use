@@ -940,7 +940,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "62ee1f87e3e9999a57d558a8a1d315af254304beff6dd0622e65dfbfecc5e091"
+      "sha256": "361971a44e47d2cc8abe87c70a8c86115eebf6fd39770e67bee56b691b64a27d"
     },
     {
       "path": "server/native/macos/MacPhosphorIcons.swift",
