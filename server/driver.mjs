@@ -135,6 +135,13 @@ export class Driver {
       if (this.ready) this.ready(msg);
       return;
     }
+    // A timed burst reports what it has held so far. A Stop kills the worker
+    // before it can answer, so the last report is all a Stop reply can give.
+    if (msg.event === 'burst_progress') {
+      const count=v=>Number.isSafeInteger(v)&&v>=0;
+      if(count(msg.segments)&&count(msg.segments_completed)&&count(msg.held_ms))this.burstProgress={segments:msg.segments,segments_completed:msg.segments_completed,held_ms:msg.held_ms};
+      return;
+    }
     // Anything else the host volunteers - an appshot hotkey, say - goes to
     // the server's event handler and never touches the request queue.
     if (msg.event) {
@@ -149,6 +156,7 @@ export class Driver {
     }
     this.pending.delete(msg.id);
     clearTimeout(entry.timer);
+    if (entry.burst) this.burstProgress = null;
     if (msg.ok) {
       if (entry.input) this.inputMayBeHeld = false;
       entry.resolve({ result: msg.result, ms: msg.ms });
@@ -172,9 +180,14 @@ export class Driver {
   _failAll(err) {
     for (const [, entry] of this.pending) {
       clearTimeout(entry.timer);
-      entry.reject(entry.effectful ? unknownOutcome() : err);
+      const error=entry.effectful ? unknownOutcome() : err;
+      // keys_released is left out: the worker's exit and the independent
+      // release are not confirmed yet at this point.
+      if(entry.burst&&this.burstProgress)error.details={sent:entry.burst,...this.burstProgress};
+      entry.reject(error);
     }
     this.pending.clear();
+    this.burstProgress=null;
   }
 
   async call(op, args = {}, { timeoutMs } = {}) {
@@ -197,7 +210,10 @@ export class Driver {
       // it needs the same independent held-input recovery as ordinary typing.
       const input = ['move','click','type','set_value','key','scroll','drag','paste','paste_files','focus','fit_window','resize_window','window_state','file_dialog'].includes(op);
       if (input) this.inputMayBeHeld = true;
-      this.pending.set(id, { resolve, reject, timer, input, effectful });
+      // A timed burst ("w:1200,none:200") streams burst_progress until it ends.
+      const burst=op==='key'&&typeof args.keys==='string'&&/:\d/.test(args.keys)?args.keys.replace(/\s+/g,''):null;
+      if(burst)this.burstProgress=null;
+      this.pending.set(id, { resolve, reject, timer, input, effectful, burst });
 
       try {
         this.proc.stdin.write(payload);

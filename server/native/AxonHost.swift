@@ -389,7 +389,21 @@ func enumerateWindows() -> [WindowInfo] {
     var out: [WindowInfo] = []
     var seenHandles: Set<Int> = []
     var appsByPid: [pid_t: NSRunningApplication] = [:]
-    for app in NSWorkspace.shared.runningApplications {
+    // NSWorkspace refreshes runningApplications from the main run loop, and
+    // requests run on the read thread, so an app launched after the list was
+    // first read can be missing for a while: its windows were not listed. The
+    // window server's owners are always current, so any app with a normal
+    // window joins as a fresh record.
+    var apps = NSWorkspace.shared.runningApplications
+    var known = Set(apps.map { $0.processIdentifier })
+    if let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for row in rows where (row[kCGWindowLayer as String] as? Int) == 0 {
+            guard let owner = row[kCGWindowOwnerPID as String] as? Int, owner > 0, !known.contains(pid_t(owner)),
+                  let app = NSRunningApplication(processIdentifier: pid_t(owner)) else { continue }
+            known.insert(pid_t(owner)); apps.append(app)
+        }
+    }
+    for app in apps {
         guard app.activationPolicy == .regular, app.localizedName != nil else { continue }
         let pid = app.processIdentifier
         appsByPid[pid] = app
@@ -563,6 +577,7 @@ func resolveWindow(_ a: [String: Any]) throws -> (AXUIElement, pid_t, String, In
 
 let interestingActions: Set<String> = ["AXPress", "AXIncrement", "AXDecrement", "AXShowMenu", "AXPick", "AXConfirm"]
 let toggleRoles: Set<String> = ["AXCheckBox", "AXRadioButton", "AXToggle", "AXSwitch"]
+let macFrameSubroles: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
 
 func macEnableWebAccessibility(_ pid: pid_t) {
     let axApp = AXUIElementCreateApplication(pid)
@@ -618,6 +633,8 @@ func opSnapshot(_ a: [String: Any]) throws -> [String: Any] {
     let (win, pid, title, handle) = try resolveWindow(a)
     let budgetMs = int(a["time_budget_ms"], 4000)
     let started = MacDeadline.now
+    // Overlaps Vision's one-time model load with the walk below.
+    MacOcrWarmup.start()
 
     macEnableWebAccessibility(pid)
     let isWebCandidate = macIsWebOrElectronApp(pid: pid, window: win)
@@ -689,6 +706,10 @@ func opSnapshot(_ a: [String: Any]) throws -> [String: Any] {
                 state["toggle"] = v == 1 ? "on" : (v == 2 ? "mixed" : "off")
             }
             if !state.isEmpty { node["state"] = state }
+            // The window's own frame, which macOS describes for every window,
+            // so it is no evidence the app is readable (the TitleBar rule on
+            // Windows). Without this a canvas window never got OCR.
+            if depth == 1 && (macFrameSubroles.contains(subrole) || (role == "AXStaticText" && !title.isEmpty && (name == title || textVal == title))) { node["frame_control"] = true }
             nodes.append(node)
             elements.append(el)
         }
@@ -1177,10 +1198,13 @@ func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
 // holds its keys, so the burst's own timing loop is never delayed by a
 // capture. The capture filter is resolved before the burst starts, so this
 // thread never touches accessibility. Mirrors BurstRecorder.
+// Each picture is requested at its due time without waiting for the one
+// before: a capture takes about 100 ms on a large window, more on a busy Mac,
+// and waiting made that the real spacing and dropped the last frames.
 final class MacBurstRecorder {
     private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int
     private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
-    private var frames: [(CGImage, String)] = [], stopping = false
+    private var frames: [(Int, CGImage, String)] = [], stopping = false
     init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int) {
         self.filter = filter; self.rect = rect; self.count = max(1, min(8, count)); self.totalMs = totalMs; self.width = width
     }
@@ -1188,22 +1212,28 @@ final class MacBurstRecorder {
     func start(_ started: UInt64) {
         let thread = Thread { [self] in
             defer { finished.signal() }
+            let pending = DispatchGroup()
             for i in 0..<count {
                 // Evenly spaced; the last one just before the keys are released.
                 let due = i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
                 while !isStopping && Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) < due { Thread.sleep(forTimeInterval: 0.005) }
-                if isStopping { return }
+                if isStopping { break }
                 let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
-                guard let image = macCaptureFiltered(filter, rect: rect, pixelWidth: width, timeout: 1) else { continue }
-                lock.lock(); frames.append((image, "t=\(at) ms")); lock.unlock()
+                pending.enter()
+                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: width) { [self] image in
+                    if let image = image { lock.lock(); frames.append((i, image, "t=\(at) ms")); lock.unlock() }
+                    pending.leave()
+                }
             }
+            _ = pending.wait(timeout: .now() + 1)
         }
         thread.start()
     }
     func stop() -> [(CGImage, String)] {
         lock.lock(); stopping = true; lock.unlock()
         _ = finished.wait(timeout: .now() + 2)
-        lock.lock(); defer { lock.unlock() }; return frames
+        lock.lock(); defer { lock.unlock() }
+        return frames.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
     }
 }
 
@@ -1213,6 +1243,15 @@ final class MacBurstRecorder {
 func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any]) throws -> [String: Any] {
     var res = initial
     let src = CGEventSource(stateID: .hidSystemState)
+    // A .hidSystemState event starts with that source's modifier flags, and
+    // after a chord such as Cmd+N they can still say Cmd: "s" went out as
+    // Cmd+S and "x" as Cmd+X. A burst never holds a modifier, so every event
+    // says so itself, as opKey does.
+    func burstKey(_ key: CGKeyCode, _ down: Bool) -> CGEvent? {
+        let event = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
+        event?.flags = []
+        return event
+    }
     let total = segments.reduce(0) { $0 + $1.ms }
     let frameCount = max(0, min(8, int(a["frames"], 0)))
     var recorder: MacBurstRecorder?
@@ -1242,12 +1281,12 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         for segment in segments {
             for key in down.filter({ !segment.keys.contains($0) }) {
                 down.removeAll { $0 == key }
-                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false))
+                try post(burstKey(key, false))
             }
             for key in segment.keys where !down.contains(key) {
                 // Tracked before sending, so a failed send is still released below.
                 down.append(key)
-                try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true))
+                try post(burstKey(key, true))
             }
             // Ends are scheduled from the burst's start, so a slow key send at
             // one boundary does not push every later segment back.
@@ -1275,7 +1314,7 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     // by design: a Stop must never leave a key down.
     var released = true
     for key in down.reversed() {
-        do { try post(CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false)) } catch { released = false }
+        do { try post(burstKey(key, false)) } catch { released = false }
     }
     if !released || failure != nil { released = MacInputLedger.recover() }
     let shots = recorder?.stop() ?? []

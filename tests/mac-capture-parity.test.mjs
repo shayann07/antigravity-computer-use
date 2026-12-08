@@ -150,3 +150,53 @@ test('a macOS window handle is retired only when the window is proven gone, not 
  assert.doesNotMatch(registry,/axAlive\(/,'a slow liveness read must not retire a handle');
  assert.equal(registry.match(/axWindowGone\(e\.el, pid: e\.pid\)/g)?.length,3);
 });
+test('macOS window listing finds an app launched after the worker first read NSWorkspace',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const list=host.slice(host.indexOf('func enumerateWindows()'),host.indexOf('// MARK: - Session state'));
+ // runningApplications read off the main thread can lag a launch; the window
+ // server's owners are always current, so they are added as fresh app records.
+ assert.match(list,/CGWindowListCopyWindowInfo\(\[\.optionAll, \.excludeDesktopElements\], kCGNullWindowID\)/,'minimised windows count too');
+ assert.match(list,/kCGWindowLayer as String\] as\? Int\) == 0/,'only normal windows name an app');
+ assert.match(list,/NSRunningApplication\(processIdentifier: pid_t\(owner\)\)/);
+ assert.ok(list.indexOf('CGWindowListCopyWindowInfo')<list.indexOf('for app in apps {'),'the window-server owners join before the walk');
+ assert.match(list,/guard app\.activationPolicy == \.regular/,'helpers and agents stay out');
+});
+test('macOS warms Vision once per worker during the first snapshot, and OCR waits for it',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift');
+ const snap=host.slice(host.indexOf('func opSnapshot('),host.indexOf('macEnableWebAccessibility(pid)',host.indexOf('func opSnapshot(')));
+ assert.match(snap,/MacOcrWarmup\.start\(\)/,'started before the accessibility walk');
+ const warm=ops.slice(ops.indexOf('enum MacOcrWarmup'),ops.indexOf('func macRecognizeText('));
+ assert.match(warm,/if started \{ return \}/,'once per process');
+ assert.match(warm,/DispatchQueue\.global\(qos: \.utility\)\.async/,'never on the request thread');
+ assert.match(warm,/macTextRequest\(\)/,'the warm-up loads the same models the OCR uses');
+ const ocr=ops.slice(ops.indexOf('func macRecognizeText('),ops.indexOf('func macFileDialog('));
+ assert.ok(ocr.indexOf('MacOcrWarmup.wait()')>=0&&ocr.indexOf('MacOcrWarmup.wait()')<ocr.indexOf('handler.perform'),'OCR waits instead of loading the models a second time');
+ assert.match(ocr,/let req = macTextRequest\(\)/);
+ // Settings unchanged, so the text read stays the same.
+ assert.match(ops,/req\.recognitionLevel = \.fast\s+req\.usesLanguageCorrection = true/);
+});
+test('a macOS key burst requests each frame on schedule without waiting for the previous capture',()=>{
+ const host=read('../server/native/AxonHost.swift'),ops=read('../server/native/macos/MacOperations.swift');
+ const rec=host.slice(host.indexOf('final class MacBurstRecorder'),host.indexOf('func macRunKeyBurst('));
+ // A capture that takes longer than the spacing used to push every later
+ // frame back and drop the last ones; now it only delays its own picture.
+ assert.doesNotMatch(rec,/macCaptureFiltered\(/,'no blocking capture inside the schedule loop');
+ assert.match(rec,/macCaptureFilteredAsync\(filter, rect: rect, pixelWidth: width\)/);
+ assert.match(rec,/pending\.enter\(\)/);assert.match(rec,/pending\.leave\(\)/);
+ assert.match(rec,/pending\.wait\(timeout:/,'in-flight pictures are collected before the sheet is made');
+ assert.match(rec,/sorted \{ \$0\.0 < \$1\.0 \}/,'frames keep their scheduled order');
+ // Still scheduled from the burst start.
+ assert.match(rec,/totalMs \* \(i \+ 1\) \/ count/);
+ const asyncCapture=ops.slice(ops.indexOf('func macCaptureFilteredAsync('),ops.indexOf('func macWindowImage('));
+ assert.match(asyncCapture,/SCScreenshotManager\.captureImage\(contentFilter: filter, configuration: macCaptureConfiguration\(/);
+ assert.match(ops,/func macCaptureFiltered\([\s\S]*?let configuration = macCaptureConfiguration\(/,'one size rule for both');
+});
+test('macOS burst keys carry no modifiers, even when the HID state still has Cmd from an earlier chord',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const run=host.slice(host.indexOf('func macRunKeyBurst('),host.indexOf('func opKey('));
+ // A .hidSystemState event starts with that source's flags; after Cmd+N they
+ // can still say Cmd, which made "s" a Cmd+S and "x" a Cmd+X.
+ assert.match(run,/func burstKey\(_ key: CGKeyCode, _ down: Bool\) -> CGEvent\? \{[\s\S]*?event\?\.flags = \[\][\s\S]*?\}/);
+ assert.doesNotMatch(run,/post\(CGEvent\(keyboardEventSource:/,'every burst event goes through burstKey');
+ assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,3,'press, release between segments, and final release');
+});

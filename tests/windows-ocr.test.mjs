@@ -42,3 +42,25 @@ test('a custom-drawn window with an ordinary title bar is still a blind tree',as
  // A canvas surface under the title bar is named as the surface.
  assert.match(blindTreeNote({nodes:[...frame,{i:7,depth:1,role:'Custom'}]}),/^BLIND TREE: \[7\] Custom is all this window has/);
 });
+
+// macOS has no TitleBar node: the traffic lights and the title text sit
+// directly under the window, so a canvas window looked readable and never got
+// OCR. The walk marks them frame_control and they count as the window frame.
+test('a macOS canvas window with only its traffic lights and title is a blind tree',async()=>{
+ const {blindTreeNote}=await import('../server/render.mjs');
+ const frame=[
+  {i:0,depth:0,role:'Window',name:'CanvasTest'},
+  {i:1,depth:1,role:'Button',name:'close button',patterns:['Invoke'],frame_control:true},
+  {i:2,depth:1,role:'Button',name:'full screen button',patterns:['Invoke'],frame_control:true},
+  {i:3,depth:1,role:'Button',name:'minimise button',patterns:['Invoke'],frame_control:true},
+  {i:4,depth:1,role:'Text',name:'CanvasTest',frame_control:true},
+ ];
+ assert.match(blindTreeNote({nodes:frame}),/^BLIND TREE: only the title bar came back/);
+ assert.match(blindTreeNote({nodes:[...frame,{i:5,depth:1,role:'Image'}]}),/^BLIND TREE: \[5\] Image is all this window has/);
+ assert.equal(blindTreeNote({nodes:[...frame,{i:5,depth:1,role:'Button',name:'Play',patterns:['Invoke']}]}),'','a real control keeps it readable');
+ // Without the mark the same buttons are the app's own and the tree is readable.
+ assert.equal(blindTreeNote({nodes:frame.map(({frame_control,...n})=>n)}),'');
+ const host=read('../server/native/AxonHost.swift');
+ assert.match(host,/let macFrameSubroles: Set<String> = \["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"\]/);
+ assert.match(host,/if depth == 1 && \(macFrameSubroles\.contains\(subrole\) \|\| \(role == "AXStaticText" && !title\.isEmpty && \(name == title \|\| textVal == title\)\)\) \{ node\["frame_control"\] = true \}/);
+});

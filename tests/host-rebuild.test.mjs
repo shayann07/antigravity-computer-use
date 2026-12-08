@@ -98,6 +98,13 @@ test('an installed copy whose host was removed later rebuilds it from native-src
  fs.copyFileSync(built.exe,path.join(release,'bin',platform.host));
  const second=JSON.parse(run().stdout.trim().split('\n').at(-1));
  assert.equal(second.exe,path.join(release,'bin',platform.host));assert.equal(second.rebuilt,false);
+ // Within one process, a prebuilt host that comes back after a rebuild is not
+ // picked up: guardian and worker keep running the same build.
+ fs.rmSync(path.join(release,'bin',platform.host));
+ const sticky=spawnSync(process.execPath,['--input-type=module','-e',"const fs=await import('node:fs');const m=await import(process.argv[1]);const a=m.ensureHost();fs.copyFileSync(a.exe,process.argv[2]);const b=m.ensureHost();console.log(JSON.stringify({a:a.exe,b:b.exe}))",pathToFileURL(path.join(release,'server','build.mjs')).href,path.join(release,'bin',platform.host)],{encoding:'utf8',windowsHide:true,env:{...process.env,CU_PLUGIN_DATA:data,CLAUDE_PLUGIN_DATA:''}});
+ assert.equal(sticky.status,0,sticky.stderr);
+ const picks=JSON.parse(sticky.stdout.trim().split('\n').at(-1));
+ assert.equal(path.dirname(picks.a),path.join(data,'bin'));assert.equal(picks.b,picks.a);
 });
 
 test('quick-install accepts a payload whose host alone was removed, and still refuses changed source',windowsOnly,async()=>{

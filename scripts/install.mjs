@@ -84,8 +84,19 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  target=path.resolve(target||defaultInstallationRoot({helper:storageHelper,home,localAppData:process.env.LOCALAPPDATA}));
  const updateLockFile=path.join(target,'update.lock');
  if(fs.existsSync(updateLockFile)){
-  const owner=JSON.parse(fs.readFileSync(updateLockFile));
-  if(!stagedUpdate||owner.pid!==process.pid)throw Error('An update owns this installation. Wait for its result before running the installer.');
+  let owner=null;try{owner=JSON.parse(fs.readFileSync(updateLockFile,'utf8'));}catch{}
+  const ownPid=Number.isSafeInteger(owner?.pid)&&owner.pid>0?owner.pid:null;
+  if(!stagedUpdate||ownPid!==process.pid){
+   // A lock whose update worker has exited (crash, reboot, killed process) is
+   // stale; the updater clears it the same way under its own lease. A reused
+   // PID only keeps the refusal. An interrupted file switch, or a lock that was
+   // never written out and is still fresh, stays the updater's to settle.
+   let alive=true;
+   if(ownPid)try{process.kill(ownPid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
+   else alive=Date.now()-fs.statSync(updateLockFile).mtimeMs<60000;
+   if(alive||fs.existsSync(path.join(target,'update-switching.json')))throw Error('An update owns this installation. Wait for its result before running the installer.');
+   fs.unlinkSync(updateLockFile);
+  }
  }
  const within=(parent,child)=>{const rel=path.relative(parent,child);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);};
  const updateStage=stagedUpdate&&path.dirname(path.dirname(bundle))===target&&path.basename(path.dirname(bundle))==='updates';

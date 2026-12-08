@@ -408,9 +408,12 @@ export function blindTreeNote(snap) {
   // The title bar (system menu and caption buttons) belongs to the window
   // frame, which Windows describes for every window, so it is no evidence
   // that the app itself is readable. A game or canvas window with an ordinary
-  // title bar is blind all the same.
+  // title bar is blind all the same. macOS has no TitleBar node: its traffic
+  // lights and title text sit directly under the window, and the walk marks
+  // them frame_control instead.
   const chrome = new Set();
   for (let k = 0; k < content.length; k++) {
+    if (content[k].frame_control === true) { chrome.add(content[k].i); continue; }
     if (content[k].role !== 'TitleBar') continue;
     chrome.add(content[k].i);
     for (let m = k + 1; m < content.length && content[m].depth > content[k].depth; m++) chrome.add(content[m].i);

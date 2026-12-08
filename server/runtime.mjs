@@ -487,7 +487,9 @@ export class Runtime {
   // Only known counts pass: the host attaches them once every key is released.
   static stoppedBurstResult(error){
     const d=error?.details;if(!d||!Number.isSafeInteger(d.segments_completed)||!Number.isSafeInteger(d.held_ms))return null;
-    return {sent:String(d.sent??''),segments:Number.isSafeInteger(d.segments)?d.segments:null,segments_completed:d.segments_completed,held_ms:d.held_ms,interrupted:'stopped',keys_released:d.keys_released===true};
+    // keys_released appears only when the host confirmed it (a worker that
+    // answered the Stop itself); a killed worker's release is confirmed separately.
+    return {sent:String(d.sent??''),segments:Number.isSafeInteger(d.segments)?d.segments:null,segments_completed:d.segments_completed,held_ms:d.held_ms,interrupted:'stopped',...(d.keys_released===true?{keys_released:true}:{})};
   }
   // What a call cut short by a human stop reports instead of its own error.
   // Esc ends the native worker, so the call itself only sees host_exited or a

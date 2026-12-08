@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.1 - Mac key bursts, canvas OCR and update fixes
+
+- On macOS, a key burst sent right after a Cmd chord (such as Cmd+N) no longer turns its letters into shortcuts. The keys inherited the Cmd the system still reported, so `x` became Cut and `s` opened a Save sheet. Every burst key is now sent with no modifiers.
+- On macOS, a native window drawn without accessibility (a game or a canvas app) now gets OCR like it does on Windows. Its close, minimise and zoom buttons and its title no longer count as readable content.
+- On macOS, burst frames are captured on schedule. Each frame used to wait for the one before, so a slow capture pushed every later frame back and dropped the last ones.
+- On macOS, the first snapshot of a task that needs OCR is faster: Vision's text models load in the background while the accessibility tree is read.
+- On macOS, `apps` and `ready --apps` list the windows of an app launched a moment earlier. They could be missing for several seconds.
+- On Windows, a key burst stopped with Esc reports how long the keys were held and how many segments finished, as a finished burst does.
+- On Windows, `ready --launch` accepts `notepad`, `mspaint`, `calc` and other names Windows itself registers, including the Store versions of Notepad, Paint and Calculator.
+- A task token from a task that has ended, or from before a controller restart, now says it is stale and to run `ready` again, instead of reading like a usage error.
+- The installer no longer refuses with "An update owns this installation" when an update worker exited without removing its lock.
+- The update check reads the signed update note from the release download link first, so a busy network that hits GitHub's API rate limit still finds updates.
+- When antivirus blocks the host download during an update, the host is rebuilt once per process, and only for file errors such as a blocked or removed file.
+
 ## 2.0.0 - Games and held keys, Windows and Mac parity, self-healing recovery, antivirus-proof install
 
 - On Windows, when the agent runs its commands at Low integrity (the Antigravity CLI sandbox does), the reply is now `caller_low_integrity` with the fix: run the agent without the sandbox. It used to say the service was unreachable or unresponsive. Nothing is bypassed (#156).

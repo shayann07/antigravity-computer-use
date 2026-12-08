@@ -5,13 +5,13 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "5ceedb0740c1f3013979e2d8c955393618d0a81a87e2c6974e1aa327d7585409",
+      "local_sha256": "6a281684ea37e8ebf47b7da35206c20e6982e179ed826e3a059430aba21d635e",
       "modified": true
     },
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "6902949dc708eebbcf4026c975b443ffb8739cea0f225c6d97ca7b6dae7831a3",
+      "local_sha256": "622f06d300d1043a97ab8a5143066604550a74dead1816ac6b500d3d9b4e53bf",
       "modified": true
     },
     {
@@ -42,7 +42,7 @@
     {
       "path": "server/render.mjs",
       "upstream_sha256": "5ff0044fd2becc4b2232f6c370a73ff8245aa258a5b82caadcf118cb46f1d3c4",
-      "local_sha256": "f47ced6d28dec440804f1093fd2621e30a5d751bc2b50a3952b4c2db755b56f6",
+      "local_sha256": "2902f7a1e65767587815ff3e9c775d9bd27fec7bff77c12cb64652133628b3d0",
       "modified": true
     },
     {
@@ -60,13 +60,13 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "56a303160e32c826a8a9263f1f224b5e256cdf9057009b076a87fde9fb308861",
+      "local_sha256": "0464ab5da061f28a2dd7eb02152171b6e7de5fe3ae365b5fc3b148d510cf40fa",
       "modified": true
     },
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "46f36e9a7c3fd7657b1ddd76ca09926d6497bd7986a3743ad2f2aecba601c00b",
+      "local_sha256": "f5122cfc495b9b82dac0a61a4e6b134622206cf14d4dee48ba0ae3d4e46d98b4",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "661b8e5b728c8c7acedbf7d25779d921df3417f664ee235f5d172563725bbbfa"
+      "sha256": "7f7b780a7996358bb78458131e77a87f0ff65f5daac704728df9ed675bda5bb2"
     },
     {
       "path": "server/mcp.mjs",
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "a0d3a4b6c461c74f090e711b78e21f9bd24645e9626ae54262ae8e9ba4600c87"
+      "sha256": "1f40bfa00beb5f8839a508c0033c09cb2991e2d9f2daa32052ec9cd7d2757adf"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -380,7 +380,7 @@
     },
     {
       "path": "tests/install.test.mjs",
-      "sha256": "2163e77b484943f366adac7c3600c54acad8044e2828c662a57f778b62f29ba2"
+      "sha256": "6864f1941569f85e9020f9d45ccf92482da3e7ffd9114704629699cd79e4417b"
     },
     {
       "path": "tests/core.test.mjs",
@@ -560,7 +560,7 @@
     },
     {
       "path": "server/platform.mjs",
-      "sha256": "0b2d72697a17dc1905781cf25fd88a46768f2edfe046e7b471486738509427d2"
+      "sha256": "15b7df8084d8abebded4eb33d1cd1c50c5d3e83582e8f30e3315d27473458cad"
     },
     {
       "path": "server/control-contract.json",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "3a75c32da1f52ef64bf6ecd787026eea72065e2b785ea1b81b0a9b8d26bfc893"
+      "sha256": "5e32e5f521a5c7430b07cfc1f71a5d791148fc7363c87eb59edc516711b8aab6"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "94deeeebea4136d1563d7798c2eac5fe1f358d37bda12bee3e55756a5ba660ac"
+      "sha256": "7e5f182a7fc534dc118cfb23fdd3b8d6eff1fdc14c635e202f6312f34011f395"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "b3d972a3dfdb6d598e1e55d01c0b414e24139d758b10ecbdc4087320c8b6f851"
+      "sha256": "fbfd5db967e92c91c9e48acb9e48ee67221707860096084e053e8d8ae3236654"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
@@ -880,7 +880,7 @@
     },
     {
       "path": "tests/ready-shortcuts.test.mjs",
-      "sha256": "1c0301916ae89f4455f631fca0b99b17d841e3c2de30dd187dbfdb7a75275810"
+      "sha256": "58cddaffa83de1b1b4c3b91f66ee62dc8437a202a22426fff69f3d46742c303e"
     },
     {
       "path": "tests/skill-guidance.test.mjs",
@@ -904,11 +904,11 @@
     },
     {
       "path": "server/task-ownership.mjs",
-      "sha256": "aa4a89c21027354e694e3dc7cec649d8782f808d4c8647c434c02efe468148d2"
+      "sha256": "fd52b512eaec8cfcf519e80ee0656f8bf9ce3a4c0e9aa204ecdecabbfd75288d"
     },
     {
       "path": "tests/task-ownership.test.mjs",
-      "sha256": "b6463ce951c7c4f0b659af7a1950c6d0f4b5ae623f6be326af5bef20fc50c858"
+      "sha256": "b28dd7716a20e0ebfa60749215e2ee07522872174e3a8e6dc0bc446da28321e0"
     },
     {
       "path": "tests/installation-location.test.mjs",
@@ -940,7 +940,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "62ee1f87e3e9999a57d558a8a1d315af254304beff6dd0622e65dfbfecc5e091"
+      "sha256": "361971a44e47d2cc8abe87c70a8c86115eebf6fd39770e67bee56b691b64a27d"
     },
     {
       "path": "server/native/macos/MacPhosphorIcons.swift",

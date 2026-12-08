@@ -209,7 +209,7 @@ test('CLI ready --launch refusals preserve exact wording, next_action and recove
 
   const missingExtensionMessage=process.platform==='darwin'
     ?'Supply an existing GUI .app bundle path, or the name of an app in /Applications, /System/Applications or ~/Applications (for example TextEdit).'
-    :'Supply an existing .exe path. Store apps (Paint, Calculator, Notepad on Windows 11) have no usable alias in System32 or WindowsApps; pass the real executable inside the package, found with (Get-AppxPackage <name>).InstallLocation.';
+    :'Supply an existing .exe path, or a name Windows registers (notepad, mspaint, calc, chrome.exe, msedge.exe, winword.exe). For another Store app, pass the real executable inside its package, found with (Get-AppxPackage <name>).InstallLocation.';
 
   const cases=[
     {

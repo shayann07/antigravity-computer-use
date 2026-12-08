@@ -30,8 +30,8 @@ function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDo
  const note=(sequence,expires)=>{const bytes=Buffer.from(JSON.stringify({schema:1,version:'1.1.0',build_id:fresh.build_id,platform:process.platform,arch:process.arch,sequence,min_os:'0.0.0',expires,files}));return {manifest:bytes.toString('base64'),signature:sign(null,bytes,privateKey).toString('base64')};};
  let envelope=note(2,'2099-01-01');let fetches=0,state='idle',failHealth=false;const calls=[];
  const adapters={storage,install:installer,keyFile,rollback,prepare:async()=>({ok:true,prepared:true}),cli(record,args){calls.push(args[0]);if(args[0]==='shutdown'){state='not_running';return {ok:true,closed:true};}if(args[0]==='start'){const b=JSON.parse(fs.readFileSync(path.join(record.release,'bundle-manifest.json')));if(failHealth&&b.build_id===fresh.build_id)throw Error('native health fixture failure');state='idle';return {ok:true,state,task_open:false,build_id:b.build_id};}return {ok:true,state,task_open:false,approved_apps:[]};}};
- const fetcher=async url=>{fetches++;if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw Error('blocked by antivirus fixture');return {ok:true,body:(async function*(){yield payload[url];})()};};
- return {directory,target,home,old,fresh,adapters,fetcher,calls,builds,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
+ const urls=[];let direct=false;const fetcher=async url=>{fetches++;urls.push(url);if(url.includes('/releases/latest/download/'))return direct?{ok:true,text:async()=>JSON.stringify(envelope)}:{ok:false,status:404};if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw blockHostDownload==='network'?Error('network down fixture'):Object.assign(Error('blocked by antivirus fixture'),{code:'EPERM'});return {ok:true,body:(async function*(){yield payload[url];})()};};
+ return {directory,target,home,old,fresh,adapters,fetcher,calls,builds,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),setDirect:v=>direct=v,urls,fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
 }
 test('uncertain Stop defers apply, rollback and recovery before service reservation or shutdown',async()=>{
  const f=fixture();try{
@@ -141,6 +141,12 @@ test('signed Windows update without sealed host source still refuses a blocked h
   assert(!f.calls.includes('shutdown'));
  }finally{f.cleanup();}
 });
+test('a network failure on the host download fails the check instead of rebuilding the host',{skip:process.platform!=='win32'},async()=>{
+ const f=fixture({hostSource:true,blockHostDownload:'network'});try{
+  await assert.rejects(update(f.target,'check',f),/network down fixture/);
+  assert.equal((await update(f.target,'status',f)).available,false);assert.equal(f.builds.length,0);assert(!f.calls.includes('shutdown'));
+ }finally{f.cleanup();}
+});
 test('signed Mac updates cannot omit any official HUD icon',{skip:process.platform!=='darwin'},async()=>{
  for(const name of ['sliders-horizontal-fill','pause-fill','play-fill','stop-fill','x-fill']){
   const f=fixture({omitFresh:'bin/AxonHost.app/Contents/Resources/Phosphor/'+name+'.svg'});
@@ -170,7 +176,7 @@ test('oversized release listings are refused before payload download or shutdown
  const f=fixture();try{
   let requests=0;const fetcher=async()=>{requests++;return {ok:true,headers:{get:()=>null},body:(async function*(){yield Buffer.alloc(4*1024*1024+1);})()};};
   await assert.rejects(update(f.target,'check',{...f,fetcher}),/update_metadata_size/);
-  assert.equal(requests,1);assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).available,false);
+  assert.equal(requests,2,'the oversized download-link reply falls back to the listing, which is refused too');assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).available,false);
  }finally{f.cleanup();}
 });
 test('a new check invalidates the prior offer durably before network work',async()=>{
@@ -302,8 +308,18 @@ test('scheduled reporting checks again after an empty journal but throttles atte
   await update(f.target,'scheduled',f);assert.equal(calls,3);
  }finally{f.cleanup();}
 });
+test('a stable check reads the signed note from the download link without the rate-limited API',async()=>{
+ const f=fixture();try{
+  f.setDirect(true);const before=f.fetches();
+  const result=await update(f.target,'check',f);
+  assert.equal(result.available,true);assert.equal(result.version,'1.1.0');
+  assert(!f.urls.some(url=>url.includes('api.github.com')),'the REST API is not called when the download link answers');
+  assert.equal(f.urls[before],'https://github.com/shayann07/antigravity-computer-use/releases/latest/download/update-'+process.platform+'-'+process.arch+'.json');
+  assert((await update(f.target,'apply',f)).applied);
+ }finally{f.cleanup();}
+});
 test('offline checks retain the working installation and throttle scheduled retries',async()=>{
- const f=fixture();try{let attempts=0;const offline={...f,fetcher:async()=>{attempts++;throw Error('network_failure');}};await update(f.target,'scheduled',offline);await update(f.target,'scheduled',offline);assert.equal(attempts,1);assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).last_error,'network_failure');}finally{f.cleanup();}
+ const f=fixture();try{let attempts=0;const offline={...f,fetcher:async()=>{attempts++;throw Error('network_failure');}};await update(f.target,'scheduled',offline);await update(f.target,'scheduled',offline);assert.equal(attempts,2,'one check: the download link, then the API fallback; the second tick is throttled');assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).last_error,'network_failure');}finally{f.cleanup();}
 });
 
 test('a backward clock correction rebases a future update check without a network burst',async()=>{
@@ -334,7 +350,7 @@ test('a failed scheduled check never applies a previously staged update on a lat
   assert.equal((await update(f.target,'scheduled',offline)).next_action,'retry_next_day');
   assert.equal((await update(f.target,'status',f)).available,false);
   await update(f.target,'scheduled',offline);
-  assert.equal(attempts,1);assert(!f.calls.includes('shutdown'));assert(fs.existsSync(state.staged));
+  assert.equal(attempts,2,'one check: the download link, then the API fallback');assert(!f.calls.includes('shutdown'));assert(fs.existsSync(state.staged));
   const retry=JSON.parse(fs.readFileSync(stateFile));retry.attempt_at=0;fs.writeFileSync(stateFile,JSON.stringify(retry));
   assert((await update(f.target,'scheduled',f)).applied,'a later successful check can stage and apply the update');
  }finally{f.cleanup();}
@@ -421,7 +437,7 @@ test('updating does not re-enable an explicitly disabled Sidecar',async()=>{
  const f=fixture();try{const config=path.join(f.home,'.gemini/config/config.json');const saved=JSON.parse(fs.readFileSync(config));saved.sidecars['antigravity-computer-use'].enabled=false;fs.writeFileSync(config,JSON.stringify(saved));await update(f.target,'check',f);assert((await update(f.target,'apply',f)).applied);assert.equal(JSON.parse(fs.readFileSync(config)).sidecars['antigravity-computer-use'].enabled,false);}finally{f.cleanup();}
 });
 test('insufficient staging space refuses before payload transfer or service shutdown',async()=>{
- const f=fixture();try{f.adapters.diskInfo=()=>({bavail:1,bsize:1});await assert.rejects(update(f.target,'check',f),/update_insufficient_space/);assert.equal(f.fetches(),2);assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).available,false);}finally{f.cleanup();}
+ const f=fixture();try{f.adapters.diskInfo=()=>({bavail:1,bsize:1});await assert.rejects(update(f.target,'check',f),/update_insufficient_space/);assert.equal(f.fetches(),3,'download link (fallback), release listing, signed note');assert(!f.calls.includes('shutdown'));assert.equal((await update(f.target,'status',f)).available,false);}finally{f.cleanup();}
 });
 test('overlapping scheduled workers cannot overwrite state or duplicate the daily check',async()=>{
  const f=fixture();try{
@@ -551,7 +567,7 @@ test('repeated checks reuse the verified stage and a newer note retires the old 
   const fetched=f.fetches();
   await update(f.target,'check',f);const second=JSON.parse(fs.readFileSync(path.join(f.target,'update-state.json')));
   assert.equal(second.staged,first,'the same signed note keeps the same stage');assert.equal(second.available,true);
-  assert.equal(f.fetches()-fetched,2,'only the release listing and the signed note are fetched again');
+  assert.equal(f.fetches()-fetched,3,'only the download link (fallback), the release listing and the signed note are fetched again');
   assert.deepEqual(stages(),[path.basename(first)]);
   f.setNote(3,'2099-01-01');await update(f.target,'check',f);const third=JSON.parse(fs.readFileSync(path.join(f.target,'update-state.json')));
   assert.notEqual(third.staged,first);assert.equal(fs.existsSync(first),false,'the superseded stage is removed');
