@@ -417,6 +417,9 @@ namespace Axon
     {
         public string Code;
         public string Hint;
+        // Known facts about a partial action, sent beside the error (a burst
+        // cut short by Stop reports what it held).
+        public Dictionary<string, object> Details;
         public AxonError(string code, string message, string hint) : base(message)
         {
             Code = code;
@@ -627,7 +630,7 @@ namespace Axon
                 }
                 catch (AxonError ax)
                 {
-                    RespondError(reqId, ax.Code, ax.Message, ax.Hint);
+                    RespondError(reqId, ax.Code, ax.Message, ax.Hint, ax.Details);
                 }
                 catch (Exception ex)
                 {
@@ -717,12 +720,17 @@ namespace Axon
 
         static void RespondError(object id, string code, string message, string hint)
         {
+            RespondError(id, code, message, hint, null);
+        }
+        static void RespondError(object id, string code, string message, string hint, Dictionary<string, object> details)
+        {
             try
             {
                 Dictionary<string, object> err = new Dictionary<string, object>();
                 err["code"] = code;
                 err["message"] = message;
                 if (hint != null) err["hint"] = hint;
+                if (details != null) err["details"] = details;
                 Dictionary<string, object> m = new Dictionary<string, object>();
                 m["id"] = id;
                 m["ok"] = false;
@@ -3953,8 +3961,9 @@ namespace Axon
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
             long scheduled = 0;
-            bool focusLost = false;
-            // Stop ends this worker at once, so it cannot answer for itself. It
+            bool focusLost = false, released = true;
+            AxonError stopped = null;
+            // A Stop that kills this worker leaves it unable to answer. It
             // reports progress as it goes (at most every 100 ms and at each
             // segment end); the controller keeps the last report for a Stop reply.
             long lastProgress = -1000;
@@ -4002,15 +4011,36 @@ namespace Axon
                 }
                 finished = true;
             }
+            catch (AxonError ax)
+            {
+                // Esc or Stop usually lands here, through the fence check
+                // between key events, before any kill: answered below.
+                if (ax.Code != "control_stopped") throw;
+                stopped = ax;
+            }
             finally
             {
                 // Releasing skips the fence by design: a Stop must never leave a key down.
-                foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { } }
+                foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
                 if (recorder != null) shots = recorder.Stop();
                 if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
+            }
+            // A Stop between key events leaves a known partial burst once every
+            // key is released: report it with the fields a finished burst carries.
+            if (stopped != null)
+            {
+                if (!released) throw stopped;
+                Dictionary<string, object> details = new Dictionary<string, object>();
+                details["sent"] = spec;
+                details["segments"] = segments.Count;
+                details["segments_completed"] = done;
+                details["held_ms"] = clock.ElapsedMilliseconds;
+                details["interrupted"] = "stopped";
+                details["keys_released"] = true;
+                throw new AxonError(stopped.Code, stopped.Message, stopped.Hint) { Details = details };
             }
             if (shots != null)
             {

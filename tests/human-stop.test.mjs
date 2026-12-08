@@ -65,6 +65,27 @@ test('a Windows burst killed by Stop carries its last progress report',()=>{
   assert.equal(plain.details,undefined);
 });
 
+// Live on Windows, Esc usually ends the burst through the worker's own fence
+// check (control_stopped) before any kill, so the reply had no counts at all.
+// The worker now answers that case itself once every key is released.
+test('a Windows burst stopped by its own fence check answers with its counts',()=>{
+  const host=fs.readFileSync(fileURLToPath(new URL('../server/native/AxonHost.cs',import.meta.url)),'utf8');
+  const burst=host.slice(host.indexOf('static object OpKeyBurst('),host.indexOf('res["sent"] = spec;',host.indexOf('static object OpKeyBurst(')));
+  assert.match(burst,/catch \(AxonError ax\)\s*\{[^}]*?if \(ax\.Code != "control_stopped"\) throw;\s*stopped = ax;\s*\}/);
+  assert.match(burst,/foreach \(ushort vk in down\) \{ try \{ Native\.KeyUp\(vk\); \} catch \{ released = false; \} \}/);
+  assert.match(burst,/if \(stopped != null\)[\s\S]*?if \(!released\) throw stopped;[\s\S]*?Details = details/);
+  for(const field of ['"sent"','"segments"','"segments_completed"','"held_ms"','"interrupted"','"keys_released"'])assert.match(burst,new RegExp(`details\\[${field}\\]`),field);
+  assert.match(host,/public Dictionary<string, object> Details;/);
+  assert.match(host,/RespondError\(reqId, ax\.Code, ax\.Message, ax\.Hint, ax\.Details\);/);
+  assert.match(host,/if \(details != null\) err\["details"\] = details;/);
+  // The controller carries host details to the stop reply.
+  const driver=new Driver({onLog(){}});let rejected=null;
+  driver.pending.set(1,{resolve(){},reject:e=>rejected=e,timer:null,input:false,effectful:true,burst:'a:150,none:2300'});
+  const details={sent:'a:150,none:2300',segments:2,segments_completed:1,held_ms:2210,interrupted:'stopped',keys_released:true};
+  driver._onLine(JSON.stringify({id:1,ok:false,error:{code:'control_stopped',message:'stopped',details}}));
+  assert.deepEqual(stopped('escape').humanStopError(rejected).result,details);
+});
+
 test('only a stop a person caused is reported as a human stop',()=>{
   assert.equal(stopped('requested_stop').humanStopError({code:'host_exited'}),null,'an agent-sent stop is not the human');
   assert.equal(stopped('guardian_stop_unconfirmed').humanStopError({code:'host_exited'}),null);
