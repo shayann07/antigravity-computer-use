@@ -9,17 +9,28 @@ import { measureRun,parseReceiptTimestamp } from './measure-run.mjs';
 
 const identityKeys=['platform','arch','agent_model','host_version','app_sha256','input_sha256','settings_sha256','hardware_sha256','engine_sha256','model_sha256'];
 const invalid=message=>{throw Object.assign(Error(message),{code:'invalid_report'});};
+// A report pair may declare which identity keys are the variable under test
+// (benchmark.variable). Both sides must declare the same keys, each must differ,
+// and every other identity key must still match. No declaration: all must match.
+function declaredVariable(before,after,mismatched){
+  const b=before.benchmark?.variable,a=after.benchmark?.variable;
+  if(b===undefined&&a===undefined)return [];
+  if(b===undefined||a===undefined||b.length!==a.length||b.some(key=>!a.includes(key))){mismatched.push('variable');return [];}
+  return [...b].sort();
+}
 function assessContext(before,after){
   const missing=[],mismatched=[];
   for(const key of ['workload','measurement_scope',...(before.task!==undefined||after.task!==undefined?['task']:[])]){
     if(!before[key]||!after[key])missing.push(key);
     else if(before[key]!==after[key])mismatched.push(key);
   }
+  const declared=declaredVariable(before,after,mismatched);
   for(const key of identityKeys){
     if(!before.benchmark?.[key]||!after.benchmark?.[key])missing.push(key);
+    else if(declared.includes(key)){if(before.benchmark[key]===after.benchmark[key])mismatched.push('variable:'+key);}
     else if(before.benchmark[key]!==after.benchmark[key])mismatched.push(key);
   }
-  return {missing,mismatched};
+  return {missing,mismatched,declared};
 }
 const completeTrace=report=>report.calls>0&&report.wall_ms>0&&report.first_boundary_verified===true&&report.missing_sequences===0&&report.unknown_outcomes===0&&report.overlapping_calls===false&&report.clock_regression===false&&report.unknown_builds===0&&report.build_ids?.length===1;
 
@@ -87,6 +98,8 @@ function validateReportMetrics(report, label) {
     for(const key of identityKeys){const value=report.benchmark[key];if(value===undefined)continue;
       if(typeof value!=='string'||!value.trim()||value.length>128||/[\x00-\x1f\x7f]/.test(value)||key.endsWith('_sha256')&&!/^[a-f0-9]{64}$/.test(value))invalid(`${label} benchmark.${key} is invalid.`);
     }
+    const variable=report.benchmark.variable;
+    if(variable!==undefined&&(!Array.isArray(variable)||variable.length<1||variable.length>3||variable.some(key=>!identityKeys.includes(key))||new Set(variable).size!==variable.length))invalid(`${label} benchmark.variable must list one to three distinct identity keys.`);
   }
   if(report.groups!==undefined){
     if(!report.groups||typeof report.groups!=='object'||Array.isArray(report.groups))invalid(`${label} groups must be an object.`);
@@ -229,6 +242,7 @@ export function compareRuns(beforeReport, afterReport) {
     measurement_scope:beforeReport.measurement_scope===afterReport.measurement_scope?beforeReport.measurement_scope??null:null,
     context_missing:context.missing,
     context_mismatched:context.mismatched,
+    declared_variable:context.declared.length?context.declared:null,
     before: {
       pid: beforeReport.pid,
       from: beforeReport.from,
@@ -334,7 +348,7 @@ ${Object.entries(comp.command_deltas).map(([cmd, d]) => `| \`${cmd}\` | ${d.befo
 
 **Conclusion**: ${comp.conclusion.summary} ${comp.conclusion.pair_eligible&&comp.conclusion.fewer_calls ? `Required ${Math.abs(comp.deltas.calls)} fewer controller round trips.` : ''}
 
-Missing comparison fields: ${comp.context_missing.join(', ')||'none'}. Mismatched fields: ${comp.context_mismatched.join(', ')||'none'}.
+Missing comparison fields: ${comp.context_missing.join(', ')||'none'}. Mismatched fields: ${comp.context_mismatched.join(', ')||'none'}. Declared variable: ${(comp.declared_variable||[]).join(', ')||'none'}.
 
 Scope: one pair only. This tool does not independently verify application outputs or qualify a release-speed claim.
 `;
