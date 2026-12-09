@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "7f7b780a7996358bb78458131e77a87f0ff65f5daac704728df9ed675bda5bb2"
+      "sha256": "e5337813deef83ba741eeb8f344be650b61c6ecde2be6a00665e604644edc0a3"
     },
     {
       "path": "server/mcp.mjs",
@@ -488,7 +488,7 @@
     },
     {
       "path": "tests/batch-wait.test.mjs",
-      "sha256": "a8e419ae336f8f2798c08ea74436a21b36a335ee187c0e5587a45150dbe800ed"
+      "sha256": "f926a23333108d5cc7546ce9b32c72cdcf5a6609834c071cb56346f8125e81df"
     },
     {
       "path": "skills/computer-use/references/recovery.md",
