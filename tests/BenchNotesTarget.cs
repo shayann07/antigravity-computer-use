@@ -23,7 +23,7 @@ static class BenchNotesTarget
         var nameLabel = new Label { Text = "File name", Location = new Point(12, 280), AutoSize = true };
         var name = new TextBox { Location = new Point(12, 302), Size = new Size(300, 24), AccessibleName = "File name" };
         var save = new Button { Text = "Save", Location = new Point(324, 300), Size = new Size(90, 28), AccessibleName = "Save" };
-        var status = new Label { Text = "Not saved", Location = new Point(12, 345), AutoSize = true, AccessibleName = "Status" };
+        var status = new Label { Text = "Not saved", Location = new Point(12, 345), AutoSize = true };
         save.Click += (s, e) =>
         {
             string file = name.Text.Trim();
