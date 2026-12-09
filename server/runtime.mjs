@@ -229,6 +229,8 @@ export function actionDeadline(op,payload){
   return {timeoutMs:30000+payload.text.length*120};
 }
 
+export function hostLabelFor(h){const fallback={host_name:'Computer Use'};if(!h)return fallback;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
+
 export class Runtime {
   constructor({driver=null,guardian=null,sessions=null,latchFile=undefined,taskFile=undefined,permissionMode=process.env.AGCU_PERMISSION_MODE||'standalone',takeoverMode=process.env.AGCU_TAKEOVER_MODE||'manual'}={}){
     if(!['standalone','host-managed'].includes(permissionMode))throw new Error('Invalid startup permission mode');
@@ -379,7 +381,10 @@ export class Runtime {
   // macOS window handles are local to the worker, so the guardian lights the
   // window by its process and frame instead; it checks the process's grant.
   glowTarget(w){return process.platform==='darwin'&&w&&Number.isSafeInteger(w.pid)&&Array.isArray(w.rect)&&w.rect.length===4?{pid:w.pid,rect:w.rect.map(Number)}:{};}
-  hostLabel(){const h=this.callerHost?.host;if(!h)return {};const names={claude:'Claude',chatgpt:'ChatGPT',codex:'Codex',antigravity:'Antigravity'};return names[h.group]?{host_name:names[h.group],host_path:h.path}:{};}
+  // The bar names the agent from the caller executable. Codex and ChatGPT share
+  // the openai group, so the group alone cannot name them. With no known
+  // caller the bar says Computer Use rather than keep the previous agent's name.
+  hostLabel(){return hostLabelFor(this.callerHost?.host);}
   callerPolicy(){return {release:this.callerHost?.release??[]};}
   callerReport(){const h=this.callerHost;return h?{self_excluded_app:h.host.name,self_excluded_path:h.host.path,released_ai_groups:h.release}:{self_excluded_app:null,released_ai_groups:[]};}
   async openCallerGate(){
