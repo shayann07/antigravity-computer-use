@@ -7,7 +7,17 @@ const IMAGE = /\.(png|jpe?g|webp|bmp|gif)$/i;
 const HOOK_DENIED = /denied by pre-tool hook/i;
 
 // Redact task tokens before any command line is stored.
-export const redactTask = line => String(line).replace(/(--task\s+)(['"]?)[^\s'"]+\2/gi, '$1<redacted>');
+export const redactTask = line => String(line).replace(/(--task\s+)(['"]?)[^\s'"\\]+\2/gi, '$1<redacted>');
+
+// Redact a raw stream line. JSON lines are redacted string by string so the
+// stored line stays valid JSON; other lines fall back to redactTask.
+export function redactLine(line) {
+  let event;
+  try { event = JSON.parse(line); } catch { return redactTask(line); }
+  const walk = v => typeof v === 'string' ? redactTask(v) : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v;
+  return JSON.stringify(walk(event));
+}
 
 const normal = value => String(value || '').replaceAll('/', '\\').toLowerCase();
 

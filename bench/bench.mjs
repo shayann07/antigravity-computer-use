@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseStream, phases, redactTask } from './lib/stream.mjs';
+import { parseStream, phases, redactLine } from './lib/stream.mjs';
 import { readReceipts, sliceTake } from './lib/receipts.mjs';
 import { loadComparison, takeOrder, resetOut, spread } from './lib/plan.mjs';
 import { findInstall, controllerStatus, statusBlocker, agyPath, agyVersion, parseUsage, quotaBlocker, buildApp, startApp, identity } from './lib/host.mjs';
@@ -36,6 +36,7 @@ function prepare(opts) {
   const comparison = loadComparison(path.resolve(opts.comparison));
   const install = findInstall();
   if (install.permission_mode !== 'host-managed') throw Error('The installed controller is not host-managed, so each take would wait for a person to approve the app.');
+  ensureService(install); // a stopped service would hide an open task
   const blocker = statusBlocker(controllerStatus(install));
   if (blocker) throw Error('The desktop controller is not free: ' + blocker);
   const agy = agyPath(), version = agyVersion(agy);
@@ -104,7 +105,7 @@ async function runTake(ctx, series, index, variant) {
   finally { try { process.kill(app.pid); } catch { /* already closed */ } }
   const evidence = path.join(series, `take-${String(index + 1).padStart(2, '0')}-${variant.name}`);
   fs.mkdirSync(evidence, { recursive: true });
-  fs.writeFileSync(path.join(evidence, 'stream.jsonl'), run.lines.map(l => JSON.stringify({ t_ms: l.t_ms, line: redactTask(l.line) })).join('\n') + '\n');
+  fs.writeFileSync(path.join(evidence, 'stream.jsonl'), run.lines.map(l => JSON.stringify({ t_ms: l.t_ms, line: redactLine(l.line) })).join('\n') + '\n');
   for (const f of ['gate-log.jsonl']) if (fs.existsSync(path.join(take.agents, f))) fs.copyFileSync(path.join(take.agents, f), path.join(evidence, f));
   const outputFile = path.join(take.result, 'notes.txt');
   const text = fs.existsSync(outputFile) ? fs.readFileSync(outputFile, 'utf8') : null;

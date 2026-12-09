@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { testDirectory } from './paths.mjs';
-import { parseStream, phases, redactTask, controllerCommands } from '../bench/lib/stream.mjs';
+import { parseStream, phases, redactTask, redactLine, controllerCommands } from '../bench/lib/stream.mjs';
 import { readReceipts, sliceTake } from '../bench/lib/receipts.mjs';
 import { loadComparison, takeOrder, resetOut, spread } from '../bench/lib/plan.mjs';
 import { decide } from '../bench/lib/gate.mjs';
@@ -59,6 +59,10 @@ wtest('the stream parser counts turns, tools, controller calls, images and skill
 
 wtest('task tokens are redacted and subcommands found after leading options', () => {
   assert.equal(redactTask("x --task 'deadbeef' ready"), "x --task <redacted> ready");
+  const raw = JSON.stringify({ step_update: { tool_info: { parameters: { CommandLine: 'cu.mjs --task "deadbeef" end' } } } });
+  const kept = JSON.parse(redactLine(raw)).step_update.tool_info.parameters.CommandLine;
+  assert.equal(kept, 'cu.mjs --task <redacted> end');
+  assert.equal(redactLine('not json --task abc'), 'not json --task <redacted>');
   assert.deepEqual(controllerCommands(cmd('snapshot'), launcher), ['snapshot']);
   assert.equal(controllerCommands('node other.mjs ready', launcher), null);
   const p = parseStream([ev(1, tool(1, 'DONE', 'run_command', { CommandLine: 'echo --task secret' }))], { launcher });
