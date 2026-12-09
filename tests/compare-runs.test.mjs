@@ -351,3 +351,39 @@ test('CLI never overwrites an earlier report or an input file',()=>{
   assert.notEqual(same.status,0);assert.deepEqual(fs.readFileSync(before),inputBytes);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+// A declared variable lets exactly the named identity keys differ.
+const pairRun=(over={})=>({...context,pid:'300',from:'2026-12-09T00:00:00.000Z',through:'300.4',first:'300.1',wall_ms:60000,calls:4,service_ms:2000,median_service_ms:500,median_gap_ms:9000,tool_failures:0,verification_failures:0,success:true,output_verified:true,groups:{computer_snapshot:{count:4,service_ms:2000}},...over});
+const withBench=(bench)=>({benchmark:{...context.benchmark,...bench}});
+
+test('a declared variable qualifies a pair that differs only in those keys', () => {
+  const variable=['agent_model','model_sha256'];
+  const result=compareRuns(pairRun(withBench({agent_model:'medium',model_sha256:'1'.repeat(64),variable})),pairRun({...withBench({agent_model:'high',model_sha256:'2'.repeat(64),variable}),wall_ms:50000}));
+  assert.equal(result.matched_workload,true);
+  assert.deepEqual(result.declared_variable,['agent_model','model_sha256']);
+  assert.equal(result.conclusion.qualification_status,'matched_pair_speedup');
+  assert.match(formatComparisonMarkdown(result),/Declared variable: agent_model, model_sha256\./);
+});
+
+test('without a declaration any identity difference still disqualifies', () => {
+  const result=compareRuns(pairRun(withBench({agent_model:'medium'})),pairRun(withBench({agent_model:'high'})));
+  assert.equal(result.conclusion.qualification_status,'disqualified_mismatched_workload');
+  assert.equal(result.declared_variable,null);
+});
+
+test('a declaration on one side only, a different set, or an unvaried key disqualifies', () => {
+  const one=compareRuns(pairRun(withBench({agent_model:'a',variable:['agent_model']})),pairRun(withBench({agent_model:'b'})));
+  assert.ok(one.context_mismatched.includes('variable'));
+  const sets=compareRuns(pairRun(withBench({agent_model:'a',variable:['agent_model']})),pairRun(withBench({agent_model:'b',variable:['settings_sha256']})));
+  assert.equal(sets.conclusion.qualification_status,'disqualified_mismatched_workload');
+  const same=compareRuns(pairRun(withBench({variable:['settings_sha256']})),pairRun(withBench({variable:['settings_sha256']})));
+  assert.ok(same.context_mismatched.includes('variable:settings_sha256'));
+  assert.equal(same.conclusion.qualification_status,'disqualified_mismatched_workload');
+  const other=compareRuns(pairRun(withBench({agent_model:'a',settings_sha256:'9'.repeat(64),variable:['agent_model']})),pairRun(withBench({agent_model:'b',variable:['agent_model']})));
+  assert.ok(other.context_mismatched.includes('settings_sha256'));
+});
+
+test('an invalid declared variable is refused', () => {
+  for(const variable of [[],['nope'],['agent_model','agent_model'],'agent_model',['a','b','c','d']])
+    assert.throws(()=>compareRuns(pairRun(withBench({variable})),pairRun()),/benchmark\.variable/);
+});

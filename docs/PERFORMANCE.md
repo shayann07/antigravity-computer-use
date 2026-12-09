@@ -124,6 +124,14 @@ including GPU/tile/preset/formats and the actual engine/model bytes; omit privat
 paths from the specification. Use the empty-content hash for absent engine/model
 inputs in non-AI tasks. Keep the full source/build identities and failed runs.
 
+When a comparison deliberately changes one identity, declare it in both
+reports as `benchmark.variable`, a list of one to three identity key names (for
+example `["agent_model","model_sha256"]` for Medium against High effort, or
+`["settings_sha256"]` for two skill texts). Both reports must declare the same
+keys, each declared key must differ, and every other identity key must still
+match; otherwise the pair is disqualified. Without a declaration every identity
+key must match, as before.
+
 The comparator checks declared metadata; it does not inspect output files,
 reproduce inference or establish that an agent's completion claim is true.
 Perform those independent checks first. Its `pair_eligible` result is scoped to
