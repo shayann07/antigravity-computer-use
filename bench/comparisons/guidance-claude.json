@@ -1,0 +1,9 @@
+{
+  "workload": "bench-notes-v1",
+  "task": "notes",
+  "variable": "skill",
+  "variants": [
+    { "name": "today", "model": "claude-sonnet-5-5-medium", "skill": "installed" },
+    { "name": "no-69", "model": "claude-sonnet-5-5-medium", "skill": "no-69" }
+  ]
+}

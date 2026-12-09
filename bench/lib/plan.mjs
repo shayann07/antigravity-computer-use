@@ -49,3 +49,17 @@ export const spread = values => {
   const v = values.filter(Number.isFinite);
   return v.length ? { median: median(v), min: Math.min(...v), max: Math.max(...v), n: v.length } : null;
 };
+
+// Apply a skill swap list to SKILL.md text. Each "before" must occur exactly
+// once (line endings normalised), or the take would not test what it claims.
+export function applySwaps(text, swaps) {
+  const crlf = text.includes('\r\n');
+  let out = text.replace(/\r\n/g, '\n');
+  for (const [i, s] of swaps.entries()) {
+    if (typeof s.before !== 'string' || typeof s.after !== 'string' || !s.before) throw Error(`Swap ${i + 1} needs before and after text.`);
+    const count = out.split(s.before).length - 1;
+    if (count !== 1) throw Error(`Swap ${i + 1} (${s.why || 'unnamed'}) matched ${count} times; the installed skill text has changed.`);
+    out = out.replace(s.before, () => s.after);
+  }
+  return crlf ? out.replace(/\n/g, '\r\n') : out;
+}

@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseStream, phases, redactLine } from './lib/stream.mjs';
 import { readReceipts, sliceTake } from './lib/receipts.mjs';
-import { loadComparison, takeOrder, resetOut, spread } from './lib/plan.mjs';
+import { loadComparison, takeOrder, resetOut, spread, applySwaps } from './lib/plan.mjs';
 import { findInstall, controllerStatus, statusBlocker, agyPath, agyVersion, parseUsage, quotaBlocker, buildApp, startApp, identity } from './lib/host.mjs';
 import { compareRuns, formatComparisonMarkdown } from '../scripts/compare-runs.mjs';
 
@@ -42,6 +42,7 @@ function prepare(opts) {
   const agy = agyPath(), version = agyVersion(agy);
   const usage = parseUsage(spawnSync(agy, ['usage'], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout);
   for (const v of comparison.variants) { const q = quotaBlocker(usage, v.model, opts.floor); if (q) throw Error(`Not starting ${v.model}: ${q}.`); }
+  for (const v of comparison.variants) if (v.skill !== 'installed') applySwaps(fs.readFileSync(path.join(install.skill, 'SKILL.md'), 'utf8'), JSON.parse(fs.readFileSync(path.join(root, 'bench', 'skills', v.skill + '.json'), 'utf8')).swaps);
   const template = fs.readFileSync(path.join(root, 'bench', 'tasks', comparison.task + '.md'), 'utf8');
   return { comparison, install, agy, version, usage, template, appExe: buildApp(root) };
 }
@@ -49,8 +50,13 @@ function prepare(opts) {
 function stageTake(ctx, variant) {
   const out = resetOut(root);
   const skill = path.join(out, 'skill'), work = path.join(out, 'work'), result = path.join(out, 'result');
-  if (variant.skill !== 'installed') throw Error('Only the installed skill text is supported so far.');
   fs.cpSync(ctx.install.skill, skill, { recursive: true });
+  if (variant.skill !== 'installed') {
+    if (!/^[a-z0-9-]+$/.test(variant.skill)) throw Error('A skill variant names a file in bench/skills.');
+    const { swaps } = JSON.parse(fs.readFileSync(path.join(root, 'bench', 'skills', variant.skill + '.json'), 'utf8'));
+    const file = path.join(skill, 'SKILL.md');
+    fs.writeFileSync(file, applySwaps(fs.readFileSync(file, 'utf8'), swaps));
+  }
   const agents = path.join(work, '.agents');
   fs.mkdirSync(agents, { recursive: true });
   fs.copyFileSync(path.join(root, 'bench', 'lib', 'gate.mjs'), path.join(agents, 'gate.mjs'));

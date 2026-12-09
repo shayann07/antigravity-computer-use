@@ -1,0 +1,15 @@
+{
+ "description": "Today's skill with the #69 (46a5b16) turn-cutting guidance that still survives restored to its pre-#69 wording. Other #69 lines were later rewritten and are not swapped.",
+ "swaps": [
+  {
+   "why": "#69 added: do not call status before ready",
+   "before": "Append each command to the returned `task_command_prefix`. Do not call\n`status` before `ready`; `ready` already reports the state you need.\n",
+   "after": "Append each command to the returned `task_command_prefix`.\n"
+  },
+  {
+   "why": "#69 replaced the visual-checkpoint image rule with Tree first",
+   "before": "- **Tree first.** Read the returned `tree`; it answers most questions.\n  **Open the actual `image.path` with the host image viewer** only when you need pixel coordinates, when you are making a visual claim (layout, rendering, colour, image content), or when the tree cannot answer.\n  Each image view costs a full model turn. Agent Manager's `read_file` can view its JPEGs. JSON, a reconstructed picture or an accessibility label does not prove visual behavior. Report an unavailable image viewer.\n",
+   "after": "- Inspect the returned `tree` and **open the actual `image.path` with the host image viewer** at visual checkpoints. Agent Manager's `read_file` can view its JPEGs. JSON, a reconstructed picture or an accessibility label does not prove visual behavior. Report an unavailable image viewer.\n"
+  }
+ ]
+}

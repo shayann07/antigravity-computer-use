@@ -5,7 +5,7 @@ import path from 'node:path';
 import { testDirectory } from './paths.mjs';
 import { parseStream, phases, redactTask, redactLine, controllerCommands } from '../bench/lib/stream.mjs';
 import { readReceipts, sliceTake } from '../bench/lib/receipts.mjs';
-import { loadComparison, takeOrder, resetOut, spread } from '../bench/lib/plan.mjs';
+import { loadComparison, takeOrder, resetOut, spread, applySwaps } from '../bench/lib/plan.mjs';
 import { decide } from '../bench/lib/gate.mjs';
 
 // The bench drives Windows apps and parses Windows paths; it is Windows-only.
@@ -153,4 +153,18 @@ wtest('the gate lets quoted text hold backticks but refuses chaining outside quo
   const policy = { launcher, readDirs: [], denyDirs: [] };
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('set_value') + ' --text "a`nb|c;d" --reason \'x;y\'' } }, policy).decision, 'allow');
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('end') + ' | Out-File x' } }, policy).decision, 'deny');
+});
+
+wtest('applySwaps swaps each paragraph once, keeps CRLF and refuses drift', () => {
+  const swaps = [{ why: 'x', before: 'b\nc\n', after: 'B\n' }];
+  assert.equal(applySwaps('a\r\nb\r\nc\r\n', swaps), 'a\r\nB\r\n');
+  assert.throws(() => applySwaps('a\n', swaps), /matched 0 times/);
+  assert.throws(() => applySwaps('b\nc\nb\nc\n', swaps), /matched 2 times/);
+  assert.equal(applySwaps('$& b\nc\n', [{ before: 'b\nc\n', after: '$&\n' }]), '$& $&\n');
+});
+
+wtest('no-69 swap list matches the skill source exactly once', () => {
+  const { swaps } = JSON.parse(fs.readFileSync(new URL('../bench/skills/no-69.json', import.meta.url), 'utf8'));
+  const text = fs.readFileSync(new URL('../skills/computer-use/SKILL.md', import.meta.url), 'utf8');
+  assert.ok(applySwaps(text, swaps).includes('at visual checkpoints'));
 });
