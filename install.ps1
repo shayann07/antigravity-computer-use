@@ -131,10 +131,10 @@ function Invoke-ComputerUseInstall {
         [Net.ServicePointManager]::SecurityProtocol = $oldTls -bor [Net.SecurityProtocolType]::Tls12
         Write-Host 'Installing Computer Use for Antigravity...' -ForegroundColor Cyan
         $archive = Join-Path $stage 'windows.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/shayann07/antigravity-computer-use/releases/download/v2.0.1/AntigravityComputerUse-2.0.1-windows-x64.zip' -OutFile $archive
-        Assert-ComputerUseHash $archive 'fc59f3ac45b9f53a846c59268846964518b08be0df44cc525987b89f47eae2c4'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/shayann07/antigravity-computer-use/releases/download/v2.0.2/AntigravityComputerUse-2.0.2-windows-x64.zip' -OutFile $archive
+        Assert-ComputerUseHash $archive '740fd2aa2acd5295b505ca8d3f29e4bfba4c3a860a9194ccbd33c7e04539e771'
         $helper = Join-Path $stage 'quick-install.mjs'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/shayann07/antigravity-computer-use/db3248a9b7c6ffc8233009730039d4df86379f70/scripts/quick-install.mjs' -OutFile $helper
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/shayann07/antigravity-computer-use/ac728d75e5fed02f45ee093cff09af3e8bf2dd81/scripts/quick-install.mjs' -OutFile $helper
         Assert-ComputerUseHash $helper '4ab57bde583561abe4806b75950649e77611ec6997075542d398355d1068afce'
         $expanded = Join-Path $stage 'payload'
         Expand-ComputerUseBundle $archive $expanded
