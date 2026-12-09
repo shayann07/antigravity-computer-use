@@ -412,3 +412,13 @@ test('images:"all" captures and returns a screenshot after every step (#53)',asy
  const plain=await call(runtime,'computer_run',parseRunArguments(TOOLS.find(t=>t.name==='computer_run').inputSchema,['--hwnd','7','--observation-id','initial','--reason','Default','--step','click','--name','Open','--step','click','--name','Close'],k=>({inputSchema:TOOLS.find(t=>t.name==='computer_'+k).inputSchema})));
  assert.equal(plain.batch.completed[0].image,undefined,'default keeps only the last image');
 });
+test('a poll that finds the budget spent at its start is an ordinary timeout, answered from the last frame',async()=>{
+ let reads=0;const frames=new Map();
+ const runtime={frames,check(){},async observe(){const id='v'+(++reads);if(reads===2)throw Object.assign(Error('The wait budget expired before the snapshot could start.'),{code:'wait_observation_timeout'});frames.set(id,{});return{metadata:{observation_id:id,tree:'Loading'}};}};
+ const result=await Runtime.prototype.wait.call(runtime,{hwnd:7,until:'Saved notes.txt',timeout_ms:5000,with_image:false});
+ assert.equal(result.matched,false);assert.equal(result.timed_out,true);assert.equal(result.metadata.observation_id,'v1');assert(frames.has('v1'));assert.equal(result.wait_metrics.observations,2);
+});
+test('the first poll finding the budget spent still fails, since there is no frame to answer from',async()=>{
+ const runtime={frames:new Map(),check(){},async observe(){throw Object.assign(Error('spent'),{code:'wait_observation_timeout'});}};
+ await assert.rejects(Runtime.prototype.wait.call(runtime,{hwnd:7,until:'Ready',timeout_ms:100}),e=>e.code==='wait_observation_timeout');
+});

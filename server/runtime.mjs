@@ -986,8 +986,23 @@ export class Runtime {
       this.frames.delete(view.metadata.observation_id);
       fail('wait_label_not_observed','The text to wait on never appeared and the tree was incomplete. Observe again. The wait itself sent no input; never replay earlier steps.');
     };
+    // previous: the last completed poll, kept until the next one succeeds. A
+    // poll that starts just before the deadline can find the budget spent by
+    // the time its snapshot begins; that is an ordinary timeout, so it is
+    // answered from the previous frame rather than as an observation failure.
+    let previous;
     do {
-      this.check();latest=await observe({hwnd:args.hwnd,with_image:false,query:args.query,native_snapshot_deadline:until,require_native_budget:true,...(wide?{max_nodes:500}:{})});
+      this.check();
+      try{latest=await observe({hwnd:args.hwnd,with_image:false,query:args.query,native_snapshot_deadline:until,require_native_budget:true,...(wide?{max_nodes:500}:{})});}
+      catch(error){
+        if(error?.code!=='wait_observation_timeout'||!previous)throw error;
+        latest=previous;
+        if(gone&&!seen)return labelRefusal(latest);
+        if(args.with_image!==false)this.frames.delete(latest.metadata.observation_id);
+        return finish({matched:false,timed_out:true,...latest});
+      }
+      if(previous)this.frames.delete(previous.metadata.observation_id);
+      previous=undefined;
       const failure=waitFailure(latest,args.abort_on);
       if(failure){
         if(args.with_image===false)return finish({matched:false,aborted:true,abort_match:failure,...latest});
@@ -1026,7 +1041,7 @@ export class Runtime {
         if(args.with_image===false)return finish({matched:false,timed_out:true,...latest});
         this.frames.delete(latest.metadata.observation_id);break;
       }
-      this.frames.delete(latest.metadata.observation_id);
+      previous=latest;
     }while(true);
     // Once the deadline has elapsed, the last completed observation is the
     // only trustworthy frame. Starting another capture here adds latency and
