@@ -540,7 +540,7 @@
     },
     {
       "path": "install.ps1",
-      "sha256": "62e74d126312bb1ca4edd0c0e57ff884fb55cb764eee07284cb3b8d948dfaa73"
+      "sha256": "e28f74decf451f2bfc7ae2b8239ed89190f526800f369f69fb93b192021be21f"
     },
     {
       "path": "tests/bootstrap.test.mjs",
@@ -620,7 +620,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "a189473f53e50979a2e2c1f1a32fb1575e8d18e745fa3300785bb562fc4748b6"
+      "sha256": "d42e5d2569710d68550133780c5ca881c3b47bb489380090d9be564d3fd62aae"
     },
     {
       "path": "server/update-core.mjs",
