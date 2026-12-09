@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2 - Agent names on the control bar, honest wait timeouts
+
+- The control bar names Codex and ChatGPT when they drive the computer. It used to show the previous agent's name and icon, so a Codex task read as "Claude is working".
+- A wait whose text never appears now reports a plain timeout. When the time ran out just as a new check began, it reported that the check could not start, and sent the agent to inspect the app instead.
+- When private storage refuses a folder, for example one another account can replace, the message now names that folder.
+
 ## 2.0.1 - Mac key bursts, canvas OCR and update fixes
 
 - On macOS, a key burst sent right after a Cmd chord (such as Cmd+N) no longer turns its letters into shortcuts. The keys inherited the Cmd the system still reported, so `x` became Cut and `s` opened a Save sheet. Every burst key is now sent with no modifiers.
