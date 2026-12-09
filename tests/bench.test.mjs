@@ -8,6 +8,9 @@ import { readReceipts, sliceTake } from '../bench/lib/receipts.mjs';
 import { loadComparison, takeOrder, resetOut, spread } from '../bench/lib/plan.mjs';
 import { decide } from '../bench/lib/gate.mjs';
 
+// The bench drives Windows apps and parses Windows paths; it is Windows-only.
+const wtest = (name, fn) => test(name, { skip: process.platform !== 'win32' && 'Windows-only harness' }, fn);
+
 // Synthetic, real-shaped events (from agy 1.5.25 print-mode logs). Not benchmark evidence.
 const launcher = { node: 'D:\\Apps\\CU\\cu-node.exe', script: 'D:\\Apps\\CU\\cu.mjs' };
 const cmd = sub => `& '${launcher.node}' '${launcher.script}' --task abc123 ${sub} --hwnd 5`;
@@ -36,7 +39,7 @@ function sampleLog() {
   ];
 }
 
-test('the stream parser counts turns, tools, controller calls, images and skill reads', () => {
+wtest('the stream parser counts turns, tools, controller calls, images and skill reads', () => {
   const p = parseStream(sampleLog(), { launcher, stagedSkill: staged, installedSkills: [installed] });
   assert.equal(p.turns, 3);
   assert.equal(p.model_seconds, 6.5);
@@ -54,7 +57,7 @@ test('the stream parser counts turns, tools, controller calls, images and skill 
   assert.deepEqual(phases(p, 28000), { cli_start_ms: 14000, prepare_ms: 7000, operate_ms: 5000, finish_ms: 2000, total_ms: 28000 });
 });
 
-test('task tokens are redacted and subcommands found after leading options', () => {
+wtest('task tokens are redacted and subcommands found after leading options', () => {
   assert.equal(redactTask("x --task 'deadbeef' ready"), "x --task <redacted> ready");
   assert.deepEqual(controllerCommands(cmd('snapshot'), launcher), ['snapshot']);
   assert.equal(controllerCommands('node other.mjs ready', launcher), null);
@@ -62,7 +65,7 @@ test('task tokens are redacted and subcommands found after leading options', () 
   assert.ok(!JSON.stringify(p).includes('secret'));
 });
 
-test('a killed run without a result event still parses', () => {
+wtest('a killed run without a result event still parses', () => {
   const p = parseStream(sampleLog().slice(0, 6), { launcher });
   assert.equal(p.status, null);
   assert.equal(p.end_reply_ms, null);
@@ -71,7 +74,7 @@ test('a killed run without a result event still parses', () => {
 
 const receipt = (seq, at, command, pid = 7) => ({ id: `${pid}.${seq}`, at, command, elapsed_ms: 10, ok: true, build_id: 'a'.repeat(64) });
 
-test('receipts are read across rotation and sliced from ready to end', () => {
+wtest('receipts are read across rotation and sliced from ready to end', () => {
   const dir = testDirectory('bench-receipts');
   const file = path.join(dir, 'desktop-receipts.jsonl');
   fs.writeFileSync(file + '.previous', JSON.stringify(receipt(1, '2026-12-09T00:00:01.000Z', 'computer_ready')) + '\n');
@@ -84,14 +87,14 @@ test('receipts are read across rotation and sliced from ready to end', () => {
   assert.equal(take.report.first_boundary_verified, true);
 });
 
-test('a trace without end, with a second service, or with outside receipts is incomplete', () => {
+wtest('a trace without end, with a second service, or with outside receipts is incomplete', () => {
   const base = [receipt(1, '2026-12-09T00:00:01.000Z', 'computer_ready'), receipt(2, '2026-12-09T00:00:02.000Z', 'computer_end')];
   assert.deepEqual(sliceTake(base.slice(0, 1), { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems, ['no_end']);
   assert.ok(sliceTake([...base, receipt(1, '2026-12-09T00:00:01.500Z', 'computer_status', 9)], { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems.includes('second_service_process'));
   assert.ok(sliceTake([...base, receipt(3, '2026-12-09T00:00:02.500Z', 'computer_snapshot')], { startIso: '2026-12-09T00:00:00Z', endIso: '2026-12-09T00:00:03Z' }).problems.includes('receipts_outside_task'));
 });
 
-test('comparisons must differ only in the declared variable', () => {
+wtest('comparisons must differ only in the declared variable', () => {
   const ok = { workload: 'w', variable: 'model', variants: [{ name: 'm', model: 'a', skill: 'installed' }, { name: 'h', model: 'b', skill: 'installed' }] };
   assert.equal(loadComparison(ok).variable, 'model');
   assert.throws(() => loadComparison({ ...ok, variants: [ok.variants[0], { name: 'h', model: 'b', skill: 'x' }] }), /differ only/);
@@ -99,13 +102,13 @@ test('comparisons must differ only in the declared variable', () => {
   assert.throws(() => loadComparison({ ...ok, variants: [ok.variants[0]] }), /exactly two/);
 });
 
-test('take order is counterbalanced', () => {
+wtest('take order is counterbalanced', () => {
   assert.deepEqual(takeOrder(3), [0, 1, 1, 0, 0, 1]);
   assert.deepEqual(takeOrder(2), [0, 1, 1, 0]);
   assert.throws(() => takeOrder(0));
 });
 
-test('reset deletes only .localdata/bench/out and refuses a junction', () => {
+wtest('reset deletes only .localdata/bench/out and refuses a junction', () => {
   const root = testDirectory('bench-reset');
   const out = path.join(root, '.localdata', 'bench', 'out');
   fs.mkdirSync(path.join(out, 'result'), { recursive: true });
@@ -125,7 +128,7 @@ test('reset deletes only .localdata/bench/out and refuses a junction', () => {
   assert.equal(fs.readFileSync(path.join(target, 'precious.txt'), 'utf8'), 'p');
 });
 
-test('the gate allows only the launcher and reads in allowed folders', () => {
+wtest('the gate allows only the launcher and reads in allowed folders', () => {
   const policy = { launcher, readDirs: [staged, 'D:\\Apps\\CU\\data\\observations'], denyDirs: [installed] };
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('ready') } }, policy).decision, 'allow');
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('ready') + '; whoami' } }, policy).decision, 'deny');
@@ -137,12 +140,12 @@ test('the gate allows only the launcher and reads in allowed folders', () => {
   assert.equal(decide({ name: 'command_status', args: {} }, policy).decision, 'allow');
 });
 
-test('spread gives median and range', () => {
+wtest('spread gives median and range', () => {
   assert.deepEqual(spread([3, 1, 2, NaN]), { median: 2, min: 1, max: 3, n: 3 });
   assert.equal(spread([]), null);
 });
 
-test('the gate lets quoted text hold backticks but refuses chaining outside quotes', () => {
+wtest('the gate lets quoted text hold backticks but refuses chaining outside quotes', () => {
   const policy = { launcher, readDirs: [], denyDirs: [] };
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('set_value') + ' --text "a`nb|c;d" --reason \'x;y\'' } }, policy).decision, 'allow');
   assert.equal(decide({ name: 'run_command', args: { CommandLine: cmd('end') + ' | Out-File x' } }, policy).decision, 'deny');
