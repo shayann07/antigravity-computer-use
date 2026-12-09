@@ -776,7 +776,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "3c52297623dc0411d43f5e76d090e5319d1612418e67baf30e040f2db8ac889e"
+      "sha256": "b31b23705b12e0f3602c1dd110aacc301b5bca4d399e578dcb405b23b4d38996"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",
