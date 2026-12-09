@@ -1,7 +1,7 @@
 import {testDirectory} from './paths.mjs';
 // Actual NTFS ACL tests on owned temporary data; no desktop/controller input.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
-import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';import {storageOperation} from '../server/storage.mjs';
+import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';import {storageOperation,namedMessage} from '../server/storage.mjs';
 const base=testDirectory('storage');
 const root=path.join(base,'agcu-storage-test-'+process.pid+'-'+randomUUID());
 // A checkout under a replaceable Windows ancestor cannot qualify private
@@ -61,4 +61,11 @@ aclTest('junctions are rejected without following or changing their destination'
  try{assert.throws(()=>storageOperation('install',root),e=>e.code==='storage_link_refused');assert.equal(sddl(outside),before);assert.equal(fs.readFileSync(path.join(outside,'keep.txt'),'utf8'),'outside');}
  finally{fs.unlinkSync(link);}
  assert.equal(storageOperation('verify-tree',root).private_storage,true);
+});
+test('storage refusals name the refused folder in the message',()=>{
+ const folder='C:\Shared\Ancestor';
+ assert.equal(namedMessage({code:'insecure_storage_ancestor',path:folder,message:'Another local account can replace an ancestor.'}),'Another local account can replace an ancestor. Folder: '+folder);
+ assert.equal(namedMessage({path:folder,message:'Refused '+folder+'.'}),'Refused '+folder+'.');
+ assert.equal(namedMessage(undefined,'spawn failed'),'spawn failed');
+ assert.equal(namedMessage(null),'Private storage verification failed.');
 });

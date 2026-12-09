@@ -22,17 +22,23 @@ export function ensureStorageGuard(){
  }
  return exe;
 }
+// The helper reports the refused folder in error.path; replies carry only the
+// message, so the message must name the folder itself.
+export function namedMessage(error,fallback){
+ const message=error?.message||fallback||'Private storage verification failed.';
+ return error?.path&&!message.includes(error.path)?message+' Folder: '+error.path:message;
+}
 export function storageOperation(mode,directory,{helper=ensureStorageGuard()}={}){
  const result=spawnSync(helper,[mode,path.resolve(directory)],{windowsHide:true,encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
  let reply;try{reply=JSON.parse(result.stdout);}catch{}
- if(result.status!==0||!reply?.ok)throw Object.assign(Error(reply?.error?.message||result.error?.message||'Private storage verification failed.'),{code:reply?.error?.code||'storage_permissions_failed',path:reply?.error?.path});
+ if(result.status!==0||!reply?.ok)throw Object.assign(Error(namedMessage(reply?.error,result.error?.message)),{code:reply?.error?.code||'storage_permissions_failed',path:reply?.error?.path});
  return reply;
 }
 const execFileAsync=promisify(execFile);
 export async function storageOperationAsync(mode,directory,{helper=ensureStorageGuard()}={}){
  let stdout='',failure;try{({stdout}=await execFileAsync(helper,[mode,path.resolve(directory)],{windowsHide:true,encoding:'utf8',timeout:30000,maxBuffer:1024*1024}));}catch(error){failure=error;stdout=error.stdout||'';}
  let reply;try{reply=JSON.parse(stdout);}catch{}
- if(failure||!reply?.ok)throw Object.assign(Error(reply?.error?.message||failure?.message||'Private storage verification failed.'),{code:reply?.error?.code||'storage_permissions_failed',path:reply?.error?.path});
+ if(failure||!reply?.ok)throw Object.assign(Error(namedMessage(reply?.error,failure?.message)),{code:reply?.error?.code||'storage_permissions_failed',path:reply?.error?.path});
  return reply;
 }
 // D: is used only when the storage helper reports a ready, fixed NTFS disk
