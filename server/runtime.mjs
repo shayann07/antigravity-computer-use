@@ -229,7 +229,7 @@ export function actionDeadline(op,payload){
   return {timeoutMs:30000+payload.text.length*120};
 }
 
-export function hostLabelFor(h){const fallback={host_name:'Computer Use'};if(!h)return fallback;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
+export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
 
 export class Runtime {
   constructor({driver=null,guardian=null,sessions=null,latchFile=undefined,taskFile=undefined,permissionMode=process.env.AGCU_PERMISSION_MODE||'standalone',takeoverMode=process.env.AGCU_TAKEOVER_MODE||'manual'}={}){

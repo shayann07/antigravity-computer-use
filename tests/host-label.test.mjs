@@ -17,3 +17,11 @@ test('an unknown caller replaces the previous name instead of keeping it', () =>
   assert.deepEqual(hostLabelFor(null), {host_name: 'Computer Use'});
   assert.deepEqual(hostLabelFor(undefined), {host_name: 'Computer Use'});
 });
+
+test('Codex inside the ChatGPT app is shown as the app the user sees', () => {
+  const app = 'C:/Program Files/WindowsApps/OpenAI.Codex_1/app/ChatGPT.exe';
+  const cli = 'C:/Program Files/WindowsApps/OpenAI.Codex_1/app/resources/codex.exe';
+  const caller = resolveCallerHost([{path: cli, pid: 2}, {path: app, pid: 1}]);
+  assert.equal(caller.host.name, 'codex.exe');
+  assert.deepEqual(hostLabelFor(caller.host), {host_name: 'ChatGPT', host_path: app});
+});

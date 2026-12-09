@@ -30,7 +30,7 @@
     {
       "path": "server/policy.mjs",
       "upstream_sha256": "673a749426c458b254d991d7f6fc75e7e5415f32b64e05011476a90803d7001b",
-      "local_sha256": "daa3fbb186810d52fc7e3680d9297b3a3c193b7ab82d5c4b04add48b3fdad21d",
+      "local_sha256": "fb92fece74c922ee3eb04551cf86f2d4bb93623ccc3a0c969d79d4da6ed41a0a",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "e5337813deef83ba741eeb8f344be650b61c6ecde2be6a00665e604644edc0a3"
+      "sha256": "a70ae03ad7a6d3054f215c700d293b05ea3ac73002427faab0aed3559ab859a7"
     },
     {
       "path": "server/mcp.mjs",
