@@ -95,12 +95,12 @@ function dirHashes(dir) {
   return Object.fromEntries(Object.entries(out).sort());
 }
 
-export function identity({ model, agy, version, appExe, prompt, stagedSkill, gatePolicy, printTimeout, task }) {
+export function identity({ model, agy, version, appExe, prompt, stagedSkill, gatePolicy, printTimeout, task, engine = 'agy' }) {
   const hardware = { cpu: os.cpus()[0]?.model, cores: os.cpus().length, ram_gib: Math.round(os.totalmem() / 2 ** 30), os: os.release() };
   return {
-    platform: process.platform, arch: process.arch, agent_model: model, host_version: 'agy ' + version,
+    platform: process.platform, arch: process.arch, agent_model: model, host_version: version,
     app_sha256: fileSha(appExe), input_sha256: sha256(prompt),
-    settings_sha256: sha256(JSON.stringify({ skill: dirHashes(stagedSkill), gemini_md: fileSha(path.join(os.homedir(), '.gemini', 'GEMINI.md')), gate: sha256(JSON.stringify({ ...gatePolicy, readDirs: undefined })), printTimeout, task })),
+    settings_sha256: sha256(JSON.stringify({ skill: dirHashes(stagedSkill), gemini_md: fileSha(path.join(os.homedir(), '.gemini', 'GEMINI.md')), ...(engine === 'claude' ? { claude_md: fileSha(path.join(os.homedir(), '.claude', 'CLAUDE.md')) } : {}), gate: sha256(JSON.stringify({ ...gatePolicy, readDirs: undefined })), printTimeout, task })),
     hardware_sha256: sha256(JSON.stringify(hardware)), engine_sha256: fileSha(agy), model_sha256: sha256(model),
   };
 }

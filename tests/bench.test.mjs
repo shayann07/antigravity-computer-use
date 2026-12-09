@@ -168,3 +168,29 @@ wtest('no-69 swap list matches the skill source exactly once', () => {
   const text = fs.readFileSync(new URL('../skills/computer-use/SKILL.md', import.meta.url), 'utf8');
   assert.ok(applySwaps(text, swaps).includes('at visual checkpoints'));
 });
+
+wtest('Claude Code engine: model split and stream counts', async () => {
+  const { claudeModel, parseClaudeStream, toGateCall, hookReply } = await import('../bench/lib/claude.mjs');
+  assert.deepEqual(claudeModel('claude-sonnet-5-5-high'), { model: 'claude-sonnet-5-5', effort: 'high' });
+  assert.deepEqual(claudeModel('claude-sonnet-5-5'), { model: 'claude-sonnet-5-5', effort: null });
+  const launcher = { node: 'C:/i/cu-node.exe', script: 'C:/i/cu.mjs' };
+  const ev = (t_ms, o) => ({ t_ms, line: JSON.stringify(o) });
+  const use = (id, mid, name, input) => ev(0, { type: 'assistant', message: { id: mid, content: [{ type: 'tool_use', id, name, input }], usage: { input_tokens: 10, output_tokens: 2 } } });
+  const res = (t, id, is_error = false, content = 'ok') => ev(t, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error, content }] } });
+  const lines = [
+    ev(5, { type: 'system', subtype: 'init', session_id: 's1', model: 'claude-sonnet-5-5' }),
+    use('a', 'm1', 'Read', { file_path: 'C:/stage/skill/SKILL.md' }), res(10, 'a'),
+    use('b', 'm2', 'Bash', { command: '"C:/i/cu-node.exe" "C:/i/cu.mjs" ready --launch x' }), res(20, 'b'),
+    use('c', 'm3', 'Read', { file_path: 'C:/i/data/observations/f.jpg' }), res(25, 'c'),
+    use('d', 'm4', 'Glob', { pattern: '*' }), res(26, 'd', true, 'Benchmark run: this tool is not available'),
+    use('e', 'm5', 'Bash', { command: '"C:/i/cu-node.exe" "C:/i/cu.mjs" --task "t" end' }), res(30, 'e'),
+    ev(31, { type: 'result', subtype: 'success', result: 'done', duration_api_ms: 4200 }),
+  ];
+  const p = parseClaudeStream(lines, { launcher, stagedSkill: 'C:/stage/skill' });
+  assert.equal(p.turns, 5); assert.equal(p.controller_calls, 2); assert.equal(p.image_views, 1);
+  assert.equal(p.staged_skill_read, true); assert.equal(p.denied.length, 1); assert.equal(p.end_reply_ms, 30);
+  assert.equal(p.first_controller_ms, 20); assert.equal(p.model_seconds, 4.2); assert.equal(p.tokens.input, 50);
+  assert.deepEqual(toGateCall({ tool_name: 'Bash', tool_input: { command: 'x' } }), { name: 'run_command', args: { CommandLine: 'x' }, shell: 'bash' });
+  assert.equal(toGateCall({ tool_name: 'Glob', tool_input: {} }).name, 'claude:Glob');
+  assert.equal(hookReply({ decision: 'deny', reason: 'r' }).hookSpecificOutput.permissionDecision, 'deny');
+});

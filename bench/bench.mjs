@@ -2,7 +2,7 @@
 // differ in one declared thing, n takes each in counterbalanced order, each
 // take an agy print-mode run gated to the computer-use controller.
 //   node bench/bench.mjs check --comparison bench/comparisons/effort-claude.json
-//   node bench/bench.mjs run --comparison <file> [--takes 3] [--quota-floor 20]
+//   node bench/bench.mjs run --comparison <file> [--takes 3] [--quota-floor 20] [--engine agy|claude]
 //   node bench/bench.mjs summarize .localdata/bench/runs/<series>
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { parseStream, phases, redactLine } from './lib/stream.mjs';
 import { readReceipts, sliceTake } from './lib/receipts.mjs';
 import { loadComparison, takeOrder, resetOut, spread, applySwaps } from './lib/plan.mjs';
 import { findInstall, controllerStatus, statusBlocker, agyPath, agyVersion, parseUsage, quotaBlocker, buildApp, startApp, identity } from './lib/host.mjs';
+import { claudeArgs, parseClaudeStream, settingsFor } from './lib/claude.mjs';
 import { compareRuns, formatComparisonMarkdown } from '../scripts/compare-runs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,12 +20,13 @@ const EXPECTED = 'Bench line one\nBench line two\nBench line three';
 const PRINT_TIMEOUT_S = 480;
 
 function args(argv) {
-  const [command, ...rest] = argv, opts = { command, takes: 3, floor: 20 };
+  const [command, ...rest] = argv, opts = { command, takes: 3, floor: 20, engine: 'agy' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--comparison') opts.comparison = rest[++i];
     else if (a === '--takes') opts.takes = Number(rest[++i]);
     else if (a === '--quota-floor') opts.floor = Number(rest[++i]);
+    else if (a === '--engine') opts.engine = rest[++i];
     else if (!a.startsWith('--') && !opts.folder) opts.folder = a;
     else throw Error('Unknown option ' + a);
   }
@@ -39,12 +41,19 @@ function prepare(opts) {
   ensureService(install); // a stopped service would hide an open task
   const blocker = statusBlocker(controllerStatus(install));
   if (blocker) throw Error('The desktop controller is not free: ' + blocker);
-  const agy = agyPath(), version = agyVersion(agy);
-  const usage = parseUsage(spawnSync(agy, ['usage'], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout);
-  for (const v of comparison.variants) { const q = quotaBlocker(usage, v.model, opts.floor); if (q) throw Error(`Not starting ${v.model}: ${q}.`); }
+  if (!['agy', 'claude'].includes(opts.engine)) throw Error('--engine is agy or claude.');
+  let agy, version, usage = null;
+  if (opts.engine === 'agy') {
+    agy = agyPath(); version = 'agy ' + agyVersion(agy);
+    usage = parseUsage(spawnSync(agy, ['usage'], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout);
+    for (const v of comparison.variants) { const q = quotaBlocker(usage, v.model, opts.floor); if (q) throw Error(`Not starting ${v.model}: ${q}.`); }
+  } else {
+    // Claude Code has no quota readout here; it shares the owner's plan limits.
+    agy = claudePath(); version = 'claude ' + spawnSync(agy, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout.trim();
+  }
   for (const v of comparison.variants) if (v.skill !== 'installed') applySwaps(fs.readFileSync(path.join(install.skill, 'SKILL.md'), 'utf8'), JSON.parse(fs.readFileSync(path.join(root, 'bench', 'skills', v.skill + '.json'), 'utf8')).swaps);
   const template = fs.readFileSync(path.join(root, 'bench', 'tasks', comparison.task + '.md'), 'utf8');
-  return { comparison, install, agy, version, usage, template, appExe: buildApp(root) };
+  return { comparison, install, engine: opts.engine, agy, version, usage, template, appExe: buildApp(root) };
 }
 
 function stageTake(ctx, variant) {
@@ -63,18 +72,32 @@ function stageTake(ctx, variant) {
   const policy = { launcher: ctx.install.launcher, readDirs: [skill, ctx.install.observations, result, path.join(process.env.USERPROFILE, '.gemini', 'antigravity-cli', 'brain')], denyDirs: ctx.install.installedSkills };
   fs.writeFileSync(path.join(agents, 'gate-policy.json'), JSON.stringify(policy, null, 1));
   fs.writeFileSync(path.join(agents, 'hooks.json'), JSON.stringify({ 'bench-gate': { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" gate.mjs`, timeout: 10 }] }] } }, null, 1));
+  const settings = path.join(agents, 'claude-settings.json');
+  if (ctx.engine === 'claude') fs.writeFileSync(settings, JSON.stringify(settingsFor(process.execPath, path.join(agents, 'gate.mjs')), null, 1));
   const prompt = ctx.template.replaceAll('{{SKILL}}', skill);
-  return { out, skill, work, result, agents, policy, prompt };
+  return { out, skill, work, result, agents, policy, prompt, settings };
 }
 
-function runAgy(agy, prompt, model, cwd) {
+function claudePath() {
+  const r = spawnSync('where', ['claude'], { encoding: 'utf8', windowsHide: true });
+  const exe = r.stdout.split(/\r?\n/).find(l => /claude\.exe$/i.test(l.trim()));
+  if (!exe) throw Error('claude.exe was not found on PATH.');
+  return exe.trim();
+}
+
+function engineArgs(ctx, take, model) {
+  if (ctx.engine === 'claude') return claudeArgs(take.prompt, model, take.settings);
+  return ['-p', take.prompt, '--output-format', 'stream-json', '--model', model, '--print-timeout', PRINT_TIMEOUT_S + 's',
+    // request-review runs commands in agy's terminal sandbox, where the controller
+    // cannot even start (Access is denied). The workspace gate still refuses
+    // every call that is not the controller, under this mode too (probe p7).
+    '--dangerously-skip-permissions'];
+}
+
+function runEngine(exe, argv, cwd) {
   return new Promise(resolve => {
     const started = performance.now(), startIso = new Date().toISOString(), lines = [];
-    const child = spawn(agy, ['-p', prompt, '--output-format', 'stream-json', '--model', model, '--print-timeout', PRINT_TIMEOUT_S + 's',
-      // request-review runs commands in agy's terminal sandbox, where the controller
-      // cannot even start (Access is denied). The workspace gate still refuses
-      // every call that is not the controller, under this mode too (probe p7).
-      '--dangerously-skip-permissions'], { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(exe, argv, { cwd, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
     let buffer = '', stderr = '', killed = false;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {
@@ -107,7 +130,7 @@ async function runTake(ctx, series, index, variant) {
   const take = stageTake(ctx, variant);
   const app = await startApp(ctx.appExe, take.result);
   let run;
-  try { run = await runAgy(ctx.agy, take.prompt, variant.model, take.work); }
+  try { run = await runEngine(ctx.agy, engineArgs(ctx, take, variant.model), take.work); }
   finally { try { process.kill(app.pid); } catch { /* already closed */ } }
   const evidence = path.join(series, `take-${String(index + 1).padStart(2, '0')}-${variant.name}`);
   fs.mkdirSync(evidence, { recursive: true });
@@ -116,7 +139,7 @@ async function runTake(ctx, series, index, variant) {
   const outputFile = path.join(take.result, 'notes.txt');
   const text = fs.existsSync(outputFile) ? fs.readFileSync(outputFile, 'utf8') : null;
   if (text !== null) fs.copyFileSync(outputFile, path.join(evidence, 'notes.txt'));
-  const parsed = parseStream(run.lines, { launcher: ctx.install.launcher, stagedSkill: take.skill, installedSkills: ctx.install.installedSkills });
+  const parsed = (ctx.engine === 'claude' ? parseClaudeStream : parseStream)(run.lines, { launcher: ctx.install.launcher, stagedSkill: take.skill, installedSkills: ctx.install.installedSkills });
   const { rows } = readReceipts(ctx.install.receipts);
   const trace = sliceTake(rows, { startIso: run.startIso, endIso: run.endIso });
   fs.writeFileSync(path.join(evidence, 'receipts.jsonl'), trace.receipts.map(r => JSON.stringify(r)).join('\n') + '\n');
@@ -125,7 +148,7 @@ async function runTake(ctx, series, index, variant) {
   const completed = output_verified && trace.complete && !afterBlocker && !run.killed;
   const failure = [!output_verified && 'output_not_verified', !trace.complete && 'trace:' + trace.problems.join('+'), afterBlocker && 'after:' + afterBlocker, run.killed && 'timeout',
     parsed.installed_skill_reads.length && 'installed_skill_read', !parsed.staged_skill_read && 'staged_skill_not_read'].filter(Boolean);
-  const benchmark = { ...identity({ model: variant.model, agy: ctx.agy, version: ctx.version, appExe: ctx.appExe, prompt: take.prompt, stagedSkill: take.skill, gatePolicy: take.policy, printTimeout: PRINT_TIMEOUT_S, task: ctx.comparison.task }), variable: ctx.comparison.variable === 'model' ? ['agent_model', 'model_sha256'] : ['settings_sha256'] };
+  const benchmark = { ...identity({ model: variant.model, agy: ctx.agy, version: ctx.version, appExe: ctx.appExe, prompt: take.prompt, stagedSkill: take.skill, gatePolicy: take.policy, printTimeout: PRINT_TIMEOUT_S, task: ctx.comparison.task, engine: ctx.engine }), variable: ctx.comparison.variable === 'model' ? ['agent_model', 'model_sha256'] : ['settings_sha256'] };
   const record = { take: index + 1, variant: variant.name, model: variant.model, start: run.startIso, end: run.endIso, exit_code: run.code, result_status: parsed.status,
     phases: phases(parsed, run.exit_ms), turns: parsed.turns, model_seconds: parsed.model_seconds, tokens: parsed.tokens, tools: parsed.tools, denied: parsed.denied,
     other_commands: parsed.other_commands, controller_calls: parsed.controller_calls, by_subcommand: parsed.by_subcommand, describe_calls: parsed.describe_calls,
@@ -183,7 +206,7 @@ async function main() {
   try {
     const series = path.join(root, '.localdata', 'bench', 'runs', new Date().toISOString().replace(/[:.]/g, '-'));
     fs.mkdirSync(series, { recursive: true });
-    fs.writeFileSync(path.join(series, 'series.json'), JSON.stringify({ comparison: ctx.comparison, agy: ctx.version, usage_before: ctx.usage, order }, null, 1));
+    fs.writeFileSync(path.join(series, 'series.json'), JSON.stringify({ comparison: ctx.comparison, engine: ctx.engine, agy: ctx.version, usage_before: ctx.usage, order }, null, 1));
     for (let i = 0; i < order.length; i++) {
       const record = await runTake(ctx, series, i, ctx.comparison.variants[order[i]]);
       console.log(`take ${i + 1}/${order.length} ${record.variant}: ${record.completed ? 'ok' : 'FAILED ' + record.failure.join(', ')} ${record.phases.total_ms} ms, ${record.turns} turns`);
