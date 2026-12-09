@@ -404,11 +404,11 @@
     },
     {
       "path": "server/storage.mjs",
-      "sha256": "b005d4e516f5d137fb7bc3c99c688fe79fb7a5bf9153b8bff01920d86179371f"
+      "sha256": "6bcffed1aad44481424a2c775c81a16c9ed2d313d05986e718cb48e665dbf23b"
     },
     {
       "path": "tests/storage.test.mjs",
-      "sha256": "adc04d11dab7da81f01b50db28593c527ee35f731d7fc606301adafae8115d8f"
+      "sha256": "63a5343b768b97e269a56af3318aa1b17190d391e229953547a73c214e5500b9"
     },
     {
       "path": "server/deployment.mjs",
