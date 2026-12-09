@@ -1,5 +1,9 @@
 # Intel Mac qualification: reported device results and review limits
 
+> Historical record. Human re-arm was removed in 2.0.0: Stop ends the task and
+> the next task starts fresh. Rows below that mention re-arm describe the builds
+> tested at the time, not current behaviour (see docs/MACOS.md).
+
 ## 16 November 2026: issue #99 umbrella, Intel (in progress)
 
 Branch `mac/umbrella-x86_64` (draft PR #105), built on `feat/final-native`

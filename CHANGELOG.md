@@ -237,8 +237,6 @@
 - Treat failed held-input recovery as a control Stop; native Resume/Re-arm/activation stay blocked while the owned-input journal is uncleared.
 - 59 automated controller checks pass; full native helper compiles. This entry is source evidence, not new Antigravity or hardware qualification.
 
-# Changelog
-
 ## 0.3.0-dev.1 — unpublished reliability rework
 
 - Numeric slider values, indexed keyboard focus and verified owned-dialog input fencing.
