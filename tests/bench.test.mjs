@@ -194,3 +194,15 @@ wtest('Claude Code engine: model split and stream counts', async () => {
   assert.equal(toGateCall({ tool_name: 'Glob', tool_input: {} }).name, 'claude:Glob');
   assert.equal(hookReply({ decision: 'deny', reason: 'r' }).hookSpecificOutput.permissionDecision, 'deny');
 });
+
+wtest('gate refuses expansion inside double quotes', () => {
+  const launcher = { node: 'C:/i/cu-node.exe', script: 'C:/i/cu.mjs' };
+  const policy = { launcher: { node: 'c:\i\cu-node.exe', script: 'c:\i\cu.mjs' }, readDirs: [], denyDirs: [] };
+  const run = (cmd, shell) => decide({ name: 'run_command', args: { CommandLine: cmd }, shell }, policy).decision;
+  const pre = '"c:\i\cu-node.exe" "c:\i\cu.mjs" ';
+  assert.equal(run(pre + "ready --reason 'a; b'"), 'allow');
+  assert.equal(run(pre + 'ready --reason "$(whoami)"'), 'deny');
+  assert.equal(run(pre + 'ready --reason "`whoami`"', 'bash'), 'deny');
+  assert.equal(run(pre + "ready --reason '$(literal)'", 'bash'), 'allow');
+  void launcher;
+});

@@ -18,16 +18,7 @@ export function claudeArgs(prompt, model, settingsFile) {
     '--settings', settingsFile, '--strict-mcp-config', '--allowedTools', 'Bash', 'Read', 'PowerShell'];
 }
 
-// Claude Code PreToolUse payload -> the gate's { name, args } call.
-export function toGateCall(payload) {
-  const tool = payload?.tool_name, input = payload?.tool_input || {};
-  if (tool === 'Bash') return { name: 'run_command', args: { CommandLine: input.command }, shell: 'bash' };
-  if (tool === 'PowerShell') return { name: 'run_command', args: { CommandLine: input.command } };
-  if (tool === 'Read') return { name: 'view_file', args: { Path: input.file_path } };
-  return { name: 'claude:' + tool, args: {} };
-}
-
-export const hookReply = result => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: result.decision, permissionDecisionReason: result.reason || 'Benchmark gate' } });
+export { toGateCall, hookReply } from './gate.mjs';
 
 export function settingsFor(nodeExe, gateScript) {
   return { hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${nodeExe}" "${gateScript}" --claude`, timeout: 10 }] }] } };
