@@ -211,6 +211,9 @@ export function resolveCallerHost(chain) {
     if (!group) continue;
     blocked.add(group);
     if (!host) host = { name: path.win32.basename(hop.path), path: hop.path, pid: hop.pid, group };
+    // The outermost AI app is the one the user sees: Codex inside the
+    // ChatGPT app runs codex.exe under ChatGPT.exe. Display only.
+    host.app = { name: path.win32.basename(hop.path), path: hop.path, group };
   }
   if (!host) return null;
   const release = Object.keys(AI_APP_GROUPS).filter((g) => !blocked.has(g));
