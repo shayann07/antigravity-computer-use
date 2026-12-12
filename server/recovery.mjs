@@ -36,10 +36,13 @@ function stopRecordOnce(file,io){
 }
 // Names the commands that free an installation folder, so an install or
 // rollback refusal tells the person how to get past it.
-export function serviceStopHint(root){
-  const node=path.join(root,'cu-node'+(process.platform==='win32'?'.exe':'')),launcher=path.join(root,'cu.mjs');
+export function serviceStopHint(root,platform=process.platform){
+  const node=path.join(root,'cu-node'+(platform==='win32'?'.exe':'')),launcher=path.join(root,'cu.mjs');
   if(!fs.existsSync(node)||!fs.existsSync(launcher))return 'Quit Antigravity, then try again.';
   const run=`"${node}" "${launcher}"`;
+  // On macOS a controller outlives Antigravity: quitting it leaves the
+  // controller running as an orphan, so that advice never freed the folder.
+  if(platform==='darwin')return `Run ${run} end, then ${run} shutdown, and try again. If control has stopped and both are refused, run the one-line installer (install.sh) again: it closes a stopped controller of this install itself.`;
   return `Run ${run} end, then ${run} shutdown (or quit Antigravity), and try again.`;
 }
 export function readStopLatch(file,{io=fs}={}){
@@ -248,14 +251,17 @@ function macRecordedActors(directory,record,{io,requireGuardian,requireWatchdog}
 //   ledger. Missing, damaged, linked or unreadable fails closed.
 // Settling writes an ordinary confirmed "stopped". It never writes idle, never
 // resumes the old task and never lets a queued action run.
-export function macStopSettles(directory,record,{undispatched=false,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
+export function macStopSettles(directory,record,{undispatched=false,probe=process.kill,startOf=macProcessStartSeconds,io=fs,self=null}={}){
  try{
+  // self: the live controller that owns this guard asks about its own Stop.
+  // Only that one pid is skipped, and only when the guard names it as parent.
+  if(self!==null&&(typeof record?.guard!=='string'||Number(/^guard-(\d+)-/.exec(record.guard)?.[1])!==self))return false;
   if(typeof record?.guard!=='string'||!guardName.test(record.guard)||!Array.isArray(record.children))return false;
   const guard=path.join(directory,record.guard),fields=readRecoveryFile(guard,4096,io).split('|');
   const full=[6,7].includes(fields.length)&&fields[5]==='0';
   const settled=fields[0]==='active'?full:['idle','stopped'].includes(fields[0])&&(undispatched?fields.length>=4:full);
   if(!settled)return false;
-  const actors=macRecordedActors(directory,record,{io,requireGuardian:fields[0]==='active',requireWatchdog:fields[0]==='active'&&record.dispatched===true&&record.watchdogs_complete===true});
+  const actors=macRecordedActors(directory,record,{io,requireGuardian:fields[0]==='active',requireWatchdog:fields[0]==='active'&&record.dispatched===true&&record.watchdogs_complete===true}).filter(([pid])=>pid!==self);
   const allGone=()=>actors.every(([pid,start])=>macActorGone(pid,start,{probe,startOf}));
   if(!allGone())return false;
   const ledger=JSON.parse(readRecoveryFile(guard+'.inputs',65536,io));

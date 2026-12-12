@@ -21,6 +21,15 @@ import {runPlan,loadPlan} from '../server/plan-runner.mjs';
 const EMPTY_INPUT={type:'object',properties:{},required:[],additionalProperties:false};
 // The bare help line is the first list an agent reads; build it from both
 // registries so no command (plan, report_*) is left out.
+// The usage text names the platform's own starter and paths; on macOS it
+// used to describe the Windows desktop, exebox terminals and a D: drive.
+export const helpText=(platform=process.platform)=>{
+  const text='\nAntigravity: reuse the installed App sidecar; isolated exebox terminals cannot start visible-desktop control. The human starter runs on the normal Windows desktop. Interactive external terminals may use start or foreground serve. Start with ready --apps for an open window, or ready --launch APP for the first observed frame of a new app. Fast path: snapshot --hwnd 123; click --hwnd 123 --observation-id FRAME --index 7 --reason "Open settings". Named action flags return a compact tree without a new image unless --image is requested. Read the tree first; open the actual image.path only for pixel targets or visual checks. Use --text-file for generated bulk text. Fast batches: run --hwnd 123 --observation-id FRAME --reason "Import sample" --step click --index 7 --risk routine --step file_dialog --path "D:/sample.png" --action open --entry-method clipboard. Owner/frame/reason precede all --step groups. No JSON/plan file is needed; the final step returns an image by default. No per-action request/result files or JPEG copies are needed. One describe call can fetch multiple schemas; do not interrogate every command at startup. JSON inline and --request FILE remain supported; --json retains full output. Esc stops and ends the task; report and wait for the human, then ready starts fresh.';
+  return platform==='darwin'?text.replace('; isolated exebox terminals cannot start visible-desktop control. The human starter runs on the normal Windows desktop.',', or start it with "Start Computer Use.command" in the install folder; macOS Accessibility and Screen Recording grants are required.').replaceAll('D:/sample.png','~/Desktop/sample.png'):text;
+};
+export const sessionUnavailableMessage=(platform=process.platform)=>platform==='darwin'
+  ?'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar from Antigravity, or start it with "Start Computer Use.command" in the install folder, then discover apps and observe again. Do not bypass macOS privacy controls. Emergency Stop remains latched.'
+  :'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop, then discover apps and observe again. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security. Emergency Stop remains latched.';
 export const commandList=()=>[...LIFECYCLE.map(entry=>entry.command==='describe'?'describe [COMMAND...] | describe --all':entry.command),...TOOLS.map(tool=>tool.name.replace(/^computer_/,''))].join(' | ');
 const LIFECYCLE=[
   {command:'start',description:'Start or reconnect to this exact installed build. No arguments. Never clears emergency Stop or changes the installed permission policy.',inputSchema:EMPTY_INPUT},
@@ -188,7 +197,7 @@ export async function request(session,command,args={},timeout=100000,expectedPer
       }
       done(null,result);
     });
-    socket.on('error',()=>done(transportFailure(connected?'connection_lost':'session_unavailable',connected?'Desktop connection lost; input delivery may be unknown. Do not replay the action. Inspect status and observe again.':'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop, then discover apps and observe again. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security. Emergency Stop remains latched.')));
+    socket.on('error',()=>done(transportFailure(connected?'connection_lost':'session_unavailable',connected?'Desktop connection lost; input delivery may be unknown. Do not replay the action. Inspect status and observe again.':sessionUnavailableMessage())));
     socket.on('end',()=>{if(!settled)done(transportFailure('session_disconnected','Desktop session disconnected before acknowledging completion; inspect the app without replaying the action.'));});
     socket.on('close',()=>{if(!settled)done(transportFailure(connected?'connection_lost':'session_unavailable','Desktop connection closed before acknowledging completion; inspect status before continuing.'));});
   });
@@ -260,7 +269,7 @@ export async function main(){
     else printReply(rest[0]?describeCommand(rest[0]):{commands:[...LIFECYCLE,...TOOLS.map(tool=>({command:tool.name.replace(/^computer_/,''),description:tool.description}))].map(({command,description})=>({command,description}))});return;
   }
   if(!command||command==='--help'){
-    console.log('Native desktop skill (no MCP)\n'+commandList()+'\nAntigravity: reuse the installed App sidecar; isolated exebox terminals cannot start visible-desktop control. The human starter runs on the normal Windows desktop. Interactive external terminals may use start or foreground serve. Start with ready --apps for an open window, or ready --launch APP for the first observed frame of a new app. Fast path: snapshot --hwnd 123; click --hwnd 123 --observation-id FRAME --index 7 --reason "Open settings". Named action flags return a compact tree without a new image unless --image is requested. Read the tree first; open the actual image.path only for pixel targets or visual checks. Use --text-file for generated bulk text. Fast batches: run --hwnd 123 --observation-id FRAME --reason "Import sample" --step click --index 7 --risk routine --step file_dialog --path "D:/sample.png" --action open --entry-method clipboard. Owner/frame/reason precede all --step groups. No JSON/plan file is needed; the final step returns an image by default. No per-action request/result files or JPEG copies are needed. One describe call can fetch multiple schemas; do not interrogate every command at startup. JSON inline and --request FILE remain supported; --json retains full output. Esc stops and ends the task; report and wait for the human, then ready starts fresh.');return;
+    console.log('Native desktop skill (no MCP)\n'+commandList()+helpText());return;
   }
   const jsonMode=rest[0]==='--json';if(jsonMode)rest.shift();
   replyMode=jsonMode||(rest.length&&(!rest[0].startsWith('--')||rest[0]==='--request'))?'json':'brief';

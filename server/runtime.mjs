@@ -16,7 +16,7 @@ import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
@@ -287,7 +287,8 @@ export class Runtime {
       // the check below reported stop_persistence_failed and end, shutdown and
       // the updater then refused forever. Record it as a confirmed Stop, which
       // the next ready clears.
-      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&!this.taskOpen&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
+      // A task opened by ready that has sent no input is the same: nothing to release.
+      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&(!this.taskOpen||this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true)&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
       if(s==='stopped'&&this.latchFile){try{const latch=readStopLatch(this.latchFile);if(!latch||latch.value!=='stopped'&&!latch.unconfirmed)throw Error('invalid latch');if(latch.unconfirmed&&!persistenceFailure(reason))this.lastControlReason='guardian_stop_unconfirmed';}catch{this.lastControlReason='stop_persistence_failed';this.diagnosticError='stop_persistence_failed';}}
       if(reason==='guardian_unresponsive'&&!persistenceFailure(this.lastControlReason))this.lastControlReason='guardian_stop_unconfirmed';
       if(reason==='guardian_exited'&&this.privateDataStorage===true)new Incidents(dataDir()).recordSerialized('computer_guardian',{state:s,error:{code:'guardian_exited'},guardian_exit:this.guardian.lastExit}).catch(()=>{this.diagnosticError='private_diagnostic_storage_unavailable';});
@@ -1097,10 +1098,15 @@ export class Runtime {
     // released no input, and nothing was dispatched: there is no native End to
     // confirm. A recovered task keeps its own evidence checks below.
     const neverControlled=this.guardian.everStarted===true&&this.guardian.everInitialized!==true&&!this.guardian.proc&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true&&this.state!=='stopped'&&this.state!=='paused';
+    // Controls that exited (crash, pkill) while this controller's task had
+    // sent no input hold nothing to release and cannot acknowledge an End.
+    // Asking them anyway left end, stop and shutdown refusing forever.
+    const exitedUnsent=this.guardian.everInitialized===true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit!=null&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true;
     try{
       await this.driver.abort?.();
       // The failed start is over once its task closes; the next ready may try again.
       if(neverControlled)this.recoveryFailure=null;
+      else if(exitedUnsent){}
       else if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
         // Only a clean End of a task this controller ran asks the guardian to
@@ -1168,6 +1174,20 @@ export class Runtime {
         const after=readStopLatch(this.latchFile);
         if(after?.value==='stopped'&&!after.unconfirmed&&!after.invalid){this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;}
       }catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
+    }
+    // This controller's own Stop that its controls never acknowledged (they
+    // stopped answering, then exited) for a task that sent no input. The Stop
+    // settles only on proof: its context names this guard, the guard file
+    // reads idle or stopped, every recorded native actor but this process is
+    // gone and the input ledger is empty. Otherwise it stays unconfirmed.
+    if(!preserveTask&&exitedUnsent&&process.platform==='darwin'&&this.latchFile&&this.guardFile&&readStopLatch(this.latchFile)?.unconfirmed){
+      try{
+        const guard=path.basename(this.guardFile),directory=path.dirname(this.guardFile),nonce=currentStopNonce(this.latchFile,guard);
+        if(nonce&&macStopSettles(directory,{guard,open:false,children:[],dispatched:false,watchdogs_complete:true},{undispatched:true,self:process.pid})){
+          settleFreshStopLatch(this.latchFile,nonce,fs.lstatSync(path.dirname(this.latchFile),{bigint:true}));
+          this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;
+        }
+      }catch{}
     }
     if(!preserveTask){
       const stopped=this.latchFile?readStopLatch(this.latchFile):null;

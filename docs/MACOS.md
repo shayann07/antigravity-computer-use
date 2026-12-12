@@ -42,7 +42,7 @@ checks its SHA-256 against the digest in the installer script and stops if it di
 runs `install.command`, then opens the permission setup:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh
 ```
 
 To do it by hand instead:
@@ -111,10 +111,10 @@ deleting instead, install in standalone mode:
 ./install.command --permission-mode standalone
 ```
 
-With the one-line installer, pass the same option after `sh -s --`:
+With the one-line installer, pass the same option after `sh install.sh`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh -s -- --permission-mode standalone
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh --permission-mode standalone
 ```
 
 A later install without `--permission-mode` keeps the mode you chose.
