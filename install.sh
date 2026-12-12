@@ -12,7 +12,7 @@
 #   curl -fsSL .../install.sh | sh -s -- --permission-mode host-managed
 set -eu
 
-VERSION=2.0.2
+VERSION=2.0.3
 BASE="https://github.com/shayann07/antigravity-computer-use/releases/download/v$VERSION"
 
 fail() { echo "$1" >&2; exit 1; }
@@ -23,10 +23,10 @@ fail() { echo "$1" >&2; exit 1; }
 # hardware rather than the current process.
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
   ARCH=macos-arm64
-  EXPECTED=ebb52ffb1a5509462696f957b7a521eee28fe83f0605e4d030ba4e5a00e89a62
+  EXPECTED=12a012ad4f019ca5e83bcf5654700cfa815f9f5cf22ddd056b462875cef10e2f
 else
   case "$(uname -m)" in
-    x86_64) ARCH=macos-x64; EXPECTED=2f9c2d50b0385316248a0dd243528e33c079d3b19ff512e29f27a32661fd5521 ;;
+    x86_64) ARCH=macos-x64; EXPECTED=3461723cd11420cd02fc412f732f859438de8aa1decd7d44244b59259568403c ;;
     *) fail "Unsupported Mac architecture: $(uname -m)" ;;
   esac
 fi
