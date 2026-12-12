@@ -36,10 +36,13 @@ function stopRecordOnce(file,io){
 }
 // Names the commands that free an installation folder, so an install or
 // rollback refusal tells the person how to get past it.
-export function serviceStopHint(root){
-  const node=path.join(root,'cu-node'+(process.platform==='win32'?'.exe':'')),launcher=path.join(root,'cu.mjs');
+export function serviceStopHint(root,platform=process.platform){
+  const node=path.join(root,'cu-node'+(platform==='win32'?'.exe':'')),launcher=path.join(root,'cu.mjs');
   if(!fs.existsSync(node)||!fs.existsSync(launcher))return 'Quit Antigravity, then try again.';
   const run=`"${node}" "${launcher}"`;
+  // On macOS a controller outlives Antigravity: quitting it leaves the
+  // controller running as an orphan, so that advice never freed the folder.
+  if(platform==='darwin')return `Run ${run} end, then ${run} shutdown, and try again. If control has stopped and both are refused, run the one-line installer (install.sh) again: it closes a stopped controller of this install itself.`;
   return `Run ${run} end, then ${run} shutdown (or quit Antigravity), and try again.`;
 }
 export function readStopLatch(file,{io=fs}={}){
