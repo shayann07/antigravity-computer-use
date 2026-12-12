@@ -57,6 +57,13 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.match(body,/had sent input, so this installer leaves it to the controller\. \$next/);
  assert.doesNotMatch(body,/with the task's token|diagnostics/);
 });
+test('install.sh picks the install folder as install.mjs does: --target, then the skill pointer, then the default',()=>{
+ const sh=read('install.sh'),mjs=read('scripts/install.mjs');
+ assert.match(mjs,/\.gemini\/config\/skills\/computer-use\/deployment\.json'\);\s*if\(fs\.existsSync\(pointer\)\)target=/,'install.mjs reads the pointer when no --target is given');
+ const pointer=sh.indexOf('POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"'),option=sh.indexOf('[ "$previous" = --target ] && TARGET=$option'),rescue=sh.indexOf('clear_halted_controller\n');
+ assert.ok(pointer>0&&pointer<option&&option<rescue,'pointer first, --target overrides it, both before the rescue');
+ assert.match(sh,/plutil -extract target raw -o - "\$POINTER"/);
+});
 test('install.sh status matching accepts the compact JSON every 2.0.x controller prints',()=>{
  const sh=read('install.sh');
  const pattern=sh.match(/grep -Eq '([^']+)'/)[1];

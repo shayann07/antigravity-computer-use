@@ -52,8 +52,15 @@ echo "SHA-256 verified."
 
 tar -xzf "$ARCHIVE"
 
-# The install folder: --target if given, else the default.
+# The install folder, chosen as install.mjs chooses it: --target if given,
+# else the folder the global skill already points at, else the default.
+# A Mac set up with --target once keeps updating there, so the rescue below
+# must look at that folder, not the default one.
 TARGET="$HOME/Library/Application Support/AntigravityComputerUse"
+POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"
+if pointed=$(plutil -extract target raw -o - "$POINTER" 2>/dev/null) && [ -n "$pointed" ]; then
+  case "$pointed" in /*) TARGET=$pointed ;; esac
+fi
 previous=
 for option in "$@"; do
   [ "$previous" = --target ] && TARGET=$option
