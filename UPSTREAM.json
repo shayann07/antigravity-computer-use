@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "7e5f182a7fc534dc118cfb23fdd3b8d6eff1fdc14c635e202f6312f34011f395"
+      "sha256": "465a64c1f13f4325b5c04041c183cfa9fa4e7b7ecba44c8046a57c28dc136956"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "fbfd5db967e92c91c9e48acb9e48ee67221707860096084e053e8d8ae3236654"
+      "sha256": "efbb04be4cdba1010752772bec45fe0036b56698dd0bfa8e50d099efc8c62e29"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",

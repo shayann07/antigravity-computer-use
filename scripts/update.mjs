@@ -168,9 +168,12 @@ async function updateLocked(target,command,{fetcher,adapters}){
     throw error;
    }
   }
+  // On macOS a Stop that cannot be confirmed stays until its task is ended;
+  // say how, since an updater that only defers left people with no way out.
+  const stopDeferral=()=>({deferred:true,next_action:'inspect_stop_recovery',...((adapters.platform??process.platform)==='darwin'?{hint:'The update waits until this Stop is cleared. Run end; if it answers task_owned, run ready, then end --task with the token ready printed. If end and shutdown keep refusing, run the one-line installer (install.sh) again: it closes a stopped controller of this install and installs.'}:{})});
   const current=cli(installed,['status']);if(current.ok!==true)throw Error('update_controller_check_failed');if(!['idle','not_running','stopped'].includes(current.state)||current.approved_apps?.length)return {deferred:true,next_action:'wait_for_task_end'};
-  if(['guardian_stop_unconfirmed','stop_persistence_failed','guard_persistence_failed'].includes(current.control_reason))return {deferred:true,next_action:'inspect_stop_recovery'};
-  const localStop=readStopLatch(path.join(target,'data','emergency.stop'));if(localStop?.unconfirmed||localStop?.invalid)return {deferred:true,next_action:'inspect_stop_recovery'};
+  if(['guardian_stop_unconfirmed','stop_persistence_failed','guard_persistence_failed'].includes(current.control_reason))return stopDeferral();
+  const localStop=readStopLatch(path.join(target,'data','emergency.stop'));if(localStop?.unconfirmed||localStop?.invalid)return stopDeferral();
   const serviceRunning=current.state!=='not_running'&&current.reconnect_required!==true;
   // Older services cannot prove whether an idle conversation still owns an
   // open task. Do not replace them automatically on the basis of idle alone.
