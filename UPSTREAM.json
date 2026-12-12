@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "622f06d300d1043a97ab8a5143066604550a74dead1816ac6b500d3d9b4e53bf",
+      "local_sha256": "1233e20c8685d25a610672c73c7f511bedc81bd7682cb94f67435442ab484324",
       "modified": true
     },
     {
@@ -264,15 +264,15 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "a70ae03ad7a6d3054f215c700d293b05ea3ac73002427faab0aed3559ab859a7"
+      "sha256": "8aea67c86b73431e558fe39f5783a56a80c92946da2d29a4a20b9ae3e75eff02"
     },
     {
       "path": "server/mcp.mjs",
-      "sha256": "0020bf2f63dd44e7275e6828a2765f47adeb3975d531c43c1a889455733e1469"
+      "sha256": "806ed06eab546c7a58c9a040b82f5d5bfb5e9fa25ceabe66c24f6b43a5731042"
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "0ea9ed16fe7d907d8dcd1cfda30d115b3c9c529c1f522070ef1ce86f98c7eb13"
+      "sha256": "4573785328c31273f5aac13c478895c6ca0042c6e8217b735a255ba62918545b"
     },
     {
       "path": "server/native/Guardian.cs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "462bca5499948e9e0c44e8e122088667c2892351cbeb3c9cc175260983f6f053"
+      "sha256": "29bd974993c632a22dda94d9b65a548cff7b776f8820208785e18fc574fb42bf"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "45998820ac4ccb88ba86b810f8f42c0ac3092d94f510c846d81c841724d822fe"
+      "sha256": "874788af80e8396a4fff8328d5c5a6ad7398f54165bafd5624c69364d64dabf4"
     },
     {
       "path": "tests/install.test.mjs",
@@ -904,11 +904,11 @@
     },
     {
       "path": "server/task-ownership.mjs",
-      "sha256": "fd52b512eaec8cfcf519e80ee0656f8bf9ce3a4c0e9aa204ecdecabbfd75288d"
+      "sha256": "bab46c0ee92d2128d442b36ed2b51f222aa9bb3f91502967f78237aea817a7d6"
     },
     {
       "path": "tests/task-ownership.test.mjs",
-      "sha256": "b28dd7716a20e0ebfa60749215e2ee07522872174e3a8e6dc0bc446da28321e0"
+      "sha256": "2a713bbaa476dfb8d025aaa1ffa7894e10c1fc7974798c5f8175ae5019303a8f"
     },
     {
       "path": "tests/installation-location.test.mjs",
