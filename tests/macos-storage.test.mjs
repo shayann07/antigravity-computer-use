@@ -43,8 +43,10 @@ native('Mac private storage refuses links, unsafe parents and extended Allow ACL
  const base=testDirectory('mac-private-storage'),helper=ensureStorageGuard();fs.chmodSync(base,0o700);
  const privateDir=path.join(base,'private');storageOperation('data',privateDir,{helper});
  assert.equal(fs.statSync(privateDir).mode&0o777,0o700);
- const link=path.join(base,'link');if(!fs.existsSync(link))fs.symlinkSync(privateDir,link);
- assert.throws(()=>storageOperation('verify',link,{helper}));
+ // The link lives under the checkout's own .localdata; leaving it behind makes the source controller's storage check refuse.
+ const link=path.join(base,'link');fs.rmSync(link,{force:true});fs.symlinkSync(privateDir,link);
+ try {assert.throws(()=>storageOperation('verify',link,{helper}));}
+ finally {fs.rmSync(link,{force:true});}
  const unsafe=path.join(base,'unsafe');fs.mkdirSync(unsafe,{recursive:true});fs.chmodSync(unsafe,0o777);
  try {assert.throws(()=>storageOperation('data',path.join(unsafe,'child'),{helper}),e=>e.code==='storage_unsafe_ancestor');assert.equal(fs.statSync(unsafe).mode&0o777,0o777);}
  finally {fs.chmodSync(unsafe,0o700);}
