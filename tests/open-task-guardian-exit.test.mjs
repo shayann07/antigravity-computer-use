@@ -14,6 +14,7 @@ const make=()=>{
   const guardian=new EventEmitter();
   guardian.everStarted=true;guardian.everInitialized=true;guardian.requiresStopAcknowledgement=true;
   guardian.request=async()=>({});guardian.close=async()=>{};guardian.send=()=>{};
+  guardian.lastExit={code:0,signal:'SIGTERM'};
   guardian.endAcknowledged=async()=>{throw Object.assign(Error('Native controls exited'),{code:'guardian_exited'});};
   const runtime=new Runtime({driver:{abort:async()=>{},inputMayBeHeld:false},guardian,sessions:{register(){},release(){}},latchFile:path.join(dir,'emergency.stop'),taskFile:path.join(dir,'task-state.json'),guardFile:path.join(dir,`guard-${process.pid}-test.state`)});
   return {runtime,guardian,dir};
@@ -41,4 +42,26 @@ test('a task that sent input still refuses end when its controls exited',async()
   guardian.emit('state','stopped','guardian_exited');
   await assert.rejects(runtime.finish(),{code:'guardian_end_unconfirmed'});
   assert.equal(runtime.taskOpen,true);
+});
+test('end still closes the unsent task after the user ran stop',async()=>{
+  const {runtime,guardian,dir}=make();
+  runtime.taskOpen=true;fs.writeFileSync(path.join(dir,'task-state.json'),JSON.stringify({schema:1,open:true,guard:`guard-${process.pid}-test.state`,children:[],dispatched:false,watchdogs_complete:true}));
+  runtime.state='active';runtime.token='t';
+  guardian.emit('state','stopped','guardian_exited');
+  try{await runtime.stop();}catch{}
+  const result=await runtime.finish();
+  assert.equal(result.ended,true);
+  assert.equal(runtime.taskOpen,false);
+  assert.ok(!readStopLatch(path.join(dir,'emergency.stop'))?.unconfirmed);
+});
+// Known gap, not fixed here: an unconfirmed Stop marker stays sticky.
+test('an unconfirmed Stop from controls that then exited is settled by end of an unsent task',{todo:'unconfirmed Stop is not settled yet'},async()=>{
+  const {runtime,guardian,dir}=make();
+  runtime.taskOpen=true;fs.writeFileSync(path.join(dir,'task-state.json'),JSON.stringify({schema:1,open:true,guard:`guard-${process.pid}-test.state`,children:[],dispatched:false,watchdogs_complete:true}));
+  runtime.state='active';runtime.token='t';
+  guardian.emit('state','stopped','guardian_unresponsive');
+  assert.equal(readStopLatch(path.join(dir,'emergency.stop'))?.unconfirmed,true);
+  const result=await runtime.finish().catch(e=>e);
+  assert.equal(result.ended,true,result.message);
+  assert.equal(runtime.taskOpen,false);
 });

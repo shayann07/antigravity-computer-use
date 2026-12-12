@@ -1100,7 +1100,7 @@ export class Runtime {
     // Controls that exited (crash, pkill) while this controller's task had
     // sent no input hold nothing to release and cannot acknowledge an End.
     // Asking them anyway left end, stop and shutdown refusing forever.
-    const exitedUnsent=this.guardian.everInitialized===true&&!this.guardian.proc&&!this.guardian.starting&&this.lastControlReason==='guardian_exited'&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true;
+    const exitedUnsent=this.guardian.everInitialized===true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit!=null&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true;
     try{
       await this.driver.abort?.();
       // The failed start is over once its task closes; the next ready may try again.
