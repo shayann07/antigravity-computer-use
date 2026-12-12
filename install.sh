@@ -102,21 +102,21 @@ clear_halted_controller() {
     if ! printf '%s' "$status" | grep -Eq '"state": *"stopped"|"code": *"(session_unresponsive|service_ownership_lost)"'; then
       fail "A task is still running in $TARGET. Let it finish (or press Stop on the control bar), then run this installer again. Nothing was installed."
     fi
+    # A stopped task is the owner's to end, through the controller's own End:
+    # a recovered task takes end without a token, and a new ready ends one the
+    # human stopped. Neither needs the old agent's token.
+    run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
+    next="Run $run end. If it says another agent owns the task, run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If the controller does not answer at all, restart the Mac first."
     # Live native controls can still confirm an End: that is the owner's job.
     if install_pids_matching 'AxonHost --guardian' | grep -q .; then
-      # The stopped task's token belongs to the agent that ran it. A new ready
-      # ends a task stopped by the human through the controller's own End.
-      run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
-      fail "A stopped task in $TARGET still holds the native controls. Run $run ready, then $run end --task followed by the task_token that ready printed, then run this installer again. Nothing was installed."
+      fail "A stopped task in $TARGET still holds the native controls. $next Nothing was installed."
     fi
     # Only a task that never sent input is closed here; after input, whether a
     # key or button is still held is unknown, so its records stay as they are.
     task="$TARGET/data/task-state.json"
     if [ -f "$task" ] && [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || echo unknown)" != false ] \
       && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
-      # Restarting the Mac releases any key or button macOS still holds and ends
-      # the controller; the next one recovers these kept records on its own.
-      fail "The stopped task in $TARGET had sent input, so this installer leaves it alone. Restart the Mac, then run this installer again. Nothing was installed or moved."
+      fail "The stopped task in $TARGET had sent input, so this installer leaves it to the controller. $next Nothing was installed or moved."
     fi
     echo "The desktop service in $TARGET has stopped and no longer answers end or shutdown; closing it."
     pids=$(install_pids)
