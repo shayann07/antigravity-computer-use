@@ -106,7 +106,7 @@ clear_halted_controller() {
     # a recovered task takes end without a token, and a new ready ends one the
     # human stopped. Neither needs the old agent's token.
     run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
-    next="Run $run end. If it says another agent owns the task, run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If the controller does not answer at all, restart the Mac first."
+    next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If the controller does not answer at all, restart the Mac first."
     # Live native controls can still confirm an End: that is the owner's job.
     if install_pids_matching 'AxonHost --guardian' | grep -q .; then
       fail "A stopped task in $TARGET still holds the native controls. $next Nothing was installed."

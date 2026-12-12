@@ -52,7 +52,7 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.match(sh,/ENVIRON\["MATCH"\]/);assert.match(sh,/MATCH="\$TARGET\/releases\/"/);
  assert.doesNotMatch(sh,/pkill|killall/);
  // Each refusal names a step a person can take without the old task's token.
- assert.match(body,/next="Run \$run end\. If it says another agent owns the task, run \$run ready, then \$run end --task/);
+ assert.match(body,/next="Run \$run end\. If it answers task_owned \(even though it says to wait for the owner\), run \$run ready, then \$run end --task/);
  assert.match(body,/still holds the native controls\. \$next/);
  assert.match(body,/had sent input, so this installer leaves it to the controller\. \$next/);
  assert.doesNotMatch(body,/with the task's token|diagnostics/);
