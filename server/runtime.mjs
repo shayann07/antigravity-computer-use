@@ -1097,10 +1097,15 @@ export class Runtime {
     // released no input, and nothing was dispatched: there is no native End to
     // confirm. A recovered task keeps its own evidence checks below.
     const neverControlled=this.guardian.everStarted===true&&this.guardian.everInitialized!==true&&!this.guardian.proc&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true&&this.state!=='stopped'&&this.state!=='paused';
+    // Controls that exited (crash, pkill) while this controller's task had
+    // sent no input hold nothing to release and cannot acknowledge an End.
+    // Asking them anyway left end, stop and shutdown refusing forever.
+    const exitedUnsent=this.guardian.everInitialized===true&&!this.guardian.proc&&!this.guardian.starting&&this.lastControlReason==='guardian_exited'&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true;
     try{
       await this.driver.abort?.();
       // The failed start is over once its task closes; the next ready may try again.
       if(neverControlled)this.recoveryFailure=null;
+      else if(exitedUnsent){}
       else if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
         // Only a clean End of a task this controller ran asks the guardian to
