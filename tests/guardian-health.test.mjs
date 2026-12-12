@@ -34,6 +34,7 @@ test('hung native controls are killed after consecutive missed checks and report
  assert.ok(guardian.unresponsiveKilled.misses>=2,'one miss is not enough');
  assert.equal(guardian.proc,null,'the exit path ran');
  assert.deepEqual(states.at(-1),['stopped','guardian_exited']);
+ assert.equal(guardian.lastExit.unresponsive,true,'the exit record says why, for status and the incident');
  assert.ok(children[0].requests.every(m=>m.op==='attach'),'only the side-effect-free check is sent');
 });
 
@@ -109,4 +110,10 @@ test('a request that becomes pending while a check waits is not counted as a mis
  await sleep(300);
  assert.deepEqual(children[0].signals,[]);
  children[0].emit('close',0,null);await prompt;
+});
+
+test('status says when the controls were ended for not answering',async()=>{
+ const fs=await import('node:fs');
+ const source=fs.readFileSync(new URL('../server/runtime.mjs',import.meta.url),'utf8');
+ assert.match(source,/!this\.guardian\.proc&&this\.guardian\.lastExit\?\.unresponsive===true\?\{controls_ended_unresponsive:true\}/);
 });

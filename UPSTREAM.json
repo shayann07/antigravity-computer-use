@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "db79906f2f6af539d489da1041905977fa32ab007d14c0cbf278914dbe4e1e8d"
+      "sha256": "e1935f271c1c681a2855d55128d38aa59e6ffc80ba0a76b049235e50a83fa3cf"
     },
     {
       "path": "server/mcp.mjs",
@@ -272,7 +272,7 @@
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "045a5d31a0d96783c69bb1f2c100d99938db7adc0b1ee8126c415e6d72990aac"
+      "sha256": "b08aaa4312c1539ed093e4d410c0a3fefd8b23dff9a054af4fe8d4667fdc97a5"
     },
     {
       "path": "server/native/Guardian.cs",

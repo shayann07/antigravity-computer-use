@@ -60,7 +60,7 @@ export class Guardian extends EventEmitter {
       // or released input to the agent, so their failed start is not a Stop.
       // Read before initialized is reset below.
       const neverReady=!this.initialized&&!this.expectedIdleExit;
-      clearTimeout(this.bootTimer);this.lastExit={code,signal};this.bootReject(failure('guardian_exited','Local controls exited before readiness. Run diagnostics; restarting cannot clear Stop.'));this.initialized=false;
+      clearTimeout(this.bootTimer);this.lastExit={code,signal,...(this.unresponsiveKilled?.pid===proc.pid?{unresponsive:true}:{})};this.bootReject(failure('guardian_exited','Local controls exited before readiness. Run diagnostics; restarting cannot clear Stop.'));this.initialized=false;
       this.proc=null;this.cleanupFailed=false;this.pipeFailed=false;this.state=this.expectedIdleExit||neverReady?'idle':'stopped';this.emit('state',this.state,this.expectedIdleExit?'normal_shutdown':neverReady?'guardian_start_failed':'guardian_exited');
       for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('Permission UI closed'));}this.pending.clear();
     });
