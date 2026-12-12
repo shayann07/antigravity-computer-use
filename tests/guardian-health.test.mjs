@@ -16,7 +16,8 @@ function fakeChild({answer=true}={}){
 }
 function make(options={},childOptions={}){
  const children=[];
- const guardian=new Guardian({},{spawnProcess:()=>{const c=fakeChild(childOptions);children.push(c);return c;},host:()=>({exe:'fixture'}),bootTimeout:2000,healthIntervalMs:20,healthTimeoutMs:20,...options});
+ const guardian=new Guardian({},{spawnProcess:()=>{const c=fakeChild(childOptions);children.push(c);return c;},host:()=>({exe:'fixture'}),bootTimeout:2000,healthIntervalMs:20,healthTimeoutMs:20,now:()=>0,...options});
+ // A fixed clock: a slow runner cannot make a tick look late and skip it.
  return {guardian,children};
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
