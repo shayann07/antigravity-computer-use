@@ -104,14 +104,19 @@ clear_halted_controller() {
     fi
     # Live native controls can still confirm an End: that is the owner's job.
     if install_pids_matching 'AxonHost --guardian' | grep -q .; then
-      fail "The native controls in $TARGET are still running. Run \"$TARGET/cu-node\" \"$TARGET/cu.mjs\" end with the task's token, then shutdown, and run this installer again. Nothing was installed."
+      # The stopped task's token belongs to the agent that ran it. A new ready
+      # ends a task stopped by the human through the controller's own End.
+      run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
+      fail "A stopped task in $TARGET still holds the native controls. Run $run ready, then $run end --task followed by the task_token that ready printed, then run this installer again. Nothing was installed."
     fi
     # Only a task that never sent input is closed here; after input, whether a
     # key or button is still held is unknown, so its records stay as they are.
     task="$TARGET/data/task-state.json"
     if [ -f "$task" ] && [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || echo unknown)" != false ] \
       && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
-      fail "The stopped task in $TARGET had sent input, so its cleanup must be inspected first. Run \"$TARGET/cu-node\" \"$TARGET/cu.mjs\" diagnostics. Nothing was installed or moved."
+      # Restarting the Mac releases any key or button macOS still holds and ends
+      # the controller; the next one recovers these kept records on its own.
+      fail "The stopped task in $TARGET had sent input, so this installer leaves it alone. Restart the Mac, then run this installer again. Nothing was installed or moved."
     fi
     echo "The desktop service in $TARGET has stopped and no longer answers end or shutdown; closing it."
     pids=$(install_pids)
@@ -156,7 +161,10 @@ if [ -n "$SAME_SIGNER" ]; then
   # Same designated requirement as the helper already granted: macOS keeps
   # the grants, and opening the setup on every update only asked again.
   echo "Updated in place; the helper is signed as before, so the Mac permissions you granted still apply."
-  echo "If Computer Use reports mac_permissions_required, run $STAGE/macos-bundle/Setup.Mac.Permissions.command"
+  # The installer cannot read the grants without asking for them, so it
+  # names the installed setup rather than the staging copy, which is removed.
+  installed=$(plutil -extract global.release raw -o - "$TARGET/deployments.json" 2>/dev/null || echo "$STAGE/macos-bundle")
+  echo "If Computer Use reports mac_permissions_required, run \"$installed/Setup.Mac.Permissions.command\""
 else
   echo "Opening the permission setup. Grant Accessibility and Screen Recording when macOS asks;"
   echo "only you can approve these. The setup files stay in $STAGE/macos-bundle."

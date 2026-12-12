@@ -51,6 +51,20 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.doesNotMatch(body,/\brm\b/);assert.match(body,/mv -f "\$TARGET\/data\/\$name"/);
  assert.match(sh,/ENVIRON\["MATCH"\]/);assert.match(sh,/MATCH="\$TARGET\/releases\/"/);
  assert.doesNotMatch(sh,/pkill|killall/);
+ // Each refusal names a step a person can take without the old task's token.
+ assert.match(body,/still holds the native controls\. Run \$run ready, then \$run end --task/);
+ assert.doesNotMatch(body,/with the task's token/);
+ assert.match(body,/had sent input, so this installer leaves it alone\. Restart the Mac/);
+});
+test('install.sh status matching accepts the compact JSON every 2.0.x controller prints',()=>{
+ const sh=read('install.sh');
+ const pattern=sh.match(/grep -Eq '([^']+)'/)[1];
+ const re=new RegExp(pattern);
+ // cu.mjs prints JSON.stringify(value) without spaces in 2.0.0 through 2.0.3.
+ assert.ok(re.test(JSON.stringify({ok:true,state:'stopped',task_open:true})));
+ assert.ok(re.test(JSON.stringify({ok:false,error:{code:'session_unresponsive'}})));
+ assert.ok(re.test(JSON.stringify({ok:false,error:{code:'service_ownership_lost'}})));
+ assert.ok(!re.test(JSON.stringify({ok:true,state:'idle',task_open:true})));
 });
 test('install.sh skips the Mac permission setup only when the helper signing requirement is unchanged',()=>{
  const sh=read('install.sh');
@@ -58,4 +72,7 @@ test('install.sh skips the Mac permission setup only when the helper signing req
  assert.ok(branch>0&&sh.indexOf('else',branch)<setup,'the setup runs unless the signer matched');
  assert.match(sh,/codesign -d -r-/);assert.match(sh,/"\$previous_requirement" = "\$\(designated \.\/macos-bundle\/bin\/AxonHost\.app\)"/);
  assert.doesNotMatch(sh,/UPGRADE/);
+ // The staging folder is removed after a day; name the installed setup.
+ assert.doesNotMatch(sh,/run \$STAGE\/macos-bundle\/Setup/);
+ assert.match(sh,/\$installed\/Setup\.Mac\.Permissions\.command/);
 });
