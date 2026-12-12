@@ -57,4 +57,12 @@ export class TaskOwnership {
    &&!(state?.approved_apps?.length)&&state?.held_resources?.input_held!==true&&!(state?.held_resources?.grants>0);
  }
  ended(){this.owner=null;}
+ // A ready that failed before opening a task (storage, coordination or
+ // permission refusal) used to leave its used token as the owner. Nothing
+ // could release it, so every later ready waited 45 s for "another agent's
+ // task" and returned task_owned until the controller restarted.
+ settleReady(state){
+  if(this.owner?.used&&state?.task_open===false&&state.recovered_task!==true&&['idle','stopped'].includes(state.state)&&
+   !state.approved_apps?.length&&!(state.held_resources?.grants>0)&&state.held_resources?.input_held!==true)this.owner=null;
+ }
 }
