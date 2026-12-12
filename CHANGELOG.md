@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.3 - Mac snapshot and controller fixes, cleaner reinstall
+
+- On macOS, a snapshot no longer times out when an app exposes text with Unicode line or paragraph separators (U+2028, U+2029), as Qt apps do for soft line breaks. The reply was split at those characters and lost. Diagnosed by @KyawZinLatt (#184).
+- A controller whose native controls exit while it is idle (sleep, a host crash) now records a normal Stop that the next `ready` clears. It used to report `stop_persistence_failed`, after which `end`, `shutdown` and the updater all refused.
+- A `ready` that fails before a task opens (a storage or permission refusal) no longer keeps its task reservation. Every later `ready` used to wait 45 s and report another agent's task.
+- The control bar names the app you see, not the command-line helper it starts.
+- The one-line installer works after the old install folder was moved or deleted. It used to fail reading the missing release.
+
 ## 2.0.2 - Agent names on the control bar, honest wait timeouts
 
 - The control bar names Codex and ChatGPT when they drive the computer. It used to show the previous agent's name and icon, so a Codex task read as "Claude is working".
