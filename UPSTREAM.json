@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "b33c352e1daeeb27e6bd05ad0bfc42badf406c0d9d09b65704c4a304a9909722"
+      "sha256": "819a63f09b17fe13037d655d4a56c5d3711752798a780a4e56e694d39680e847"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -380,7 +380,7 @@
     },
     {
       "path": "tests/install.test.mjs",
-      "sha256": "18108c9f09fb48a790007b7d3fb627db97466f137fde403cb27bba8c2f240952"
+      "sha256": "895d374452226d8490aa0ab228ae722a38c5fa5b9be24ab2098e79581dc4981a"
     },
     {
       "path": "tests/core.test.mjs",
@@ -620,7 +620,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "28196ca73a89007e32bdab6a258ec1b84f3b9c28dac057a0377c865ea3b6f473"
+      "sha256": "1404e9fa3f948b8675871743d28094e63589b4f5214baa73469671a5a0ee4d4d"
     },
     {
       "path": "server/update-core.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "6accd7383d085bf9543c5edd4491207eed942b169eaa07c47ecfe9b08f200e5e"
+      "sha256": "037d9f1633b123a39fbd6cf7314d81025985651877b6273aaf3b366eff2208fe"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

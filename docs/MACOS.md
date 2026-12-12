@@ -142,11 +142,33 @@ task begins, and that task's `ready` clears it once it has confirmed that every
 key and button was released. An unconfirmed Stop or a storage failure is never
 cleared automatically; `status` then names what to inspect.
 
+### If an install is stuck
+
+Symptoms: the installer or updater says a desktop service is still running,
+or `end` and `shutdown` keep refusing. Quitting Antigravity does not help on
+macOS: the service outlives it.
+
+Run the one-line installer again (download it, then `sh install.sh`; add the
+same `--target` if you installed somewhere else). Before installing, it:
+
+- shuts an idle service down normally;
+- closes a service whose control has stopped, or that does not answer within
+  15 s, when no task is open, or the open task sent no input and its native
+  controls are gone. Its Stop and task records are moved aside as
+  `*.halted-<time>` in the `data` folder, never deleted;
+- otherwise stops without changing anything and prints the exact commands.
+  They are: `end`; if that answers `task_owned`, `ready` and then
+  `end --task` with the token `ready` printed. For a service that does not
+  answer at all, restart the Mac first, then run `end`.
+
+It never closes a running task or an update that is applying.
+
 ### Remove from a Mac
 
-1. End any running task, then quit Antigravity so the Sidecar stops. If the
-   service is still running afterwards, quit its `node` process (from the
-   installation folder) in Activity Monitor.
+1. End any running task, then quit Antigravity so it cannot start the
+   service again. The service keeps running after Antigravity quits, so then
+   run `"<install>/cu-node" "<install>/cu.mjs" shutdown`. If that is refused,
+   see [If an install is stuck](#if-an-install-is-stuck).
 2. In `~/.gemini/config/config.json`, delete only the
    `"antigravity-computer-use"` entry under `"sidecars"`, and keep the rest of
    the file. Then delete `~/.gemini/config/sidecars/antigravity-computer-use/`.

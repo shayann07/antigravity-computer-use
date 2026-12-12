@@ -135,7 +135,7 @@ test('a live desktop service blocks update before backups, executable or configu
  fs.mkdirSync(path.join(bundle,'skills/computer-use'),{recursive:true});
  writeFixture(bundle);fs.writeFileSync(path.join(bundle,'skills/computer-use/SKILL.md'),'fixture');seal(bundle);
  fs.mkdirSync(path.join(target,'data'),{recursive:true});const session=JSON.stringify({pid:process.pid,secret:'must not be printed or consumed'});fs.writeFileSync(path.join(target,'data/desktop-session.json'),session);
- assert.throws(()=>install({bundle,target,home}),/still running.*(shutdown|Quit Antigravity)/);assert(!fs.existsSync(path.join(target,'backups')));assert(!fs.existsSync(path.join(target,'releases')));assert(!fs.existsSync(home));assert.equal(fs.readFileSync(path.join(target,'data/desktop-session.json'),'utf8'),session);
+ assert.throws(()=>install({bundle,target,home}),/still running.*(shutdown|Quit Antigravity|Activity Monitor)/);assert(!fs.existsSync(path.join(target,'backups')));assert(!fs.existsSync(path.join(target,'releases')));assert(!fs.existsSync(home));assert.equal(fs.readFileSync(path.join(target,'data/desktop-session.json'),'utf8'),session);
 });
 
 test('a stale update lock from an exited worker is cleared; a live one or an interrupted switch still blocks',()=>{
@@ -342,7 +342,9 @@ test('install and rollback refusals name the commands that free the folder',asyn
  const {serviceStopHint}=await import('../server/recovery.mjs');
  const dir=fs.mkdtempSync(path.join(testDirectory('install-stop-hint'),'x-'));
  try{
-  assert.equal(serviceStopHint(dir),'Quit Antigravity, then try again.');
+  assert.equal(serviceStopHint(dir,'win32'),'Quit Antigravity, then try again.');
+  // macOS: quitting Antigravity does not end the controller, even with the launcher missing.
+  assert.doesNotMatch(serviceStopHint(dir,'darwin'),/Quit Antigravity/);
   const node=path.join(dir,'cu-node'+(process.platform==='win32'?'.exe':''));
   fs.writeFileSync(node,'');fs.writeFileSync(path.join(dir,'cu.mjs'),'');
   const hint=serviceStopHint(dir);
