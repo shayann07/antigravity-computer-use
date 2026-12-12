@@ -51,7 +51,9 @@ export async function quickInstall({bundle,home=os.homedir(),target,permissionMo
  const current=fs.existsSync(pointer)?read(pointer):null;
  // Adding Codex or Claude Code skill folders needs the full installer, so the
  // already-installed fast path, which only repairs the Sidecar, is skipped.
- if(!alsoCodex&&!alsoClaudeCode&&current&&(!target||path.resolve(target)===path.resolve(current.target))&&(!permissionMode||permissionMode===current.permission_mode)){
+ // A pin whose release folder was moved or deleted is not an install to
+ // repair; the full installer below replaces it.
+ if(!alsoCodex&&!alsoClaudeCode&&current&&fs.existsSync(path.join(path.resolve(current.release),'bundle-manifest.json'))&&(!target||path.resolve(target)===path.resolve(current.target))&&(!permissionMode||permissionMode===current.permission_mode)){
   const release=path.resolve(current.release),root=path.resolve(current.target),saved=read(path.join(release,'bundle-manifest.json'));
   if(saved.build_id===manifest.build_id){
    const relative=path.relative(root,release);if(!relative.startsWith('releases'+path.sep)||relative.split(path.sep).includes('..'))throw Error('Installed release is outside its private release folder.');

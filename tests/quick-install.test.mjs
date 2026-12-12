@@ -55,3 +55,6 @@ test('quick install passes Codex and Claude Code to the full installer, even on 
   assert.equal(plain.options?.alsoCodex,undefined);
  }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
 });
+test('a pin whose install folder was moved away is replaced by the full installer, not read',async()=>{
+ const f=fixture();try{f.installed();fs.renameSync(f.root,f.root+'.bak-fresh');const r=await quickInstall({bundle:f.bundle,home:f.home,dependencies:f.dependencies});assert.equal(r.already_installed,false);assert.equal(f.counts().installations,1);}finally{fs.rmSync(f.dir,{recursive:true,force:true});}
+});
