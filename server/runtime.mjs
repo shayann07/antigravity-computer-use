@@ -16,7 +16,7 @@ import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
@@ -1174,6 +1174,20 @@ export class Runtime {
         const after=readStopLatch(this.latchFile);
         if(after?.value==='stopped'&&!after.unconfirmed&&!after.invalid){this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;}
       }catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
+    }
+    // This controller's own Stop that its controls never acknowledged (they
+    // stopped answering, then exited) for a task that sent no input. The Stop
+    // settles only on proof: its context names this guard, the guard file
+    // reads idle or stopped, every recorded native actor but this process is
+    // gone and the input ledger is empty. Otherwise it stays unconfirmed.
+    if(!preserveTask&&exitedUnsent&&process.platform==='darwin'&&this.latchFile&&this.guardFile&&readStopLatch(this.latchFile)?.unconfirmed){
+      try{
+        const guard=path.basename(this.guardFile),directory=path.dirname(this.guardFile),nonce=currentStopNonce(this.latchFile,guard);
+        if(nonce&&macStopSettles(directory,{guard,open:false,children:[],dispatched:false,watchdogs_complete:true},{undispatched:true,self:process.pid})){
+          settleFreshStopLatch(this.latchFile,nonce,fs.lstatSync(path.dirname(this.latchFile),{bigint:true}));
+          this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;
+        }
+      }catch{}
     }
     if(!preserveTask){
       const stopped=this.latchFile?readStopLatch(this.latchFile):null;

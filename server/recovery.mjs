@@ -251,14 +251,17 @@ function macRecordedActors(directory,record,{io,requireGuardian,requireWatchdog}
 //   ledger. Missing, damaged, linked or unreadable fails closed.
 // Settling writes an ordinary confirmed "stopped". It never writes idle, never
 // resumes the old task and never lets a queued action run.
-export function macStopSettles(directory,record,{undispatched=false,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
+export function macStopSettles(directory,record,{undispatched=false,probe=process.kill,startOf=macProcessStartSeconds,io=fs,self=null}={}){
  try{
+  // self: the live controller that owns this guard asks about its own Stop.
+  // Only that one pid is skipped, and only when the guard names it as parent.
+  if(self!==null&&(typeof record?.guard!=='string'||Number(/^guard-(\d+)-/.exec(record.guard)?.[1])!==self))return false;
   if(typeof record?.guard!=='string'||!guardName.test(record.guard)||!Array.isArray(record.children))return false;
   const guard=path.join(directory,record.guard),fields=readRecoveryFile(guard,4096,io).split('|');
   const full=[6,7].includes(fields.length)&&fields[5]==='0';
   const settled=fields[0]==='active'?full:['idle','stopped'].includes(fields[0])&&(undispatched?fields.length>=4:full);
   if(!settled)return false;
-  const actors=macRecordedActors(directory,record,{io,requireGuardian:fields[0]==='active',requireWatchdog:fields[0]==='active'&&record.dispatched===true&&record.watchdogs_complete===true});
+  const actors=macRecordedActors(directory,record,{io,requireGuardian:fields[0]==='active',requireWatchdog:fields[0]==='active'&&record.dispatched===true&&record.watchdogs_complete===true}).filter(([pid])=>pid!==self);
   const allGone=()=>actors.every(([pid,start])=>macActorGone(pid,start,{probe,startOf}));
   if(!allGone())return false;
   const ledger=JSON.parse(readRecoveryFile(guard+'.inputs',65536,io));
