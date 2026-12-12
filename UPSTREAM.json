@@ -380,7 +380,7 @@
     },
     {
       "path": "tests/install.test.mjs",
-      "sha256": "794e92799bbcd164a935627a11541cdfa0bbdd5020ed092016cea454f24f6d1c"
+      "sha256": "18108c9f09fb48a790007b7d3fb627db97466f137fde403cb27bba8c2f240952"
     },
     {
       "path": "tests/core.test.mjs",
