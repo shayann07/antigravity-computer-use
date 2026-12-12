@@ -1375,7 +1375,7 @@ export class Runtime {
     }
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
-  status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
+  status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&!this.guardian.proc&&this.guardian.lastExit?.unresponsive===true?{controls_ended_unresponsive:true}:{}),...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
     // A Stop still being confirmed decides first: stop() marks the state
     // stopped before its acknowledgement arrives, and a failure there changes
@@ -1389,7 +1389,15 @@ export class Runtime {
     // marker is left exactly as it is; the worker is still aborted and the
     // controls still closed. An unconfirmed Stop is attempted again.
     const confirmedStop=this.state==='stopped'&&(HUMAN_STOP_REASONS.has(this.lastControlReason)||['requested_stop','task_ended_by_stop'].includes(this.lastControlReason));
-    if(!normal&&!confirmedStop)await this.stop();else await this.driver.abort?.();
+    // Controls that already exited, for a task end already closed with its
+    // Stop on record, have nothing left to stop; asking them could only fail,
+    // and that failure wrote an unconfirmed Stop that then blocked ready,
+    // end and shutdown (seen live after a hung helper was ended).
+    let settledExit=false;
+    if(this.state==='stopped'&&this.taskOpen===false&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
+      try{const latch=readStopLatch(this.latchFile);settledExit=!!latch&&latch.unconfirmed!==true&&latch.invalid!==true;}catch{}
+    }
+    if(!normal&&!confirmedStop&&!settledExit)await this.stop();else await this.driver.abort?.();
     await this.guardian.close({normal});this.sessions.close();
   }
 }

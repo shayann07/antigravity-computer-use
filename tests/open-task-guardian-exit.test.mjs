@@ -107,3 +107,18 @@ mac('an unconfirmed Stop after input was sent is never settled by end',async()=>
   assert.notEqual(result.ended,true);
   assert.equal(readStopLatch(path.join(dir,'emergency.stop'))?.unconfirmed,true);
 });
+
+test('shutdown after end does not ask exited controls for another Stop',async()=>{
+  const {runtime,guardian,dir}=make();
+  let stops=0;guardian.stopAcknowledged=async()=>{stops++;throw Object.assign(Error('No original native controls'),{code:'guardian_stop_unconfirmed'});};
+  runtime.taskOpen=true;fs.writeFileSync(path.join(dir,'task-state.json'),JSON.stringify({schema:1,open:true,guard:`guard-${process.pid}-test.state`,children:[],dispatched:false,watchdogs_complete:true}));
+  runtime.state='active';runtime.token='t';
+  guardian.emit('state','stopped','guardian_exited');
+  const ended=await runtime.finish();
+  assert.equal(ended.ended,true);assert.equal(runtime.taskOpen,false);
+  runtime.sessions.close=()=>{};
+  await runtime.close().catch(()=>{});
+  assert.equal(stops,0,'no Stop is requested from controls that are gone');
+  const latch=readStopLatch(path.join(dir,'emergency.stop'));
+  assert.ok(!latch?.unconfirmed,'no unconfirmed Stop is written by shutdown');
+});
