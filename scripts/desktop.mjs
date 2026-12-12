@@ -21,6 +21,9 @@ import {runPlan,loadPlan} from '../server/plan-runner.mjs';
 const EMPTY_INPUT={type:'object',properties:{},required:[],additionalProperties:false};
 // The bare help line is the first list an agent reads; build it from both
 // registries so no command (plan, report_*) is left out.
+export const sessionUnavailableMessage=(platform=process.platform)=>platform==='darwin'
+  ?'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar from Antigravity, or start it with "Start Computer Use.command" in the install folder, then discover apps and observe again. Do not bypass macOS privacy controls. Emergency Stop remains latched.'
+  :'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop, then discover apps and observe again. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security. Emergency Stop remains latched.';
 export const commandList=()=>[...LIFECYCLE.map(entry=>entry.command==='describe'?'describe [COMMAND...] | describe --all':entry.command),...TOOLS.map(tool=>tool.name.replace(/^computer_/,''))].join(' | ');
 const LIFECYCLE=[
   {command:'start',description:'Start or reconnect to this exact installed build. No arguments. Never clears emergency Stop or changes the installed permission policy.',inputSchema:EMPTY_INPUT},
@@ -188,7 +191,7 @@ export async function request(session,command,args={},timeout=100000,expectedPer
       }
       done(null,result);
     });
-    socket.on('error',()=>done(transportFailure(connected?'connection_lost':'session_unavailable',connected?'Desktop connection lost; input delivery may be unknown. Do not replay the action. Inspect status and observe again.':'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop, then discover apps and observe again. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security. Emergency Stop remains latched.')));
+    socket.on('error',()=>done(transportFailure(connected?'connection_lost':'session_unavailable',connected?'Desktop connection lost; input delivery may be unknown. Do not replay the action. Inspect status and observe again.':sessionUnavailableMessage())));
     socket.on('end',()=>{if(!settled)done(transportFailure('session_disconnected','Desktop session disconnected before acknowledging completion; inspect the app without replaying the action.'));});
     socket.on('close',()=>{if(!settled)done(transportFailure(connected?'connection_lost':'session_unavailable','Desktop connection closed before acknowledging completion; inspect status before continuing.'));});
   });
