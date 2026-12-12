@@ -532,11 +532,11 @@
     },
     {
       "path": "scripts/quick-install.mjs",
-      "sha256": "4ab57bde583561abe4806b75950649e77611ec6997075542d398355d1068afce"
+      "sha256": "3ef586fa6b0c79c471b666d406d800834c2b03e812b230cf938f21f99880c552"
     },
     {
       "path": "tests/quick-install.test.mjs",
-      "sha256": "05eaa4cc8a07b1c5b69ac3b384f08b05e5c3ddb29c0411878b03211a4dcbd65a"
+      "sha256": "ed20ce13fa3e51f16cda9d9887d368fc3f7ecf49bb6274440902bf8790e92205"
     },
     {
       "path": "install.ps1",
