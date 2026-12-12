@@ -86,3 +86,27 @@ test('the runtime turns checks on for macOS only',async()=>{
  const source=fs.readFileSync(new URL('../server/runtime.mjs',import.meta.url),'utf8');
  assert.match(source,/new Guardian\(env,\{healthIntervalMs:process\.platform==='darwin'\?10000:0\}\)/);
 });
+
+test('a reply to any request restarts the miss count, so misses must be consecutive',async t=>{
+ stderrQuiet(t);
+ // Silent to checks, but the process emits a line between them, as a live
+ // process does while it serves real requests.
+ const {guardian,children}=make({healthMisses:2},{answer:false});
+ await guardian.start();
+ const chatter=setInterval(()=>children[0].stdout.write(JSON.stringify({ev:'state',state:'idle'})+'\n'),15);
+ await sleep(300);clearInterval(chatter);
+ assert.deepEqual(children[0].signals,[],'lines from the process prove it is alive');
+ children[0].emit('close',0,null);
+});
+
+test('a request that becomes pending while a check waits is not counted as a miss',async t=>{
+ stderrQuiet(t);
+ const {guardian,children}=make({healthTimeoutMs:60,healthMisses:1},{answer:false});
+ await guardian.start();
+ // Let one check go out, then open a prompt the fake never answers.
+ await sleep(30);
+ const prompt=guardian.prompt({kind:'app'}).catch(()=>{});
+ await sleep(300);
+ assert.deepEqual(children[0].signals,[]);
+ children[0].emit('close',0,null);await prompt;
+});

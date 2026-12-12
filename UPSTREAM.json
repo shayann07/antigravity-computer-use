@@ -272,7 +272,7 @@
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "db7d265227e2a92ff86496c2296f08aa1079356b6f4543b5d29ecd8ecef0d78f"
+      "sha256": "045a5d31a0d96783c69bb1f2c100d99938db7adc0b1ee8126c415e6d72990aac"
     },
     {
       "path": "server/native/Guardian.cs",
