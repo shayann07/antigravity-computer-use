@@ -51,6 +51,77 @@ ACTUAL=$(shasum -a 256 "$ARCHIVE" | awk '{ print $1 }')
 echo "SHA-256 verified."
 
 tar -xzf "$ARCHIVE"
+
+# The install folder: --target if given, else the default.
+TARGET="$HOME/Library/Application Support/AntigravityComputerUse"
+previous=
+for option in "$@"; do
+  [ "$previous" = --target ] && TARGET=$option
+  previous=$option
+done
+[ -f "$TARGET/deployments.json" ] && UPGRADE=1 || UPGRADE=
+
+# A controller that halted (native controls exited, or Stop could not be
+# confirmed) refuses end, shutdown and stop, ignores SIGTERM and survives an
+# Antigravity restart, so the installer below would refuse forever. Clear it
+# here, but only a controller of this install that has already stopped: input
+# is halted, so stopping its processes cannot cut off a running action. Its
+# Stop and task records are moved aside, never deleted.
+controller_pid() {
+  pid=$(plutil -extract pid raw -o - "$TARGET/data/desktop-session.json" 2>/dev/null) || return 1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  # Only this install's controller: its command runs from $TARGET/releases/.
+  ps -o command= -p "$pid" 2>/dev/null | grep -Fq -- "$TARGET/releases/" || return 1
+  echo "$pid"
+}
+# Matched as plain text through the environment, so this pipeline never
+# matches itself and a path with spaces or regex characters still works.
+install_pids() { ps -axo pid=,command= | MATCH="$TARGET/releases/" awk 'index($0, ENVIRON["MATCH"]) { print $1 }'; }
+clear_halted_controller() {
+  [ -x "$TARGET/cu-node" ] && [ -f "$TARGET/cu.mjs" ] || return 0
+  rounds=0
+  while pid=$(controller_pid); do
+    rounds=$((rounds + 1))
+    [ "$rounds" -le 5 ] || fail "The desktop service at $TARGET keeps restarting. Nothing was installed."
+    # An idle controller shuts down normally.
+    "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null 2>&1 || true
+    sleep 1
+    kill -0 "$pid" 2>/dev/null || continue
+    status=$("$TARGET/cu-node" "$TARGET/cu.mjs" status 2>/dev/null || true)
+    if ! printf '%s' "$status" | grep -Eq '"state": *"stopped"|"code": *"(session_unresponsive|service_ownership_lost)"'; then
+      fail "A task is still running in $TARGET. Let it finish (or press Stop on the control bar), then run this installer again. Nothing was installed."
+    fi
+    echo "The desktop service in $TARGET has stopped and no longer answers end or shutdown; closing it."
+    pids=$(install_pids)
+    # shellcheck disable=SC2086
+    [ -z "$pids" ] || kill -TERM $pids 2>/dev/null || true
+    # Wait only for these processes: Antigravity may already have started a
+    # new controller, which the next round of this loop handles.
+    alive() { for p in $pids; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+    waited=0
+    while alive && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
+    # shellcheck disable=SC2086
+    alive && kill -KILL $pids 2>/dev/null || true
+    waited=0
+    while alive && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
+    alive && fail "Could not close the desktop service in $TARGET. Nothing was installed."
+    stamp=$(date +%Y%m%d-%H%M%S)
+    for name in emergency.stop emergency.stop.unconfirmed emergency.stop.context.json task-state.json; do
+      [ -e "$TARGET/data/$name" ] && mv -f "$TARGET/data/$name" "$TARGET/data/$name.halted-$stamp"
+    done
+    owner="$HOME/.gemini/computer-use-control/desktop-task-lease/task-owner.json"
+    if [ -f "$owner" ] && [ "$(plutil -extract directory raw -o - "$owner" 2>/dev/null)" = "$TARGET/data" ] \
+      && ! kill -0 "$(plutil -extract pid raw -o - "$owner" 2>/dev/null || echo 0)" 2>/dev/null; then
+      mv -f "$owner" "$owner.halted-$stamp"
+    fi
+    echo "Closed. Its Stop and task records were kept as *.halted-$stamp in $TARGET/data."
+    # Antigravity may restart the old controller; the loop shuts that one down.
+    sleep 2
+  done
+}
+clear_halted_controller
+
 for option in "$@"; do
   case "$option" in
     --also-codex|--also-claude-code|--skill-root)
@@ -60,9 +131,16 @@ done
 ./macos-bundle/install.command "$@"
 
 echo
-echo "Opening the permission setup. Grant Accessibility and Screen Recording when macOS asks;"
-echo "only you can approve these. The setup files stay in $STAGE/macos-bundle."
-./macos-bundle/Setup.Mac.Permissions.command
+if [ -n "$UPGRADE" ]; then
+  # The helper keeps its signing identity across releases, so macOS keeps the
+  # grants already given. Opening the setup on every update only asks again.
+  echo "Updated in place; the Mac permissions you already granted still apply."
+  echo "If Computer Use reports mac_permissions_required, run $STAGE/macos-bundle/Setup.Mac.Permissions.command"
+else
+  echo "Opening the permission setup. Grant Accessibility and Screen Recording when macOS asks;"
+  echo "only you can approve these. The setup files stay in $STAGE/macos-bundle."
+  ./macos-bundle/Setup.Mac.Permissions.command
+fi
 echo "In Antigravity, type /computer-use and describe your task."
 for option in "$@"; do
   if [ "$option" = --also-codex ]; then echo 'In Codex, invoke $antigravity-computer-use.'; fi

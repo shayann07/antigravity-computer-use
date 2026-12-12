@@ -38,3 +38,22 @@ test('each install.sh run stages in its own private folder (#140)',{skip:spawnSy
   assert.notEqual(first,second);assert.ok(fs.existsSync(first)&&fs.existsSync(second),'the first stage survives a second run');
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('install.sh closes only a stopped controller of its own install before installing',()=>{
+ const sh=read('install.sh');
+ const rescue=sh.indexOf('clear_halted_controller\n'),run=sh.indexOf('./macos-bundle/install.command');
+ assert.ok(sh.indexOf('SHA-256 check failed')<rescue&&rescue>0&&rescue<run,'verify, then clear a halted controller, then install');
+ const body=sh.slice(sh.indexOf('clear_halted_controller() {'),rescue);
+ // Only a controller that already stopped is closed; a running task is refused.
+ assert.ok(body.indexOf('"state": *"stopped"')>0&&body.indexOf('"state": *"stopped"')<body.indexOf('kill -TERM'));
+ assert.match(body,/A task is still running/);
+ // Records are moved aside, never deleted, and only this install's processes are matched.
+ assert.doesNotMatch(body,/\brm\b/);assert.match(body,/mv -f "\$TARGET\/data\/\$name"/);
+ assert.match(sh,/ENVIRON\["MATCH"\]/);assert.match(sh,/MATCH="\$TARGET\/releases\/"/);
+ assert.doesNotMatch(sh,/pkill|killall/);
+});
+test('install.sh opens the Mac permission setup only on a fresh install',()=>{
+ const sh=read('install.sh');
+ const setup=sh.indexOf('./macos-bundle/Setup.Mac.Permissions.command'),branch=sh.lastIndexOf('if [ -n "$UPGRADE" ]',setup);
+ assert.ok(branch>0&&sh.indexOf('else',branch)<setup,'the setup runs only in the fresh-install branch');
+});
