@@ -166,6 +166,20 @@ test('service shutdown removes its process signal handlers',async()=>{
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('SIGTERM ends the service even when shutdown cannot confirm Stop',async()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-signal-failed-close-'));
+ const runtime={status:()=>({state:'stopped',task_open:true}),async close(){throw Object.assign(Error('Native Stop is unconfirmed.'),{code:'guardian_stop_unconfirmed'});}};
+ let exited=null;const write=process.stderr.write;
+ try{
+  const service=await serveDesktop({directory:dir,runtime,signalExit:code=>{exited=code;}});
+  const handler=process.listeners('SIGTERM').at(-1);process.stderr.write=()=>true;
+  try{handler('SIGTERM');for(let i=0;i<100&&exited===null;i++)await new Promise(r=>setTimeout(r,10));}finally{process.stderr.write=write;}
+  assert.equal(exited,1,'a failed shutdown must still exit after a signal');
+  assert.equal(service.server.listening,false);
+  assert(!process.listeners('SIGTERM').includes(handler),'closing the listener removes its signal handlers');
+ }finally{process.stderr.write=write;fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('passive idle cleanup never resumes or clears a human Pause or Stop',async()=>{
  for(const state of ['paused','stopped']){
   const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-idle-stop-'));let finishes=0;
