@@ -100,3 +100,26 @@ test('after a human Stop another caller can start a fresh task without a control
   await request(b,'end');
  }finally{await service.shutdown();fs.rmSync(dir,{recursive:true,force:true});}
 });
+// Fresh Mac install: ready failed with storage_permissions_failed before any
+// task opened. Its used token stayed the owner, so every later ready waited
+// 45 s for "another agent's task" and returned task_owned until a restart.
+test('a ready that fails before opening a task does not leave its token owning the controller',async()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'task-owner-failed-ready-'));let open=false,fail=true;
+ const runtime={status:()=>({state:'idle',task_open:open,build_id:BUILD_ID,build_version:VERSION,permission_mode:'standalone'}),async ready(){if(fail)throw Object.assign(Error('Private storage contains a link.'),{code:'storage_permissions_failed'});open=true;return {ready:true};},async finish(){open=false;return {ended:true};},async stop(){return {stopped:true};},async close(){}};
+ const service=await serveDesktop({directory:dir,runtime,requireTaskOwnership:true});
+ try{
+  const saved=JSON.parse(fs.readFileSync(service.file)),a={...saved},b={...saved};
+  const failed=await request(a,'ready');assert.equal(failed.ok,false);assert.equal(failed.error.code,'storage_permissions_failed');
+  const status=await request(b,'status');assert.notEqual(status.owner,'other','a failed ready must not look like another agent\'s task');
+  fail=false;const started=Date.now();const next=await request(b,'ready');
+  assert.equal(next.ready,true);assert(Date.now()-started<5000,'the next ready must not wait for a turn');
+  assert.equal((await request(b,'end')).ended,true);
+ }finally{await service.shutdown();fs.rmSync(dir,{recursive:true,force:true});}
+});
+// A successful ready keeps its token: the open task stays owned.
+test('settleReady keeps an owner whose task is open',()=>{
+ const owner=new TaskOwnership();const token=owner.claim({state:'idle',task_open:false});owner.authorize('computer_ready',token,{state:'idle',task_open:false});
+ owner.settleReady({state:'idle',task_open:true});assert.equal(owner.relation(token,{state:'idle',task_open:true}),'self');
+ owner.settleReady({state:'idle',task_open:false,approved_apps:['x']});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'self');
+ owner.settleReady({state:'idle',task_open:false});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'none');
+});

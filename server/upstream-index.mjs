@@ -5,7 +5,7 @@
 // under computer_* tool names, entirely separate from Claude Code's built-in
 // `computer-use` server, which it neither wraps nor replaces.
 
-import { createInterface } from 'node:readline';
+import { lfLines } from './lf-lines.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2218,7 +2218,7 @@ async function handleMessage(msg) {
   if (id !== undefined && id !== null) replyError(id, -32601, `Unknown method: ${method}`);
 }
 
-const rl = createInterface({ input: process.stdin });
+const rl = lfLines(process.stdin);
 rl.on('line', (line) => {
   const t = line.trim();
   if (!t) return;

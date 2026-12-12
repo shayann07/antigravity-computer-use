@@ -4,7 +4,7 @@
 // milliseconds instead of re-walking from the desktop root every action.
 
 import { spawn } from 'node:child_process';
-import { createInterface } from 'node:readline';
+import { lfLines } from './lf-lines.mjs';
 import { ensureHost } from './build.mjs';
 import {verifyNativeContract} from './platform.mjs';
 
@@ -85,7 +85,7 @@ export class Driver {
         this.workerFailed(proc,err);
         if (!settled) { settled = true; reject(err); }
       };
-      createInterface({ input: proc.stdout }).on('line', line => { if (this.proc === proc) this._onLine(line); });
+      lfLines(proc.stdout).on('line', line => { if (this.proc === proc) this._onLine(line); });
       proc.stdin.on('error', err => this.onLog('host stdin: ' + err.message));
       proc.stderr.on('data', d => {
         this.stderr.push(d.toString());
