@@ -52,8 +52,10 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.match(sh,/ENVIRON\["MATCH"\]/);assert.match(sh,/MATCH="\$TARGET\/releases\/"/);
  assert.doesNotMatch(sh,/pkill|killall/);
 });
-test('install.sh opens the Mac permission setup only on a fresh install',()=>{
+test('install.sh skips the Mac permission setup only when the helper signing requirement is unchanged',()=>{
  const sh=read('install.sh');
- const setup=sh.indexOf('./macos-bundle/Setup.Mac.Permissions.command'),branch=sh.lastIndexOf('if [ -n "$UPGRADE" ]',setup);
- assert.ok(branch>0&&sh.indexOf('else',branch)<setup,'the setup runs only in the fresh-install branch');
+ const setup=sh.indexOf('./macos-bundle/Setup.Mac.Permissions.command'),branch=sh.lastIndexOf('if [ -n "$SAME_SIGNER" ]',setup);
+ assert.ok(branch>0&&sh.indexOf('else',branch)<setup,'the setup runs unless the signer matched');
+ assert.match(sh,/codesign -d -r-/);assert.match(sh,/"\$previous_requirement" = "\$\(designated \.\/macos-bundle\/bin\/AxonHost\.app\)"/);
+ assert.doesNotMatch(sh,/UPGRADE/);
 });

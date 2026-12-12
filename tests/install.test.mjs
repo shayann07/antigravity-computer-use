@@ -349,7 +349,7 @@ test('install and rollback refusals name the commands that free the folder',asyn
   assert(hint.includes(`"${node}" "${path.join(dir,'cu.mjs')}" end`));
   if(process.platform==='win32')assert(hint.includes(' shutdown (or quit Antigravity)'));
   // macOS: quitting Antigravity leaves the controller running, so the hint must not offer it.
-  const mac=serviceStopHint(dir,'darwin');
+  fs.writeFileSync(path.join(dir,'cu-node'),'');const mac=serviceStopHint(dir,'darwin');
   assert.doesNotMatch(mac,/quit Antigravity/);assert.match(mac,/install\.sh/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

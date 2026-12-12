@@ -59,7 +59,16 @@ for option in "$@"; do
   [ "$previous" = --target ] && TARGET=$option
   previous=$option
 done
-[ -f "$TARGET/deployments.json" ] && UPGRADE=1 || UPGRADE=
+# macOS keeps Accessibility and Screen Recording grants for a helper whose
+# designated requirement is unchanged. Compare the helper this install used
+# with the new one; any difference, or no previous helper, opens the setup.
+designated() { codesign -d -r- "$1" 2>&1 | grep '^designated =>' || true; }
+PREVIOUS_RELEASE=$(plutil -extract global.release raw -o - "$TARGET/deployments.json" 2>/dev/null || true)
+SAME_SIGNER=
+if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE/bin/AxonHost.app" ]; then
+  previous_requirement=$(designated "$PREVIOUS_RELEASE/bin/AxonHost.app")
+  [ -n "$previous_requirement" ] && [ "$previous_requirement" = "$(designated ./macos-bundle/bin/AxonHost.app)" ] && SAME_SIGNER=1
+fi
 
 # A controller that halted (native controls exited, or Stop could not be
 # confirmed) refuses end, shutdown and stop, ignores SIGTERM and survives an
@@ -78,6 +87,7 @@ controller_pid() {
 # Matched as plain text through the environment, so this pipeline never
 # matches itself and a path with spaces or regex characters still works.
 install_pids() { ps -axo pid=,command= | MATCH="$TARGET/releases/" awk 'index($0, ENVIRON["MATCH"]) { print $1 }'; }
+install_pids_matching() { ps -axo pid=,command= | MATCH="$TARGET/releases/" WANT="$1" awk 'index($0, ENVIRON["MATCH"]) && index($0, ENVIRON["WANT"]) { print $1 }'; }
 clear_halted_controller() {
   [ -x "$TARGET/cu-node" ] && [ -f "$TARGET/cu.mjs" ] || return 0
   rounds=0
@@ -91,6 +101,17 @@ clear_halted_controller() {
     status=$("$TARGET/cu-node" "$TARGET/cu.mjs" status 2>/dev/null || true)
     if ! printf '%s' "$status" | grep -Eq '"state": *"stopped"|"code": *"(session_unresponsive|service_ownership_lost)"'; then
       fail "A task is still running in $TARGET. Let it finish (or press Stop on the control bar), then run this installer again. Nothing was installed."
+    fi
+    # Live native controls can still confirm an End: that is the owner's job.
+    if install_pids_matching 'AxonHost --guardian' | grep -q .; then
+      fail "The native controls in $TARGET are still running. Run \"$TARGET/cu-node\" \"$TARGET/cu.mjs\" end with the task's token, then shutdown, and run this installer again. Nothing was installed."
+    fi
+    # Only a task that never sent input is closed here; after input, whether a
+    # key or button is still held is unknown, so its records stay as they are.
+    task="$TARGET/data/task-state.json"
+    if [ -f "$task" ] && [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || echo unknown)" != false ] \
+      && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
+      fail "The stopped task in $TARGET had sent input, so its cleanup must be inspected first. Run \"$TARGET/cu-node\" \"$TARGET/cu.mjs\" diagnostics. Nothing was installed or moved."
     fi
     echo "The desktop service in $TARGET has stopped and no longer answers end or shutdown; closing it."
     pids=$(install_pids)
@@ -131,10 +152,10 @@ done
 ./macos-bundle/install.command "$@"
 
 echo
-if [ -n "$UPGRADE" ]; then
-  # The helper keeps its signing identity across releases, so macOS keeps the
-  # grants already given. Opening the setup on every update only asks again.
-  echo "Updated in place; the Mac permissions you already granted still apply."
+if [ -n "$SAME_SIGNER" ]; then
+  # Same designated requirement as the helper already granted: macOS keeps
+  # the grants, and opening the setup on every update only asked again.
+  echo "Updated in place; the helper is signed as before, so the Mac permissions you granted still apply."
   echo "If Computer Use reports mac_permissions_required, run $STAGE/macos-bundle/Setup.Mac.Permissions.command"
 else
   echo "Opening the permission setup. Grant Accessibility and Screen Recording when macOS asks;"
