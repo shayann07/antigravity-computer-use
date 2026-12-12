@@ -6,10 +6,12 @@
 # installs the global /computer-use skill with background startup, then opens
 # the permission setup, where you grant Accessibility and Screen Recording.
 #
-#   curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh
+#   curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh
 #
-# Options after `sh -s --` go to install.command, for example:
-#   curl -fsSL .../install.sh | sh -s -- --permission-mode host-managed
+# Download first, then run: with `curl ... | sh` a failed download (a 404) runs
+# an empty script and still exits 0, so nothing looks wrong.
+# Options after `sh install.sh` go to install.command, for example:
+#   sh install.sh --permission-mode host-managed
 set -eu
 
 VERSION=2.0.3
