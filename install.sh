@@ -61,9 +61,10 @@ POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"
 if pointed=$(plutil -extract target raw -o - "$POINTER" 2>/dev/null) && [ -n "$pointed" ]; then
   case "$pointed" in /*) TARGET=$pointed ;; esac
 fi
-previous=
+# The first --target wins, as in install.mjs.
+previous=; chosen=
 for option in "$@"; do
-  [ "$previous" = --target ] && TARGET=$option
+  [ "$previous" = --target ] && [ -z "$chosen" ] && TARGET=$option && chosen=1
   previous=$option
 done
 # macOS keeps Accessibility and Screen Recording grants for a helper whose
@@ -95,6 +96,18 @@ controller_pid() {
 # matches itself and a path with spaces or regex characters still works.
 install_pids() { ps -axo pid=,command= | MATCH="$TARGET/releases/" awk 'index($0, ENVIRON["MATCH"]) { print $1 }'; }
 install_pids_matching() { ps -axo pid=,command= | MATCH="$TARGET/releases/" WANT="$1" awk 'index($0, ENVIRON["MATCH"]) && index($0, ENVIRON["WANT"]) { print $1 }'; }
+# Runs a controller call with a time limit: a hung controller would otherwise
+# hold each call for its 100 s request timeout (seen: 213 s, then a wrong answer).
+bounded() {
+  limit=$1; shift
+  "$@" 2>/dev/null &
+  call=$!
+  ( sleep "$limit"; kill "$call" 2>/dev/null ) >/dev/null 2>&1 &
+  timer=$!
+  code=0; wait "$call" 2>/dev/null || code=$?
+  kill "$timer" 2>/dev/null || true
+  return "$code"
+}
 clear_halted_controller() {
   [ -x "$TARGET/cu-node" ] && [ -f "$TARGET/cu.mjs" ] || return 0
   rounds=0
@@ -102,30 +115,42 @@ clear_halted_controller() {
     rounds=$((rounds + 1))
     [ "$rounds" -le 5 ] || fail "The desktop service at $TARGET keeps restarting. Nothing was installed."
     # An idle controller shuts down normally.
-    "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null 2>&1 || true
+    bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null || true
     sleep 1
     kill -0 "$pid" 2>/dev/null || continue
-    status=$("$TARGET/cu-node" "$TARGET/cu.mjs" status 2>/dev/null || true)
-    if ! printf '%s' "$status" | grep -Eq '"state": *"stopped"|"code": *"(session_unresponsive|service_ownership_lost)"'; then
+    # An update that is applying owns this folder; never close it midway.
+    if install_pids_matching 'scripts/update.mjs' | grep -q .; then
+      fail "An update of $TARGET is running. Wait for it to finish, then run this installer again. Nothing was installed."
+    fi
+    status=$(bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" status || true)
+    run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
+    if printf '%s' "$status" | grep -Eq '"state": *"stopped"'; then
+      # A stopped task is the owner's to end, through the controller's own
+      # End: a recovered task takes end without a token, and a new ready ends
+      # one the human stopped. Neither needs the old agent's token.
+      how="has stopped"; why="has stopped and no longer answers end or shutdown"
+      next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If ready refuses, restart the Mac, then run $run end and this installer again."
+    elif ! printf '%s' "$status" | grep -Eq '"ok": *true'; then
+      # No answer within the limit: the controller is hung. Restarting ends it;
+      # the next controller then takes end without a token.
+      how="does not answer"; why="does not answer and holds no task that sent input"
+      next="Restart the Mac, then run $run end and this installer again."
+    else
       fail "A task is still running in $TARGET. Let it finish (or press Stop on the control bar), then run this installer again. Nothing was installed."
     fi
-    # A stopped task is the owner's to end, through the controller's own End:
-    # a recovered task takes end without a token, and a new ready ends one the
-    # human stopped. Neither needs the old agent's token.
-    run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
-    next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If the controller does not answer at all, restart the Mac first."
-    # Live native controls can still confirm an End: that is the owner's job.
-    if install_pids_matching 'AxonHost --guardian' | grep -q .; then
-      fail "A stopped task in $TARGET still holds the native controls. $next Nothing was installed."
+    # With a task open, live native controls can still confirm its End: that
+    # is the owner's job. With none open, idle controls hold nothing.
+    task="$TARGET/data/task-state.json"
+    open=$(plutil -extract open raw -o - "$task" 2>/dev/null || { [ -f "$task" ] && echo unknown || echo false; })
+    if [ "$open" != false ] && install_pids_matching 'AxonHost --guardian' | grep -q .; then
+      fail "The desktop service in $TARGET $how and its native controls are still running. $next Nothing was installed."
     fi
     # Only a task that never sent input is closed here; after input, whether a
     # key or button is still held is unknown, so its records stay as they are.
-    task="$TARGET/data/task-state.json"
-    if [ -f "$task" ] && [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || echo unknown)" != false ] \
-      && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
-      fail "The stopped task in $TARGET had sent input, so this installer leaves it to the controller. $next Nothing was installed or moved."
+    if [ "$open" != false ] && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
+      fail "The desktop service in $TARGET $how, and its task had sent input, so this installer leaves it to the controller. $next Nothing was installed or moved."
     fi
-    echo "The desktop service in $TARGET has stopped and no longer answers end or shutdown; closing it."
+    echo "The desktop service in $TARGET $why; closing it."
     pids=$(install_pids)
     # shellcheck disable=SC2086
     [ -z "$pids" ] || kill -TERM $pids 2>/dev/null || true

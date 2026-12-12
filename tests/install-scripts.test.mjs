@@ -53,26 +53,44 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.doesNotMatch(sh,/pkill|killall/);
  // Each refusal names a step a person can take without the old task's token.
  assert.match(body,/next="Run \$run end\. If it answers task_owned \(even though it says to wait for the owner\), run \$run ready, then \$run end --task/);
- assert.match(body,/still holds the native controls\. \$next/);
- assert.match(body,/had sent input, so this installer leaves it to the controller\. \$next/);
+ assert.match(body,/\$how and its native controls are still running\. \$next/);
+ assert.match(body,/its task had sent input, so this installer leaves it to the controller\. \$next/);
+ // A hung controller cannot run end: the step is a restart, then end.
+ assert.match(body,/how="does not answer"; why="[^"]+"\n\s*next="Restart the Mac, then run \$run end and this installer again\."/);
+ // An applying update is never closed midway.
+ // Idle native controls do not block closing a controller with no task open.
+ assert.match(body,/if \[ "\$open" != false \] && install_pids_matching 'AxonHost --guardian'/);
+ assert.ok(body.indexOf("scripts/update.mjs")>0&&body.indexOf("scripts/update.mjs")<body.indexOf('kill -TERM'));
  assert.doesNotMatch(body,/with the task's token|diagnostics/);
 });
 test('install.sh picks the install folder as install.mjs does: --target, then the skill pointer, then the default',()=>{
  const sh=read('install.sh'),mjs=read('scripts/install.mjs');
  assert.match(mjs,/\.gemini\/config\/skills\/computer-use\/deployment\.json'\);\s*if\(fs\.existsSync\(pointer\)\)target=/,'install.mjs reads the pointer when no --target is given');
- const pointer=sh.indexOf('POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"'),option=sh.indexOf('[ "$previous" = --target ] && TARGET=$option'),rescue=sh.indexOf('clear_halted_controller\n');
+ const pointer=sh.indexOf('POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"'),option=sh.indexOf('[ "$previous" = --target ] && [ -z "$chosen" ] && TARGET=$option'),rescue=sh.indexOf('clear_halted_controller\n');
  assert.ok(pointer>0&&pointer<option&&option<rescue,'pointer first, --target overrides it, both before the rescue');
  assert.match(sh,/plutil -extract target raw -o - "\$POINTER"/);
 });
-test('install.sh status matching accepts the compact JSON every 2.0.x controller prints',()=>{
+test('install.sh tells a stopped, a hung and a working controller apart from what status prints',()=>{
  const sh=read('install.sh');
- const pattern=sh.match(/grep -Eq '([^']+)'/)[1];
- const re=new RegExp(pattern);
+ const stopped=new RegExp(sh.match(/printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
+ const answered=new RegExp(sh.match(/elif ! printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
  // cu.mjs prints JSON.stringify(value) without spaces in 2.0.0 through 2.0.3.
- assert.ok(re.test(JSON.stringify({ok:true,state:'stopped',task_open:true})));
- assert.ok(re.test(JSON.stringify({ok:false,error:{code:'session_unresponsive'}})));
- assert.ok(re.test(JSON.stringify({ok:false,error:{code:'service_ownership_lost'}})));
- assert.ok(!re.test(JSON.stringify({ok:true,state:'idle',task_open:true})));
+ const kind=out=>stopped.test(out)?'stopped':!answered.test(out)?'hung':'running';
+ assert.equal(kind(JSON.stringify({ok:true,state:'stopped',task_open:true})),'stopped');
+ assert.equal(kind(''),'hung','no answer within the limit');
+ assert.equal(kind(JSON.stringify({ok:false,error:{code:'request_timeout'}})),'hung');
+ assert.equal(kind(JSON.stringify({ok:true,state:'idle',task_open:true})),'running');
+});
+test('install.sh bounds each controller call, so a hung controller cannot hold it for minutes',{skip:process.platform==='win32'},()=>{
+ const sh=read('install.sh');
+ const fn=sh.slice(sh.indexOf('bounded() {'),sh.indexOf('clear_halted_controller() {'));
+ assert.match(sh,/bounded 15 "\$TARGET\/cu-node" "\$TARGET\/cu.mjs" shutdown/);
+ assert.match(sh,/status=\$\(bounded 15 "\$TARGET\/cu-node" "\$TARGET\/cu.mjs" status/);
+ const started=Date.now();
+ const slow=spawnSync('/bin/sh',['-c','set -eu\n'+fn+'out=$(bounded 1 sleep 30 || echo stopped); echo "$out"'],{encoding:'utf8',timeout:20000});
+ assert.equal(slow.stdout.trim(),'stopped');assert.ok(Date.now()-started<10000,'the limit ended the call');
+ const fast=spawnSync('/bin/sh',['-c','set -eu\n'+fn+'bounded 5 echo answered'],{encoding:'utf8',timeout:20000});
+ assert.equal(fast.stdout.trim(),'answered');assert.equal(fast.status,0);
 });
 test('install.sh skips the Mac permission setup only when the helper signing requirement is unchanged',()=>{
  const sh=read('install.sh');
