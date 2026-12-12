@@ -287,7 +287,8 @@ export class Runtime {
       // the check below reported stop_persistence_failed and end, shutdown and
       // the updater then refused forever. Record it as a confirmed Stop, which
       // the next ready clears.
-      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&!this.taskOpen&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
+      // A task opened by ready that has sent no input is the same: nothing to release.
+      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&(!this.taskOpen||this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true)&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
       if(s==='stopped'&&this.latchFile){try{const latch=readStopLatch(this.latchFile);if(!latch||latch.value!=='stopped'&&!latch.unconfirmed)throw Error('invalid latch');if(latch.unconfirmed&&!persistenceFailure(reason))this.lastControlReason='guardian_stop_unconfirmed';}catch{this.lastControlReason='stop_persistence_failed';this.diagnosticError='stop_persistence_failed';}}
       if(reason==='guardian_unresponsive'&&!persistenceFailure(this.lastControlReason))this.lastControlReason='guardian_stop_unconfirmed';
       if(reason==='guardian_exited'&&this.privateDataStorage===true)new Incidents(dataDir()).recordSerialized('computer_guardian',{state:s,error:{code:'guardian_exited'},guardian_exit:this.guardian.lastExit}).catch(()=>{this.diagnosticError='private_diagnostic_storage_unavailable';});

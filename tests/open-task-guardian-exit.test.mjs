@@ -65,3 +65,15 @@ test('an unconfirmed Stop from controls that then exited is settled by end of an
   assert.equal(result.ended,true,result.message);
   assert.equal(runtime.taskOpen,false);
 });
+test('controls exiting after ready (task open, idle, no input) leave a Stop that end and ready clear',async()=>{
+  const {runtime,guardian,dir}=make();
+  runtime.taskOpen=true;fs.writeFileSync(path.join(dir,'task-state.json'),JSON.stringify({schema:1,open:true,guard:`guard-${process.pid}-test.state`,children:[],dispatched:false,watchdogs_complete:true}));
+  runtime.state='idle';runtime.token='t';
+  guardian.emit('state','stopped','guardian_exited');
+  assert.notEqual(runtime.lastControlReason,'stop_persistence_failed');
+  const result=await runtime.finish();
+  assert.equal(result.ended,true);
+  assert.equal(runtime.taskOpen,false);
+  assert.equal(await runtime.clearStop(),null);
+  assert.equal(runtime.state,'idle');
+});
