@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "29bd974993c632a22dda94d9b65a548cff7b776f8820208785e18fc574fb42bf"
+      "sha256": "7d34c1074d2f653695e453ac2597a106756171071f7f3c35cb4f53f2907401d6"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -324,7 +324,7 @@
     },
     {
       "path": "tests/desktop-service.test.mjs",
-      "sha256": "7bbf1c4b6f6745051427ed5b43d7abdae791214a9e7ce288c2c970e230f0a358"
+      "sha256": "49d452463b44c9a8598f18d422e306ba250e8a4ec0ab970c31817ab33a342fff"
     },
     {
       "path": "tests/installed-direct-smoke.mjs",
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "7e5f182a7fc534dc118cfb23fdd3b8d6eff1fdc14c635e202f6312f34011f395"
+      "sha256": "4be75e25b6db9cd68f7c592a61d11c59a08088398ea435e84dc2d0126fe2c2ea"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "7e4c32176b5e589d7f8436791666152d959bd20d2878c17ed2967d798fb54037"
+      "sha256": "4a75b86309f75713ae869a7c88c2342ef03afa2f80b333c3087c05d4a041d34f"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
