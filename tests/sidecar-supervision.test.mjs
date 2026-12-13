@@ -3,6 +3,8 @@ import {testDirectory} from './paths.mjs';
 import {superviseSidecar,sidecarWaitReason,sidecarEnabled,releaseSuperseded,waitForSidecarController} from '../scripts/sidecar-supervision.mjs';
 import {holdIdleController} from '../scripts/controller-hold.mjs';
 import {SIDECAR_ID} from '../scripts/sidecar.mjs';
+import * as SUPERVISION from '../scripts/sidecar-supervision.mjs';
+import {acquireServiceLease} from '../server/service-lease.mjs';
 
 const root=name=>{const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),name+'-'));fs.mkdirSync(path.join(dir,'data'));return dir;};
 const session=(dir,pid=424242)=>fs.writeFileSync(path.join(dir,'data','desktop-session.json'),JSON.stringify({pid,pipe:'x',secret:'s'}));
@@ -71,6 +73,19 @@ test('start and ready count on the sidecar only when the App has it registered a
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
+test('ready waits only for a sidecar that ran here, briefly, and never during an update switch',()=>{
+ const dir=root('sidecar-wait-ms');try{
+  const {markSupervisor,sidecarWaitMs}=SUPERVISION;
+  assert.equal(sidecarWaitMs(dir,{alive:()=>true}),0,'Antigravity never ran the sidecar here (another host, or App closed since install)');
+  markSupervisor(dir,{pid:777777});
+  assert.equal(sidecarWaitMs(dir,{alive:()=>true}),10000,'a live supervisor serves within seconds');
+  assert.equal(sidecarWaitMs(dir,{alive:()=>false}),5000,'the App restarts an exited sidecar within about two seconds');
+  fs.writeFileSync(path.join(dir,'update-switching.json'),'{}');
+  assert.equal(sidecarWaitMs(dir,{alive:()=>true}),0,'the updater start has a 20 s limit and the sidecar holds off during the switch');
+  assert.ok(Math.max(10000,5000)<20000,'every wait stays inside the updater start limit');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('ready waits for the sidecar controller and gives up after its limit',async()=>{
  let calls=0,clock=0;
  assert.deepEqual(await waitForSidecarController({found:async()=>++calls>=3?{ok:1}:null,sleep:async ms=>{clock+=ms;},now:()=>clock}),{ok:1});
@@ -81,10 +96,12 @@ test('ready waits for the sidecar controller and gives up after its limit',async
 
 test('the launcher routes serve through the supervisor and makes start and ready wait for the sidecar',()=>{
  const source=fs.readFileSync(new URL('../scripts/desktop.mjs',import.meta.url),'utf8');
- const serve=source.indexOf("if(command==='serve'){"),existing=source.indexOf('let existing,saved;'),spawnAt=source.indexOf("'--serve'],{detached:true");
- assert.ok(serve>0&&serve<existing,'serve is decided before the reconnect path, which used to make it exit');
- assert.match(source.slice(serve,existing),/superviseSidecar\(/);
- const wait=source.indexOf('if(sidecarEnabled(policy)){');assert.ok(wait>0&&wait<spawnAt,'start and ready wait for the sidecar before starting a controller here');
+ const serve=source.indexOf("if(command==='serve'&&policy.idle_policy==='release'){"),existing=source.indexOf('let existing,saved;'),spawnAt=source.indexOf("'--serve'],{detached:true");
+ assert.ok(serve>0&&serve<existing,'the sidecar serve is decided before the reconnect path, which used to make it exit');
+ assert.match(source.slice(serve,existing),/markSupervisor\(/);assert.match(source.slice(serve,existing),/superviseSidecar\(/);
+ assert.ok(source.indexOf("if(command==='serve'){",existing)>existing,'a manual serve without the sidecar keeps its old behaviour');
+ const wait=source.indexOf('if(sidecarWait>0){');assert.ok(wait>0&&wait<spawnAt,'start and ready wait for the sidecar before starting a controller here');
+ assert.match(source,/sidecarEnabled\(policy\)\?sidecarWaitMs\(/);
 });
 
 test('an installer shuts down an idle controller and holds its lease; a task or unknown state is left alone',async()=>{
@@ -104,6 +121,8 @@ test('an installer shuts down an idle controller and holds its lease; a task or 
   const held=await holdIdleController(dir,{command:name=>{commands.push(name);if(name==='status')return {ok:true,state:'idle',task_open:false,approved_apps:[]};running=false;return {ok:true};},alive:()=>running,sleep:noSleep,
    acquireLease:async()=>{if(tries++===0){running=true;throw Object.assign(Error('owned'),{code:'service_already_running'});}return lease;}});
   assert.equal(held,lease);assert.deepEqual(commands,['status','shutdown','status','shutdown']);
+  commands.length=0;
+  assert.equal(await holdIdleController(dir,{command:name=>{commands.push(name);return null;},alive:()=>false,sleep:noSleep,acquireLease:async()=>{throw Object.assign(Error('storage'),{code:'insecure_storage_ancestor'});}}),null,'any other lease failure falls back to the plain install');
   assert.equal(await holdIdleController(path.join(dir,'missing'),{command:()=>{throw Error('not called');},acquireLease:async()=>{throw Error('not called');}}),null,'a fresh install has nothing to hold');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -125,4 +144,19 @@ test('an unreachable controller tells the agent to run ready again when the side
  assert.equal(withSidecar.recovery.actor,'agent');assert.equal(withSidecar.recovery.command,'ready');
  const manual=withRecovery(failureReply(lost(),{sidecar:()=>false}));
  assert.equal(manual.next_action,'human_restart_controller');assert.equal(manual.recovery.actor,'human');
+});
+
+// The lease codes the supervisor waits on come from the real ownership helper.
+test('a real second controller lease makes the sidecar wait, then it serves once the first is released',async t=>{
+ const dir=root('sidecar-real-lease');let first;
+ try{
+  try{first=await acquireServiceLease(path.join(dir,'data'));}
+  catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){t.skip('native private storage qualification refused: '+error.code);return;}throw error;}
+  const waits=[];let second;
+  const result=await superviseSidecar({installRoot:dir,releaseRoot:dir,probe:async()=>null,alive:()=>false,intervalMs:50,onWait:r=>waits.push(r),
+   sleep:async ms=>{if(first){await first.release();first=null;}await new Promise(resolve=>setTimeout(resolve,ms));},
+   serve:async()=>{second=await acquireServiceLease(path.join(dir,'data'));return {served:true};}});
+  assert.deepEqual(result,{served:true});assert.deepEqual(waits,['controller_lease_held'],'the real refusal is a reason to wait');
+  await second.release();
+ }finally{await first?.release();fs.rmSync(dir,{recursive:true,force:true});}
 });

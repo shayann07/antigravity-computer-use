@@ -18,7 +18,7 @@ import {desktopCommand} from './install.mjs';
 import {recoveryAdvice,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
 import {withRecovery} from '../server/recovery-guide.mjs';
 import {runPlan,loadPlan} from '../server/plan-runner.mjs';
-import {superviseSidecar,sidecarEnabled,waitForSidecarController} from './sidecar-supervision.mjs';
+import {superviseSidecar,sidecarEnabled,waitForSidecarController,markSupervisor,sidecarWaitMs} from './sidecar-supervision.mjs';
 const EMPTY_INPUT={type:'object',properties:{},required:[],additionalProperties:false};
 // The bare help line is the first list an agent reads; build it from both
 // registries so no command (plan, report_*) is left out.
@@ -283,12 +283,13 @@ export async function main(){
     // ACLs across that tree races its atomic diagnostic journal publication.
     // Verify the private root when reconnecting; the service owns initialization.
     storageOperation(fs.existsSync(file)?'verify':'data',dataDir());
-    if(command==='serve'){
+    if(command==='serve'&&policy.idle_policy==='release'){
       // The App sidecar waits while another controller of this installation
       // runs, or while an update or install holds it, and takes over when that
       // ends. Exiting instead left it down for the rest of the App session.
       const {serveDesktop}=await import('../server/desktop-service.mjs');
       const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
+      markSupervisor(path.dirname(dataDir()));
       const outcome=await superviseSidecar({installRoot:path.dirname(dataDir()),releaseRoot:fileURLToPath(new URL('..',import.meta.url)),alive,
         probe:saved=>request(saved,'status',{},1500,policy.permission_mode),
         serve:()=>serveDesktop({idlePolicy:policy.idle_policy||'shutdown'}),
@@ -314,14 +315,21 @@ export async function main(){
       let alive=true;try{process.kill(saved.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
       if(alive)throw Object.assign(Error('The existing desktop service is still running but did not answer. Do not start another controller. Wait for recovery or use the local Stop control; no replacement was launched.'),{code:'session_unresponsive'});
     }
+    if(command==='serve'){
+      const {serveDesktop}=await import('../server/desktop-service.mjs');
+      const service=await serveDesktop({idlePolicy:policy.idle_policy||'shutdown'});
+      const cancel=scheduleUpdates(policy);service.server.once('close',cancel);
+      printReply({ok:true,...service.status(),service_mode:'foreground',requires_background_execution:true});return;
+    }
     // Fixed deployment policy: never accept permission overrides in an action.
     // Host-managed is opt-in at installation; default is local human dialogs.
     if(!['standalone','host-managed'].includes(policy.permission_mode))throw Error('Invalid installed desktop policy');
     // With the App sidecar on, its controller is the one to use: a controller
     // started here would live in the agent's terminal, which the App ends with
     // the command. The sidecar comes back within seconds of any exit.
-    if(sidecarEnabled(policy)){
-      const ready=await waitForSidecarController({found:async()=>{
+    const sidecarWait=sidecarEnabled(policy)?sidecarWaitMs(path.dirname(dataDir()),{alive:pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}}}):0;
+    if(sidecarWait>0){
+      const ready=await waitForSidecarController({timeoutMs:sidecarWait,found:async()=>{
         const session=JSON.parse(fs.readFileSync(file));session.task_token=taskToken;
         const found=await request(session,'status',{},1500,policy.permission_mode);
         return found.ok&&found.build_id===BUILD_ID&&found.permission_mode===policy.permission_mode?{session,found}:null;}});

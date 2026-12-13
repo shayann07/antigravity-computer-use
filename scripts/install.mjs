@@ -322,7 +322,7 @@ export function launcherSource(release){return `import {main,encodeReply,recorde
 export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease}={}){
  const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
  let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
- const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}):null;
+ const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
  try{return install(options);}finally{await lease?.release();}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){

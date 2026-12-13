@@ -35,8 +35,10 @@ export async function holdIdleController(root,{acquireLease,command=(name)=>laun
    for(let i=0;i<50&&alive(pid);i++)await sleep(100);
    if(alive(pid))return null;
   }
+  // Any other lease failure leaves the plain install to decide: it still
+  // refuses a live service, so holding is never a new way for it to fail.
   try{return await acquireLease(data);}
-  catch(error){if(error?.code!=='service_already_running')throw error;}
+  catch(error){if(error?.code!=='service_already_running')return null;}
   // The sidecar started a fresh controller between the shutdown and the
   // lease; that one is idle too, so close it the same way.
   await sleep(300);

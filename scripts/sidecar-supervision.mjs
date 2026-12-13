@@ -62,10 +62,27 @@ export async function superviseSidecar({installRoot,releaseRoot,probe,alive,serv
  }
 }
 
+// The sidecar records its own pid when it starts, so start/ready can tell a
+// sidecar that is running (or about to serve) from one that never ran here.
+export const SUPERVISOR_FILE='sidecar-supervisor.json';
+export function markSupervisor(installRoot,{pid=process.pid,io=fs}={}){
+ try{io.writeFileSync(path.join(installRoot,'data',SUPERVISOR_FILE),JSON.stringify({pid,started_at:new Date().toISOString()}));}catch{}
+}
+// How long start/ready may wait for the sidecar's controller, in ms. Never
+// during an update switch: the updater's own start has a 20 s limit and the
+// sidecar waits for the switch to end. A live supervisor serves within
+// seconds; one that ran here before is restarted by the App within about two.
+// No record (Antigravity never ran it, or another host) means no wait.
+export function sidecarWaitMs(installRoot,{alive,io=fs}){
+ if(io.existsSync(path.join(installRoot,'update-switching.json')))return 0;
+ let pid;try{pid=readJson(path.join(installRoot,'data',SUPERVISOR_FILE),io)?.pid;}catch{return 0;}
+ return Number.isSafeInteger(pid)&&pid>0&&pid!==process.pid&&alive(pid)?10000:5000;
+}
+
 // With the sidecar enabled, start/ready wait for the sidecar's controller
 // instead of starting one from the agent's terminal. found() resolves a reply
 // when a matching controller answers, otherwise null.
-export async function waitForSidecarController({found,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),timeoutMs=20000,intervalMs=250,now=()=>Date.now()}){
+export async function waitForSidecarController({found,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),timeoutMs=5000,intervalMs=250,now=()=>Date.now()}){
  const deadline=now()+timeoutMs;
  for(;;){
   const reply=await found().catch(()=>null);if(reply)return reply;
