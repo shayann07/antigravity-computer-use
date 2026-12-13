@@ -8,6 +8,8 @@ import {randomUUID} from 'node:crypto';
 import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState,readTaskRecord} from '../server/atomic-json.mjs';
 import {deploymentPinned} from '../server/update-core.mjs';
 import {compileWindowsHost,hostRebuildable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
+import {holdIdleController} from './controller-hold.mjs';
+import {acquireServiceLease} from '../server/service-lease.mjs';
 import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,priorWindowsCleanupVerified} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
@@ -314,8 +316,17 @@ export function renderInstalledSkill(template,directory,command,controllerStart)
 }
 export function desktopCommand(node,launcher,platform=process.platform){const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";return platform==='win32'?`& '${node.replaceAll("'","''")}' '${launcher.replaceAll("'","''")}'`:`${quote(node)} ${quote(launcher)}`;}
 export function launcherSource(release){return `import {main,encodeReply,recordedFailureReply} from ${JSON.stringify(pathToFileURL(path.join(release,'scripts','desktop.mjs')).href)};\nawait main().catch(async error=>{console.log(encodeReply(await recordedFailureReply(error)));process.exitCode=1;});\n`;}
+// Installs over a live installation while its idle controller is shut down
+// and held off (see controller-hold.mjs); the App sidecar would otherwise
+// restart it within seconds and the install would refuse.
+export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease}={}){
+ const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
+ let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
+ const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
+ try{return install(options);}finally{await lease?.release();}
+}
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const args=process.argv.slice(2);const take=k=>{const i=args.indexOf(k);return i<0?undefined:args[i+1];};
- try{console.log(JSON.stringify(install({skillRoots:args.flatMap((arg,i)=>arg==='--skill-root'?[args[i+1]]:[]),alsoCodex:args.includes('--also-codex'),alsoClaudeCode:args.includes('--also-claude-code'),bundle:take('--bundle')||here,target:take('--target'),workspace:take('--workspace'),legacyProfiles:args.includes('--legacy-profiles'),integration:take('--integration')||'direct',permissionMode:take('--permission-mode'),sidecar:args.includes('--sidecar')?true:undefined,updatePin:args.includes('--pin-version')?true:args.includes('--unpin-version')?false:undefined,updateMode:take('--updates'),updateChannel:take('--update-channel'),reporting:args.includes('--report-incidents')?true:args.includes('--no-report-incidents')?false:undefined}),null,2));}
+ try{console.log(JSON.stringify(await installHoldingController({skillRoots:args.flatMap((arg,i)=>arg==='--skill-root'?[args[i+1]]:[]),alsoCodex:args.includes('--also-codex'),alsoClaudeCode:args.includes('--also-claude-code'),bundle:take('--bundle')||here,target:take('--target'),workspace:take('--workspace'),legacyProfiles:args.includes('--legacy-profiles'),integration:take('--integration')||'direct',permissionMode:take('--permission-mode'),sidecar:args.includes('--sidecar')?true:undefined,updatePin:args.includes('--pin-version')?true:args.includes('--unpin-version')?false:undefined,updateMode:take('--updates'),updateChannel:take('--update-channel'),reporting:args.includes('--report-incidents')?true:args.includes('--no-report-incidents')?false:undefined}),null,2));}
  catch(error){console.error(error.message);process.exitCode=1;}
 }

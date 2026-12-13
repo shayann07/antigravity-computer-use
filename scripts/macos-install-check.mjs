@@ -37,7 +37,16 @@ try {
  const started=desktop('start');assert.equal(started.state,'idle');assert.equal(started.runtime,'native-macos');
  assert.deepEqual(started.approved_apps,[]);assert.equal(started.custom_cursor,null);
  const reinstall=spawnSync(node,[path.join(first.release,'scripts/install.mjs'),'--bundle',bundle,'--target',target],{env:{...process.env,HOME:home},encoding:'utf8',timeout:20000});
- assert.equal(reinstall.status,1);assert.match(reinstall.stderr,/desktop service is still running/);assert.doesNotMatch(reinstall.stderr,/\n\s+at /);
+ // The App sidecar now restarts the controller after every exit, so the
+ // installer closes an idle controller with no task itself and holds it off
+ // while installing, instead of refusing until a person runs shutdown.
+ assert.equal(reinstall.status,0,reinstall.stderr||reinstall.stdout);
+ const reinstalled=JSON.parse(reinstall.stdout);assert.notEqual(reinstalled.release,first.release);
+ const after=spawnSync(node,[first.launcher,'status'],{encoding:'utf8',timeout:20000});const afterReply=JSON.parse(String(after.stdout).trim().split('\n').pop());
+ assert.ok(afterReply.ok===false||afterReply.state!=='idle','the idle controller was closed for the install: '+after.stdout);
+ command([path.join(reinstalled.release,'scripts/rollback.mjs'),path.join(reinstalled.backup,'rollback.json')]);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(target,'installation.json'))).release,first.release);
+ assert.equal(desktop('start').state,'idle');
  assert.equal(desktop('end').state,'idle');assert.equal(desktop('stop').task_ended,true);
  desktop('shutdown');
  const stopped=desktop('start');assert.equal(stopped.state,'stopped');assert.equal(stopped.custom_cursor,null);

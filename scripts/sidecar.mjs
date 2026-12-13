@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 export const SIDECAR_ID='antigravity-computer-use';
-export function sidecarDefinition(node,launcher){return {command:node,args:[launcher,'serve'],restart_policy:'on-failure',display_name:'Computer Use',description:'Local '+(process.platform==='darwin'?'macOS':'Windows')+' desktop controller for /computer-use; no MCP or separate model.'};}
+export function sidecarDefinition(node,launcher){return {command:node,args:[launcher,'serve'],restart_policy:'always',display_name:'Computer Use',description:'Local '+(process.platform==='darwin'?'macOS':'Windows')+' desktop controller for /computer-use; no MCP or separate model.'};}
 export function mergeSidecarConfig(file,{enable}={}){
  const text=fs.existsSync(file)?fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'').trim():'';
  const value=text?JSON.parse(text):{};
