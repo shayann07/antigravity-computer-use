@@ -612,7 +612,7 @@
     },
     {
       "path": "scripts/macos-install-check.mjs",
-      "sha256": "d7f2807364e238d04c0aee4b883b0d2d5f0dc66fd6db4a335e8e3d6b704c8684"
+      "sha256": "241ae31e4f3f59c86e2c485c8e6699e9331fff76e9c45b68712985af99278c16"
     },
     {
       "path": "skills/computer-use/SKILL.md",
