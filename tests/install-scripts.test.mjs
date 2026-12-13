@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {spawnSync} from 'node:child_process';import {testDirectory} from './paths.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {spawnSync,execFileSync} from 'node:child_process';import os from 'node:os';import {testDirectory} from './paths.mjs';
 const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
 
 test('install.sh and install.ps1 pin the same release',()=>{
@@ -86,7 +86,7 @@ test('install.sh tells a stopped, a hung and a working controller apart from wha
  assert.equal(kind(JSON.stringify({ok:false,error:{code:'invalid_deployment_policy'}})),'unchecked');
  assert.match(sh,/could not be checked\. Run \$run status and \$run diagnostics/);
  // The update check runs before shutdown is sent.
- assert.ok(sh.indexOf("install_pids_matching 'scripts/update.mjs'")<sh.indexOf('bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown'));
+ assert.ok(sh.indexOf("install_pids_matching 'scripts/update.mjs'")<sh.indexOf('bounded 15 "$lnode" "$launcher" shutdown'));
  // The task state is read again right before anything is closed.
  assert.ok(sh.indexOf('A task started in')<sh.indexOf('pids=$(install_pids)'));
  // --target is absolute and has no trailing slash, so the process match works.
@@ -95,8 +95,8 @@ test('install.sh tells a stopped, a hung and a working controller apart from wha
 test('install.sh bounds each controller call, so a hung controller cannot hold it for minutes',{skip:process.platform==='win32'},()=>{
  const sh=read('install.sh');
  const fn=sh.slice(sh.indexOf('bounded() {'),sh.indexOf('clear_halted_controller() {'));
- assert.match(sh,/bounded 15 "\$TARGET\/cu-node" "\$TARGET\/cu.mjs" shutdown/);
- assert.match(sh,/status=\$\(bounded 15 "\$TARGET\/cu-node" "\$TARGET\/cu.mjs" status/);
+ assert.match(sh,/bounded 15 "\$lnode" "\$launcher" shutdown/);
+ assert.match(sh,/status=\$\(bounded 15 "\$lnode" "\$launcher" status/);
  const started=Date.now();
  const slow=spawnSync('/bin/sh',['-c','set -eu\n'+fn+'out=$(bounded 1 sleep 30 || echo stopped); echo "$out"'],{encoding:'utf8',timeout:20000});
  assert.equal(slow.stdout.trim(),'stopped');assert.ok(Date.now()-started<10000,'the limit ended the call');
@@ -112,4 +112,19 @@ test('install.sh skips the Mac permission setup only when the helper signing req
  // The staging folder is removed after a day; name the installed setup.
  assert.doesNotMatch(sh,/run \$STAGE\/macos-bundle\/Setup/);
  assert.match(sh,/\$installed\/Setup\.Mac\.Permissions\.command/);
+});
+
+test('install.sh rescues an install that has only workspace-scoped launchers',{skip:process.platform==='win32'},()=>{
+ const sh=fs.readFileSync(new URL('../install.sh',import.meta.url),'utf8');
+ const block=sh.match(/  lnode=""; launcher=""\n[\s\S]*?\n  fi\n/)[0];
+ const pick=files=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agcu-launch-'));
+  for(const [name,exec] of files){fs.writeFileSync(path.join(dir,name),'');if(exec)fs.chmodSync(path.join(dir,name),0o755);}
+  const out=execFileSync('/bin/sh',['-c',`set -eu\nTARGET="$1"\n${block}echo "$launcher"`,'sh',dir],{encoding:'utf8'}).trim();
+  return out?path.basename(out):'';
+ };
+ assert.equal(pick([['cu.mjs'],['cu-node',1],['cu-abc.mjs'],['cu-abc-node',1]]),'cu.mjs');
+ assert.equal(pick([['cu-abc.mjs'],['cu-abc-node',1]]),'cu-abc.mjs','a scoped launcher is used when there is no global one');
+ assert.equal(pick([['cu-abc.mjs']]),'','a launcher without its node is not used');
+ assert.equal(pick([]),'');
 });

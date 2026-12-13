@@ -108,10 +108,22 @@ bounded() {
   timer=$!
   code=0; wait "$call" 2>/dev/null || code=$?
   kill "$timer" 2>/dev/null || true
+  wait "$timer" 2>/dev/null || true
   return "$code"
 }
 clear_halted_controller() {
-  [ -x "$TARGET/cu-node" ] && [ -f "$TARGET/cu.mjs" ] || return 0
+  # Any launcher of this install reaches the same controller: the global one,
+  # else a workspace-scoped one (cu-<scope>.mjs beside cu-<scope>-node).
+  lnode=""; launcher=""
+  if [ -x "$TARGET/cu-node" ] && [ -f "$TARGET/cu.mjs" ]; then
+    lnode="$TARGET/cu-node"; launcher="$TARGET/cu.mjs"
+  else
+    for f in "$TARGET"/cu-*.mjs; do
+      [ -f "$f" ] && [ -x "${f%.mjs}-node" ] || continue
+      lnode="${f%.mjs}-node"; launcher="$f"; break
+    done
+  fi
+  [ -n "$launcher" ] || return 0
   rounds=0
   while pid=$(controller_pid); do
     rounds=$((rounds + 1))
@@ -121,13 +133,13 @@ clear_halted_controller() {
       fail "An update of $TARGET is running. Wait for it to finish, then run this installer again. Nothing was installed."
     fi
     # An idle controller shuts down normally.
-    bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null || true
+    bounded 15 "$lnode" "$launcher" shutdown >/dev/null || true
     # A controller that accepted shutdown can take a moment to exit.
     waited=0
     while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
     kill -0 "$pid" 2>/dev/null || continue
-    status=$(bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" status || true)
-    run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
+    status=$(bounded 15 "$lnode" "$launcher" status || true)
+    run="\"$lnode\" \"$launcher\""
     # Nothing starts the service after a restart: ready starts it, and the new
     # controller then ends the leftover task with end, without a token.
     after_restart="If the service does not answer, restart the Mac, then run $run ready, then $run end, then this installer again."

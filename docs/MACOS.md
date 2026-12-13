@@ -128,11 +128,21 @@ Developer ID (owner decision), and are not notarized, so `spctl` rejects them.
 Gatekeeper checks only quarantined files, and files fetched with curl carry no
 quarantine flag: the one-line installer and a `curl -LO` download both work.
 
+No paid Apple Developer account is needed. The one-line installer is the
+supported way to install, and it never meets this check.
+
 A browser download is quarantined, and macOS will likely refuse to open
-`install.command` or the helper from it. If that happens, delete the extracted
-folder and download the archive again with curl. Do not disable Gatekeeper or
-system security to run them; any other permission or quarantine refusal needs
-human review.
+`install.command` or the helper from it. Any of these free fixes works:
+
+- Download the archive again with curl and use that copy (simplest).
+- Clear the flag on that one extracted folder only:
+  `xattr -dr com.apple.quarantine "<extracted folder>"`.
+- Try to open it once, then click **Open Anyway** in System Settings →
+  Privacy & Security.
+
+Do not disable Gatekeeper or system security as a whole (`spctl
+--master-disable`). Any other permission or quarantine refusal needs human
+review.
 
 ### Status after Esc
 
