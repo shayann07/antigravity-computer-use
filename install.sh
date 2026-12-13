@@ -111,6 +111,20 @@ bounded() {
   wait "$timer" 2>/dev/null || true
   return "$code"
 }
+# No answer within the limit, or a code that means nothing answered.
+no_answer() { [ -z "$1" ] || printf '%s' "$1" | grep -Eq '"code": *"(request_timeout|session_unavailable|session_unresponsive|session_disconnected)"'; }
+# The controller accepts shutdown (server/desktop-service.mjs) and the installer
+# closes it itself (scripts/controller-hold.mjs): status answered, no task is
+# open, it is idle or stopped, no app is approved and no Stop is unconfirmed.
+# Parsed by the install's own node, so a reply with or without spaces works.
+idle_closable() {
+  printf '%s' "$1" | "$lnode" -e '
+    let text="";process.stdin.on("data",d=>text+=d).on("end",()=>{
+      let r;try{r=JSON.parse(text.trim().split("\n").pop());}catch{process.exit(1);}
+      const halted=["guardian_stop_unconfirmed","stop_persistence_failed","guard_persistence_failed"];
+      process.exit(r&&r.ok===true&&r.task_open===false&&["idle","stopped"].includes(r.state)&&!(r.approved_apps||[]).length&&!halted.includes(r.control_reason)?0:1);
+    });' 2>/dev/null
+}
 clear_halted_controller() {
   # Any launcher of this install reaches the same controller: the global one,
   # else a workspace-scoped one (cu-<scope>.mjs beside cu-<scope>-node).
@@ -124,35 +138,58 @@ clear_halted_controller() {
     done
   fi
   [ -n "$launcher" ] || return 0
+  # A newer installer (install.command) closes an idle controller itself and
+  # holds it off while it installs, because the App sidecar now restarts the
+  # controller after every exit. Released bundles up to 2.0.3 refuse a live
+  # idle controller instead, so for them this rescue still shuts it down once.
+  holds_idle=
+  grep -q installHoldingController ./macos-bundle/scripts/install.mjs 2>/dev/null && holds_idle=1
+  # Only closures of a halted controller count toward "keeps restarting". The
+  # App restarts its sidecar after every exit, and a standby sidecar `serve`
+  # (waiting while another controller runs) also matches install_pids, so a
+  # fresh controller appearing after a closure is expected, not a failure.
   rounds=0
   while pid=$(controller_pid); do
-    rounds=$((rounds + 1))
-    [ "$rounds" -le 5 ] || fail "The desktop service at $TARGET keeps restarting. Nothing was installed."
     # An update that is applying owns this folder; never close it midway.
     if install_pids_matching 'scripts/update.mjs' | grep -q .; then
       fail "An update of $TARGET is running. Wait for it to finish, then run this installer again. Nothing was installed."
     fi
-    # An idle controller shuts down normally.
+    status=$(bounded 15 "$lnode" "$launcher" status || true)
+    # A controller the App started right after a closure may not answer yet;
+    # give it a moment before taking it for a hung one.
+    tries=0
+    while [ "$rounds" -gt 0 ] && [ "$tries" -lt 5 ] && no_answer "$status"; do
+      sleep 2; tries=$((tries + 1))
+      pid=$(controller_pid) || return 0
+      status=$(bounded 15 "$lnode" "$launcher" status || true)
+    done
+    # An idle controller with no task: the installer closes it and holds it.
+    if [ -n "$holds_idle" ] && idle_closable "$status"; then return 0; fi
+    # Otherwise ask it to shut down normally (an idle controller under an older
+    # installer, or one that lost its storage lease, accepts this).
     bounded 15 "$lnode" "$launcher" shutdown >/dev/null || true
-    # A controller that accepted shutdown can take a moment to exit.
+    # A controller that accepted shutdown can take a moment to exit. It did
+    # not halt, so a controller started after it is the installer's to handle.
     waited=0
     while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
-    kill -0 "$pid" 2>/dev/null || continue
+    kill -0 "$pid" 2>/dev/null || return 0
     status=$(bounded 15 "$lnode" "$launcher" status || true)
     run="\"$lnode\" \"$launcher\""
-    # Nothing starts the service after a restart: ready starts it, and the new
-    # controller then ends the leftover task with end, without a token.
-    after_restart="If the service does not answer, restart the Mac, then run $run ready, then $run end, then this installer again."
+    # After a restart the service starts again only when something starts it:
+    # Antigravity's App sidecar when it is enabled, otherwise ready. ready also
+    # waits for the sidecar's controller, so the same steps work either way;
+    # the new controller then ends the leftover task with end, without a token.
+    after_restart="If the service does not answer, restart the Mac, open Antigravity (its App sidecar starts the service) or run $run ready, then run $run end, then this installer again."
     if printf '%s' "$status" | grep -Eq '"state": *"stopped"'; then
       # A stopped task is the owner's to end, through the controller's own
       # End: a recovered task takes end without a token, and a new ready ends
       # one the human stopped. Neither needs the old agent's token.
       how="has stopped"; why="has stopped and no longer answers end or shutdown"
       next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. $after_restart"
-    elif [ -z "$status" ] || printf '%s' "$status" | grep -Eq '"code": *"(request_timeout|session_unavailable|session_unresponsive|session_disconnected)"'; then
+    elif no_answer "$status"; then
       # No answer within the limit: the controller is hung. Restarting ends it.
       how="does not answer"; why="does not answer and holds no task that sent input"
-      next="Restart the Mac, then run $run ready, then $run end, then this installer again."
+      next="Restart the Mac, open Antigravity (its App sidecar starts the service) or run $run ready, then run $run end, then this installer again."
     elif ! printf '%s' "$status" | grep -Eq '"ok": *true'; then
       fail "The desktop service in $TARGET could not be checked. Run $run status and $run diagnostics, then run this installer again. Nothing was installed."
     else
@@ -170,16 +207,20 @@ clear_halted_controller() {
     if [ "$open" != false ] && [ "$(plutil -extract dispatched raw -o - "$task" 2>/dev/null || echo unknown)" != false ]; then
       fail "The desktop service in $TARGET $how, and its task had sent input, so this installer leaves it to the controller. $next Nothing was installed or moved."
     fi
+    rounds=$((rounds + 1))
+    [ "$rounds" -le 5 ] || fail "The desktop service at $TARGET keeps restarting. Nothing was installed."
     echo "The desktop service in $TARGET $why; closing it."
     # Read the task state again just before closing: a task may have started.
     if [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || { [ -f "$task" ] && echo unknown || echo false; })" != "$open" ]; then
       fail "A task started in $TARGET while this installer was checking. Let it finish, then run this installer again. Nothing was installed."
     fi
+    # This includes a standby App sidecar `serve` waiting for this controller
+    # to go; closing it is harmless, because the App starts it again.
     pids=$(install_pids)
     # shellcheck disable=SC2086
     [ -z "$pids" ] || kill -TERM $pids 2>/dev/null || true
     # Wait only for these processes: Antigravity may already have started a
-    # new controller, which the next round of this loop handles.
+    # new controller, which the next round of this loop checks.
     alive() { for p in $pids; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
     waited=0
     while alive && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
@@ -198,7 +239,8 @@ clear_halted_controller() {
       mv -f "$owner" "$owner.halted-$stamp"
     fi
     echo "Closed. Its Stop and task records were kept as *.halted-$stamp in $TARGET/data."
-    # Antigravity may restart the old controller; the loop shuts that one down.
+    # The App sidecar starts a fresh controller within seconds; the next round
+    # leaves it to the installer when it is idle.
     sleep 2
   done
 }

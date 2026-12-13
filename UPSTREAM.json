@@ -620,7 +620,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "4b3f38d40bd434886dc767ce7e7f83c34df20565634a7fbccacf4649e9c16ef1"
+      "sha256": "eff2872d5264c5bcaf4e2888e43d5a71207cd5ffb33d1a4843ddca464c10ace6"
     },
     {
       "path": "server/update-core.mjs",
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "28e1176aa6754a5fdf499289082de1d3ed1313021dd977c880c93740a51d33ae"
+      "sha256": "5fe8d5a04bcbb72a00d9e0a2bd8f5536db8d89d40f3aa91d13b7ece26a5cbf68"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "ced22abeb368037ec44f0170358bcbb849a53e802dd645c8559d1c8fdefaf8d1"
+      "sha256": "04e3d574ce795f1ce08ea628a0f7234cee3efc5d33a58f9f62fdd4837e50f146"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

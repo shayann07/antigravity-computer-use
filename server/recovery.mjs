@@ -43,7 +43,9 @@ export function serviceStopHint(root,platform=process.platform){
   const run=`"${node}" "${launcher}"`;
   // On macOS a controller outlives Antigravity: quitting it leaves the
   // controller running as an orphan, so that advice never freed the folder.
-  if(platform==='darwin')return `Run ${run} end, then ${run} shutdown, and try again. If control has stopped and both are refused, run the one-line installer (install.sh) again: it closes a stopped controller of this install itself.`;
+  // With the App sidecar on, a shut-down controller is back within seconds;
+  // the installer closes an idle one itself and holds it while it installs.
+  if(platform==='darwin')return `Run ${run} end, then try again: the installer closes an idle service itself. Otherwise run ${run} shutdown too (with the App sidecar on, Antigravity starts the service again within seconds). If control has stopped and end and shutdown are refused, run the one-line installer (install.sh) again: it closes a stopped controller of this install itself.`;
   return `Run ${run} end, then ${run} shutdown (or quit Antigravity), and try again.`;
 }
 export function readStopLatch(file,{io=fs}={}){

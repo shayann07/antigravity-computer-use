@@ -161,7 +161,10 @@ macOS: the service outlives it.
 Run the one-line installer again (download it, then `sh install.sh`; add the
 same `--target` if you installed somewhere else). Before installing, it:
 
-- shuts an idle service down normally;
+- leaves an idle service to the installer, which shuts it down and holds it
+  off while it installs (the App sidecar would otherwise start it again
+  within seconds); with a release whose installer refuses a running service
+  (2.0.3 and earlier), it shuts the service down normally first;
 - closes a service whose control has stopped, or that does not answer within
   15 s, when no task is open, or the open task sent no input and its native
   controls are gone. Its Stop and task records are moved aside as
@@ -169,8 +172,8 @@ same `--target` if you installed somewhere else). Before installing, it:
 - otherwise stops without changing anything and prints the exact commands.
   They are: `end`; if that answers `task_owned`, `ready` and then
   `end --task` with the token `ready` printed. For a service that does not
-  answer at all, restart the Mac, then run `ready` (nothing starts the service
-  after a restart) and `end`, then the installer again.
+  answer at all, restart the Mac, open Antigravity (its App sidecar starts
+  the service) or run `ready`, then run `end`, then the installer again.
 
 It never closes a running task or an update that is applying.
 

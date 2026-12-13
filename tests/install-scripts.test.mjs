@@ -56,7 +56,9 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.match(body,/\$how and its native controls are still running\. \$next/);
  assert.match(body,/its task had sent input, so this installer leaves it to the controller\. \$next/);
  // A hung controller cannot run end: the step is a restart, then end.
- assert.match(body,/how="does not answer"; why="[^"]+"\n\s*next="Restart the Mac, then run \$run ready, then \$run end, then this installer again\."/);
+ assert.match(body,/how="does not answer"; why="[^"]+"\n\s*next="Restart the Mac, open Antigravity \(its App sidecar starts the service\) or run \$run ready, then run \$run end, then this installer again\."/);
+ // The App sidecar starts the service after a restart; the old text said nothing did.
+ assert.doesNotMatch(sh,/Nothing starts the service after a restart/);
  // An applying update is never closed midway.
  // Idle native controls do not block closing a controller with no task open.
  assert.match(body,/if \[ "\$open" != false \] && install_pids_matching 'AxonHost --guardian'/);
@@ -74,7 +76,8 @@ test('install.sh picks the install folder as install.mjs does: --target, then th
 test('install.sh tells a stopped, a hung and a working controller apart from what status prints',()=>{
  const sh=read('install.sh');
  const stopped=new RegExp(sh.match(/printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
- const hung=new RegExp(sh.match(/elif \[ -z "\$status" \] \|\| printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
+ const hung=new RegExp(sh.match(/no_answer\(\) \{ \[ -z "\$1" \] \|\| printf '%s' "\$1" \| grep -Eq '([^']+)'; \}/)[1]);
+ assert.match(sh,/elif no_answer "\$status"; then/);
  const answered=new RegExp(sh.match(/elif ! printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
  // cu.mjs prints JSON.stringify(value) without spaces in 2.0.0 through 2.0.3.
  const kind=out=>stopped.test(out)?'stopped':(out===''||hung.test(out))?'hung':!answered.test(out)?'unchecked':'running';
@@ -127,4 +130,101 @@ test('install.sh rescues an install that has only workspace-scoped launchers',{s
  assert.equal(pick([['cu-abc.mjs'],['cu-abc-node',1]]),'cu-abc.mjs','a scoped launcher is used when there is no global one');
  assert.equal(pick([['cu-abc.mjs']]),'','a launcher without its node is not used');
  assert.equal(pick([]),'');
+});
+
+// The App sidecar restarts the controller after every exit (restart_policy
+// "always"), and a newer installer closes an idle controller itself. These
+// run the real rescue loop with the controller calls stubbed and real
+// processes standing in for the controller and a standby sidecar `serve`.
+const rescueHarness=({holdsIdle,statuses,task=null})=>{
+ const sh=read('install.sh');
+ const fns=sh.slice(sh.indexOf('controller_pid() {'),sh.indexOf('clear_halted_controller\n'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'agcu-rescue-'));
+ const target=path.join(root,'install dir'),stage=path.join(root,'stage'),home=path.join(root,'home');
+ fs.mkdirSync(path.join(target,'data'),{recursive:true});fs.mkdirSync(path.join(stage,'macos-bundle','scripts'),{recursive:true});fs.mkdirSync(home);
+ fs.writeFileSync(path.join(stage,'macos-bundle','scripts','install.mjs'),holdsIdle?'export async function installHoldingController(){}\n':'export function install(){}\n');
+ fs.writeFileSync(path.join(target,'cu.mjs'),'');
+ fs.writeFileSync(path.join(target,'cu-node'),`#!/bin/sh\nexec "${process.execPath}" "$@"\n`,{mode:0o755});
+ if(task)fs.writeFileSync(path.join(target,'data','task-state.json'),JSON.stringify(task));
+ // statuses: one entry per controller generation; each is a list of replies
+ // (the last repeats). Generation n is the n-th sleep process started.
+ const script=`set -eu
+fail() { echo "FAIL: $1"; exit 1; }
+TARGET="$1"; HOME="$2"; LOG="$3"; cd "$4"
+${fns}
+sleep 300 >/dev/null 2>&1 & P1=$!; sleep 300 >/dev/null 2>&1 & S1=$!; sleep 300 >/dev/null 2>&1 & P2=$!
+trap 'kill "$P1" "$S1" "$P2" 2>/dev/null || true' EXIT
+echo "$P1 $S1 $P2" > "$LOG.pids"
+controller_pid() { if kill -0 "$P1" 2>/dev/null; then echo "$P1"; elif kill -0 "$P2" 2>/dev/null; then echo "$P2"; else return 1; fi; }
+install_pids() { kill -0 "$P1" 2>/dev/null && echo "$P1"; echo "$S1"; }
+install_pids_matching() { :; }
+# Calls run in $(...) subshells, so each generation's reply count is a file.
+bounded() {
+  shift; cmd=$3; p=$(controller_pid || echo none)
+  echo "$cmd $p" >> "$LOG"
+  [ "$cmd" = status ] || return 0
+  if [ "$p" = "$P1" ]; then g=1; replies=$G1; else g=2; replies=$G2; fi
+  echo x >> "$LOG.n$g"; reply "$replies" "$(($(wc -l < "$LOG.n$g")))"
+}
+reply() { printf '%s\\n' "$1" | awk -v n="$2" '{a[NR]=$0} END{n+=0; print (n>NR?a[NR]:a[n])}'; }
+G1=$(cat "$LOG.g1"); G2=$(cat "$LOG.g2")
+clear_halted_controller
+echo DONE
+`;
+ const log=path.join(root,'log');
+ fs.writeFileSync(log+'.g1',statuses[0].join('\n'));fs.writeFileSync(log+'.g2',(statuses[1]||['']).join('\n'));fs.writeFileSync(log,'');
+ const run=spawnSync('/bin/sh',['-c',script,'sh',target,home,log,stage],{encoding:'utf8',timeout:90000});
+ const calls=fs.readFileSync(log,'utf8').trim().split('\n').filter(Boolean);
+ const [p1,s1,p2]=fs.readFileSync(log+'.pids','utf8').trim().split(' ');
+ for(const pid of [p1,s1,p2])try{process.kill(Number(pid),'SIGKILL');}catch{}
+ return {run,calls,p1,p2,target,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
+};
+const idle=JSON.stringify({ok:true,state:'idle',task_open:false,approved_apps:[]});
+
+test('install.sh leaves an idle controller to an installer that holds it, without shutting it down',{skip:process.platform!=='darwin'},()=>{
+ const h=rescueHarness({holdsIdle:true,statuses:[[idle]]});
+ try{
+  assert.match(h.run.stdout,/DONE/,h.run.stdout+h.run.stderr);
+  assert.deepEqual(h.calls,[`status ${h.p1}`],'one status, no shutdown');
+ }finally{h.cleanup();}
+});
+
+test('install.sh still shuts an idle controller down once for an installer that would refuse it',{skip:process.platform!=='darwin'},()=>{
+ const h=rescueHarness({holdsIdle:false,statuses:[[idle]]});
+ try{
+  // The stub does not end the process, so the shutdown is followed by the
+  // normal checks; a refusal with a running task is the old behaviour.
+  assert.ok(h.calls.includes(`shutdown ${h.p1}`),h.calls.join('\n'));
+ }finally{h.cleanup();}
+});
+
+test('install.sh: the App restarting its sidecar after a halted controller is closed does not count as "keeps restarting"',{skip:process.platform!=='darwin'},()=>{
+ const stopped=JSON.stringify({ok:true,state:'stopped',task_open:true,approved_apps:[],control_reason:'guardian_stop_unconfirmed'});
+ // The fresh controller does not answer for its first two checks (starting).
+ const h=rescueHarness({holdsIdle:true,task:{open:true,dispatched:false},statuses:[[stopped],['',JSON.stringify({ok:false,error:{code:'session_unavailable'}}),idle]]});
+ try{
+  assert.match(h.run.stdout,/closing it/,h.run.stdout+h.run.stderr);
+  assert.match(h.run.stdout,/DONE/,h.run.stdout+h.run.stderr);
+  assert.doesNotMatch(h.run.stdout,/keeps restarting|FAIL/);
+  // The new controller was waited for, not killed or shut down.
+  assert.ok(!h.calls.includes(`shutdown ${h.p2}`),h.calls.join('\n'));
+  assert.equal(h.calls.filter(c=>c===`status ${h.p2}`).length,3,h.calls.join("\n")+" p1="+h.p1+" p2="+h.p2);
+  assert.ok(fs.readdirSync(path.join(h.target,'data')).some(n=>n.startsWith('task-state.json.halted-')),'the task record was moved aside');
+ }finally{h.cleanup();}
+});
+
+test('install.sh tells an idle, closable controller from a halted or busy one as install.command does',{skip:process.platform!=='darwin'},()=>{
+ const sh=read('install.sh');
+ const fn=sh.slice(sh.indexOf('idle_closable() {'),sh.indexOf('clear_halted_controller() {'));
+ const closable=value=>spawnSync('/bin/sh',['-c',`lnode="$1"\n${fn}idle_closable "$2"`,'sh',process.execPath,typeof value==='string'?value:JSON.stringify(value)],{encoding:'utf8'}).status===0;
+ assert.equal(closable({ok:true,state:'idle',task_open:false,approved_apps:[]}),true);
+ assert.equal(closable('{"ok": true, "state": "stopped", "task_open": false}'),true,'a reply with spaces');
+ assert.equal(closable({ok:true,state:'idle',task_open:true}),false,'a task is open');
+ assert.equal(closable({ok:true,state:'active',task_open:false}),false);
+ assert.equal(closable({ok:true,state:'idle',task_open:false,approved_apps:[{pid:1}]}),false);
+ assert.equal(closable({ok:true,state:'stopped',task_open:false,control_reason:'guardian_stop_unconfirmed'}),false,'a halted Stop is the rescue\'s');
+ assert.equal(closable({ok:false,error:{code:'session_unavailable'}}),false);
+ assert.equal(closable(''),false);
+ // The installer's own test, for comparison.
+ assert.match(read('scripts/controller-hold.mjs'),/status\.task_open!==false\|\|status\.approved_apps\?\.length\|\|!\['idle','stopped'\]\.includes\(status\.state\)/);
 });
