@@ -28,6 +28,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  wait_for_pending_operation:entry(A,'status','Wait for the running action to finish (status shows it), then send the next one.'),
  run_agent_unsandboxed:entry(H,null,'The human runs the agent so its terminal commands are not sandboxed (normal integrity), then asks again.','The agent runs commands at Low integrity, which Windows keeps away from the desktop controller on purpose.'),
  human_restart_controller:entry(H,'start','The human starts the installed controller launcher on the normal desktop; then run apps and observe again.'),
+ ready_after_sidecar_restart:entry(A,'ready','The App sidecar restarts the controller within seconds; ready waits for it. Do not replay the interrupted action: observe again first.'),
  ready_then_use_task_token:entry(A,'ready','No other task is open in this session.'),
  end_owned_task_then_shutdown:entry(A,'end','This session owns the open task.'),
  end_unsent_task:entry(A,'end','The reply reports prior_stop_check "A task is open" for your own task that sent no input; run end once, then ready.'),

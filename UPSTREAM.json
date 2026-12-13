@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "afdefcb34b6acff77c527e7417139f2bf2b536b18139c6612731f76ca6522df2"
+      "sha256": "5f23d319ca91b4246a83560b1b8c894d1a5fb751335fd5ece75862d7690968b5"
     },
     {
       "path": "server/version.mjs",
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "1f40bfa00beb5f8839a508c0033c09cb2991e2d9f2daa32052ec9cd7d2757adf"
+      "sha256": "228318b3ce808f70c45d692b6dce3c6e911ddeaa29637a252e5bd904f5f1b35e"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -432,11 +432,11 @@
     },
     {
       "path": "scripts/sidecar.mjs",
-      "sha256": "30f49bd6af31c376ea356f99a1e3ec01444ebc95815e0816772eab09c499d20a"
+      "sha256": "0b1c03e933fe8d4d04e6f05b7dba96b0c35aa9a5e9a1986ed10acb020bc9328a"
     },
     {
       "path": "tests/sidecar.test.mjs",
-      "sha256": "16fd0247a95dd5766294f07472d5e73b2c9fbc259cff8898039e8a5f1688695b"
+      "sha256": "56152d5b803f763a728077295515e173e9a515add1f8d74423f83e93d790b267"
     },
     {
       "path": "server/service-lease.mjs",
@@ -532,7 +532,7 @@
     },
     {
       "path": "scripts/quick-install.mjs",
-      "sha256": "3ef586fa6b0c79c471b666d406d800834c2b03e812b230cf938f21f99880c552"
+      "sha256": "d6316aaf9f56e8362c14c0b187a2d4c1cf27bff73c58970d73ad42952b6023a0"
     },
     {
       "path": "tests/quick-install.test.mjs",
@@ -612,7 +612,7 @@
     },
     {
       "path": "scripts/macos-install-check.mjs",
-      "sha256": "d7f2807364e238d04c0aee4b883b0d2d5f0dc66fd6db4a335e8e3d6b704c8684"
+      "sha256": "241ae31e4f3f59c86e2c485c8e6699e9331fff76e9c45b68712985af99278c16"
     },
     {
       "path": "skills/computer-use/SKILL.md",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "efbb04be4cdba1010752772bec45fe0036b56698dd0bfa8e50d099efc8c62e29"
+      "sha256": "b756c6891bfe7194117d57aa2f21863e6b94b6388ca16b34bc6b4979648b6ba9"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",

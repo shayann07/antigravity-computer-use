@@ -18,6 +18,7 @@ import {desktopCommand} from './install.mjs';
 import {recoveryAdvice,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
 import {withRecovery} from '../server/recovery-guide.mjs';
 import {runPlan,loadPlan} from '../server/plan-runner.mjs';
+import {superviseSidecar,sidecarEnabled,waitForSidecarController,markSupervisor,sidecarWaitMs} from './sidecar-supervision.mjs';
 const EMPTY_INPUT={type:'object',properties:{},required:[],additionalProperties:false};
 // The bare help line is the first list an agent reads; build it from both
 // registries so no command (plan, report_*) is left out.
@@ -82,14 +83,18 @@ const printReply=value=>{
   if(typeof value.task_token==='string'&&value.task_token.length===64&&/^[a-f0-9]{64}$/.test(value.task_token))value={...value,task_command_prefix:desktopCommand(process.execPath,process.argv[1])+' --task '+value.task_token};
   console.log(encodeReply(replyMode==='brief'?briefReply(value):value));
 };
-export function failureReply(error){
+export function failureReply(error,{sidecar=sidecarOn}={}){
  const result={ok:false,error:{code:error.code||'refused',message:error.message},next_action:'inspect_diagnostics'};
   if(typeof error.task_token==='string'&&error.task_token.length===64&&/^[a-f0-9]{64}$/.test(error.task_token))result.task_token=error.task_token;
  for(const field of ['delivery_unknown','observe_before_continuing','cancellation_requested','repeated_failure'])if(error[field]===true)result[field]=true;
  if(Number.isSafeInteger(error.recovery_attempts_remaining))result.recovery_attempts_remaining=error.recovery_attempts_remaining;
  Object.assign(result,recoveryAdvice(result));
+ // With the App sidecar on, an unreachable controller comes back by itself;
+ // asking the human to start one only stopped the agent.
+ if(result.error.code==='session_unavailable'&&sidecar())result.next_action='ready_after_sidecar_restart';
  return result;
 }
+const sidecarOn=()=>{try{return sidecarEnabled(loadDeployment());}catch{return false;}};
 // #156: an agent that runs commands at Low integrity (a sandboxed terminal,
 // such as the Antigravity CLI's) cannot reach the controller's pipe or private
 // folder; Windows keeps them apart on purpose. Say so instead of reporting an
@@ -287,6 +292,25 @@ export async function main(){
     // ACLs across that tree races its atomic diagnostic journal publication.
     // Verify the private root when reconnecting; the service owns initialization.
     storageOperation(fs.existsSync(file)?'verify':'data',dataDir());
+    if(command==='serve'&&policy.idle_policy==='release'){
+      // The App sidecar waits while another controller of this installation
+      // runs, or while an update or install holds it, and takes over when that
+      // ends. Exiting instead left it down for the rest of the App session.
+      const {serveDesktop}=await import('../server/desktop-service.mjs');
+      const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
+      markSupervisor(path.dirname(dataDir()));
+      const outcome=await superviseSidecar({installRoot:path.dirname(dataDir()),releaseRoot:fileURLToPath(new URL('..',import.meta.url)),alive,
+        probe:saved=>request(saved,'status',{},1500,policy.permission_mode),
+        serve:()=>serveDesktop({idlePolicy:policy.idle_policy||'shutdown'}),
+        onWait:reason=>printReply({ok:true,service_mode:'standby',waiting_for:reason,build_version:VERSION,build_id:BUILD_ID})});
+      if(outcome.superseded){
+        printReply({ok:false,error:{code:'release_superseded',message:'A newer release owns this installation; the App starts it from the updated sidecar definition.'}});
+        // Bounded pace if the App restarts this same definition again.
+        await new Promise(resolve=>setTimeout(resolve,10000));process.exitCode=1;return;
+      }
+      const cancel=scheduleUpdates(policy);outcome.server.once('close',cancel);
+      printReply({ok:true,...outcome.status(),service_mode:'foreground',requires_background_execution:true});return;
+    }
     let existing,saved;
     try{saved=JSON.parse(fs.readFileSync(file));saved.task_token=taskToken;existing=await request(saved,'status',{},1500,policy.permission_mode);}catch{}
     if(existing?.ok){
@@ -309,6 +333,17 @@ export async function main(){
     // Fixed deployment policy: never accept permission overrides in an action.
     // Host-managed is opt-in at installation; default is local human dialogs.
     if(!['standalone','host-managed'].includes(policy.permission_mode))throw Error('Invalid installed desktop policy');
+    // With the App sidecar on, its controller is the one to use: a controller
+    // started here would live in the agent's terminal, which the App ends with
+    // the command. The sidecar comes back within seconds of any exit.
+    const sidecarWait=sidecarEnabled(policy)?sidecarWaitMs(path.dirname(dataDir()),{alive:pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}}}):0;
+    if(sidecarWait>0){
+      const ready=await waitForSidecarController({timeoutMs:sidecarWait,found:async()=>{
+        const session=JSON.parse(fs.readFileSync(file));session.task_token=taskToken;
+        const found=await request(session,'status',{},1500,policy.permission_mode);
+        return found.ok&&found.build_id===BUILD_ID&&found.permission_mode===policy.permission_mode?{session,found}:null;}});
+      if(ready)return printStartup(ready.session,ready.found,startup,policy.permission_mode);
+    }
     const child=spawn(process.execPath,[fileURLToPath(new URL('../server/desktop-service.mjs',import.meta.url)),'--serve'],{detached:true,windowsHide:true,stdio:'ignore',env:{...process.env,AGCU_PERMISSION_MODE:policy.permission_mode}});child.unref();
     for(let i=0;i<100;i++){
       await new Promise(resolve=>setTimeout(resolve,100));

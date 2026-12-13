@@ -8,7 +8,9 @@ import {randomUUID} from 'node:crypto';
 import {writeAtomicJSON,writeAtomicText,flushPreparedTree,flushPreparedFile,readTaskState,readTaskRecord} from '../server/atomic-json.mjs';
 import {deploymentPinned} from '../server/update-core.mjs';
 import {compileWindowsHost,hostRebuildable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
-import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint} from '../server/recovery.mjs';
+import {holdIdleController} from './controller-hold.mjs';
+import {acquireServiceLease} from '../server/service-lease.mjs';
+import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,priorWindowsCleanupVerified} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
  for(let attempt=1;;attempt++){
@@ -182,6 +184,19 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  for(const root of previousRoots)if(root!==target)prepareStorage(root,storageHelper,'legacy');
  const preserveControl=()=>{
   const data=path.join(target,'data'),taskFile=path.join(data,'task-state.json');
+  // Windows: an open task whose controller and every actor it recorded are
+  // gone, with an empty input ledger, is a crashed task. Refusing it left
+  // installs wedged on an old build whose own End could not finish it (#194).
+  // It is carried over unchanged, with the Stop that names it; the new
+  // controller's End runs this same proof before it settles either.
+  const abandonedTask=(()=>{
+   if(process.platform!=='win32')return null;
+   try{
+    const record=readTaskRecord(taskFile);if(!record.open)return null;
+    const proven=record.dispatched===false?priorUndispatchedCleanupVerified(data,record)&&priorUndispatchedActorsGone(data,record):priorWindowsCleanupVerified(data,record);
+    return proven?record:null;
+   }catch{return null;}
+  })();
   for(const root of new Set([target,...previousRoots])){
    const latch=path.join(root,'data','emergency.stop');let stop=readStopLatch(latch);
    // macOS: the same proof ready uses settles an unconfirmed Stop that no open
@@ -191,11 +206,12 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
    // Windows: the same orphan check ready uses, for a Stop that no open task
    // names (an earlier controller's). An open task is carried over unchanged.
    if(process.platform==='win32'&&stop?.unconfirmed&&!stop.invalid){try{const task=readTaskRecord(path.join(root,'data','task-state.json'));if(!task.open||typeof task.guard==='string'&&otherStopGuard(latch,task.guard))settleOrphanWindowsStop(latch);}catch{}stop=readStopLatch(latch);}
-   if(stop?.unconfirmed||stop?.invalid)throw Error('stop_recovery_required_before_install');
+   const carried=root===target&&abandonedTask&&stop?.unconfirmed&&!stop.invalid&&!otherStopGuard(latch,abandonedTask.guard);
+   if(!carried&&(stop?.unconfirmed||stop?.invalid))throw Error('stop_recovery_required_before_install');
   }
   let dataPrepared=false;
   const ensureData=()=>{if(!dataPrepared){fs.mkdirSync(data,{recursive:true,mode:0o700});prepareStorage(data,storageHelper,'data');dataPrepared=true;}};
-  let open=readTaskState(taskFile);
+  let open=readTaskState(taskFile)&&!abandonedTask;
   for(const root of previousRoots)if(root!==target){
    const previousData=path.join(root,'data');
    if(readTaskState(path.join(previousData,'task-state.json')))open=true;
@@ -300,8 +316,17 @@ export function renderInstalledSkill(template,directory,command,controllerStart)
 }
 export function desktopCommand(node,launcher,platform=process.platform){const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";return platform==='win32'?`& '${node.replaceAll("'","''")}' '${launcher.replaceAll("'","''")}'`:`${quote(node)} ${quote(launcher)}`;}
 export function launcherSource(release){return `import {main,encodeReply,recordedFailureReply} from ${JSON.stringify(pathToFileURL(path.join(release,'scripts','desktop.mjs')).href)};\nawait main().catch(async error=>{console.log(encodeReply(await recordedFailureReply(error)));process.exitCode=1;});\n`;}
+// Installs over a live installation while its idle controller is shut down
+// and held off (see controller-hold.mjs); the App sidecar would otherwise
+// restart it within seconds and the install would refuse.
+export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease}={}){
+ const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
+ let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
+ const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
+ try{return install(options);}finally{await lease?.release();}
+}
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const args=process.argv.slice(2);const take=k=>{const i=args.indexOf(k);return i<0?undefined:args[i+1];};
- try{console.log(JSON.stringify(install({skillRoots:args.flatMap((arg,i)=>arg==='--skill-root'?[args[i+1]]:[]),alsoCodex:args.includes('--also-codex'),alsoClaudeCode:args.includes('--also-claude-code'),bundle:take('--bundle')||here,target:take('--target'),workspace:take('--workspace'),legacyProfiles:args.includes('--legacy-profiles'),integration:take('--integration')||'direct',permissionMode:take('--permission-mode'),sidecar:args.includes('--sidecar')?true:undefined,updatePin:args.includes('--pin-version')?true:args.includes('--unpin-version')?false:undefined,updateMode:take('--updates'),updateChannel:take('--update-channel'),reporting:args.includes('--report-incidents')?true:args.includes('--no-report-incidents')?false:undefined}),null,2));}
+ try{console.log(JSON.stringify(await installHoldingController({skillRoots:args.flatMap((arg,i)=>arg==='--skill-root'?[args[i+1]]:[]),alsoCodex:args.includes('--also-codex'),alsoClaudeCode:args.includes('--also-claude-code'),bundle:take('--bundle')||here,target:take('--target'),workspace:take('--workspace'),legacyProfiles:args.includes('--legacy-profiles'),integration:take('--integration')||'direct',permissionMode:take('--permission-mode'),sidecar:args.includes('--sidecar')?true:undefined,updatePin:args.includes('--pin-version')?true:args.includes('--unpin-version')?false:undefined,updateMode:take('--updates'),updateChannel:take('--update-channel'),reporting:args.includes('--report-incidents')?true:args.includes('--no-report-incidents')?false:undefined}),null,2));}
  catch(error){console.error(error.message);process.exitCode=1;}
 }

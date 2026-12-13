@@ -94,7 +94,10 @@ export async function quickInstall({bundle,home=os.homedir(),target,permissionMo
    }
   }
  }
- const installed=dep.install({bundle,home,target,permissionMode,integration:'direct',sidecar:true,...(alsoCodex?{alsoCodex:true}:{}),...(alsoClaudeCode?{alsoClaudeCode:true}:{})});
+ const options={bundle,home,target,permissionMode,integration:'direct',sidecar:true,...(alsoCodex?{alsoCodex:true}:{}),...(alsoClaudeCode?{alsoClaudeCode:true}:{})};
+ // An idle controller is shut down and held off while the App sidecar would
+ // restart it; older bundles without that step install as before.
+ const installed=dep.installHoldingController?await dep.installHoldingController(options):dep.install(options);
  return {ok:true,already_installed:false,version:manifest.version,build_id:manifest.build_id,sidecar_enabled:true,...installed};
 }
 
