@@ -59,7 +59,14 @@ async function updateLocked(target,command,{fetcher,adapters}){
    save({...read(),attempt_at:now});
    try{await updateLocked(target,'check',{fetcher,adapters});}catch(error){save({...read(),available:false,attempt_at:now,last_error:/^[a-z_]+$/.test(error.message)?error.message:'update_check_failed'});return {deferred:true,next_action:'retry_next_day'};}
   }
-  if(settings.mode==='automatic'&&read().available){try{return await updateLocked(target,'apply',{fetcher,adapters});}catch(error){save({...read(),available:false,last_error:/^[a-z_]+$/.test(error.message)?error.message:'update_apply_failed'});return {deferred:true,next_action:'inspect_update_status'};}}
+  if(settings.mode==='automatic'&&read().available){try{
+   const result=await updateLocked(target,'apply',{fetcher,adapters});
+   // A scheduled apply that defers used to leave no trace: the update just
+   // kept waiting. Keep the latest reason for `update status`.
+   if(result?.deferred===true)save({...read(),last_deferral:{next_action:result.next_action,reason:result.reason,at:Date.now()}});
+   else if(result?.applied===true){const {last_deferral,...rest}=read();save(rest);}
+   return result;
+  }catch(error){save({...read(),available:false,last_error:/^[a-z_]+$/.test(error.message)?error.message:'update_apply_failed'});return {deferred:true,next_action:'inspect_update_status'};}}
   return {checked:true};
  }
  if(command==='status'){
@@ -67,8 +74,9 @@ async function updateLocked(target,command,{fetcher,adapters}){
   try{const file=path.join(target,'update-worker-result.json');if(fs.statSync(file).size<8192)rawWorker=JSON.parse(fs.readFileSync(file));}catch{}
   const safeCode=value=>typeof value==='string'&&/^[a-z_]{1,80}$/.test(value)?value:undefined;
   const safeVersion=value=>typeof value==='string'&&/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)?value:undefined;
-  if(rawWorker&&typeof rawWorker==='object')worker={applied:rawWorker.applied===true,rolled_back:rawWorker.rolled_back===true,deferred:rawWorker.deferred===true,version:safeVersion(rawWorker.version),next_action:safeCode(rawWorker.next_action),error_code:safeCode(rawWorker.error?.code)};
-  return {settings,sequence:state.sequence,available:state.available==null?undefined:state.available===true,available_version:safeVersion(state.available_version),applied_version:safeVersion(state.applied_version),staged:typeof state.staged==='string',rollback_available:Array.isArray(state.rollback)&&state.rollback.length>0,last_error:safeCode(state.last_error),update_note_expired:state.update_note_expired===true,checked_at:Number.isFinite(state.checked_at)?state.checked_at:undefined,worker,interrupted_switch:interrupted,next_action:interrupted?'inspect_interrupted_update':state.last_error?'inspect_update_result':state.available===true?(settings.mode==='automatic'?'apply_when_idle':'update_available'):'continue_task'};
+  const deferral=state.last_deferral&&typeof state.last_deferral==='object'?{next_action:safeCode(state.last_deferral.next_action),reason:safeCode(state.last_deferral.reason),at:Number.isFinite(state.last_deferral.at)?state.last_deferral.at:undefined}:undefined;
+  if(rawWorker&&typeof rawWorker==='object')worker={applied:rawWorker.applied===true,rolled_back:rawWorker.rolled_back===true,deferred:rawWorker.deferred===true,version:safeVersion(rawWorker.version),next_action:safeCode(rawWorker.next_action),reason:safeCode(rawWorker.reason),error_code:safeCode(rawWorker.error?.code)};
+  return {settings,sequence:state.sequence,available:state.available==null?undefined:state.available===true,available_version:safeVersion(state.available_version),applied_version:safeVersion(state.applied_version),staged:typeof state.staged==='string',rollback_available:Array.isArray(state.rollback)&&state.rollback.length>0,last_error:safeCode(state.last_error),update_note_expired:state.update_note_expired===true,last_deferral:deferral,checked_at:Number.isFinite(state.checked_at)?state.checked_at:undefined,worker,interrupted_switch:interrupted,next_action:interrupted?'inspect_interrupted_update':state.last_error?'inspect_update_result':state.available===true?(settings.mode==='automatic'?'apply_when_idle':'update_available'):'continue_task'};
  }
  if(!['check','apply','rollback','recover'].includes(command))throw Error('Use update status|check|apply|rollback');
  const switchingFile=path.join(target,'update-switching.json');let switching=false,safeToUnlock=true;
@@ -168,24 +176,28 @@ async function updateLocked(target,command,{fetcher,adapters}){
     throw error;
    }
   }
-  const current=cli(installed,['status']);if(current.ok!==true)throw Error('update_controller_check_failed');if(!['idle','not_running','stopped'].includes(current.state)||current.approved_apps?.length)return {deferred:true,next_action:'wait_for_task_end'};
+  const current=cli(installed,['status']);if(current.ok!==true)throw Error('update_controller_check_failed');if(!['idle','not_running','stopped'].includes(current.state)||current.approved_apps?.length)return {deferred:true,next_action:'wait_for_task_end',reason:current.approved_apps?.length?'apps_approved':'controller_not_idle'};
   if(['guardian_stop_unconfirmed','stop_persistence_failed','guard_persistence_failed'].includes(current.control_reason))return {deferred:true,next_action:'inspect_stop_recovery'};
   const localStop=readStopLatch(path.join(target,'data','emergency.stop'));if(localStop?.unconfirmed||localStop?.invalid)return {deferred:true,next_action:'inspect_stop_recovery'};
   const serviceRunning=current.state!=='not_running'&&current.reconnect_required!==true;
   // Older services cannot prove whether an idle conversation still owns an
   // open task. Do not replace them automatically on the basis of idle alone.
-  if(serviceRunning&&current.task_open!==false)return {deferred:true,next_action:current.task_open===true?'wait_for_task_end':'task_state_unavailable'};
+  if(serviceRunning&&current.task_open!==false)return {deferred:true,next_action:current.task_open===true?'wait_for_task_end':'task_state_unavailable',reason:current.task_open===true?'task_open':'task_state_unavailable'};
   const reserve=async()=>{if(!serviceRunning)return true;
    const session=adapters.prepare?null:JSON.parse(fs.readFileSync(path.join(target,'data/desktop-session.json')));
    const prepared=adapters.prepare?await adapters.prepare(current):await request(session,'prepare_update',{},5000,current.permission_mode);
-   return prepared.ok===true&&prepared.prepared===true;
+   // A refusal names its condition (older controllers do not), so a deferral
+   // can say why instead of leaving the update silently waiting.
+   if(prepared.ok!==true||prepared.prepared!==true){declined=typeof prepared.declined_because==='string'&&/^[a-z_]{1,60}$/.test(prepared.declined_because)?prepared.declined_because:'controller_declined';return false;}
+   return true;
   };
+  let declined='controller_declined';
   const runRollback=(file,fence)=>adapters.rollback?adapters.rollback(file):rollbackGuarded(file,{held:fence?new Map([[path.join(target,'data'),fence]]):new Map()});
   if(command==='recover'){
    if(!fs.existsSync(switchingFile))return {recovered:false};
    const interrupted=JSON.parse(fs.readFileSync(switchingFile));
    if(!interrupted.previous_installation)throw Error('update_recovery_journal_invalid');validateRollbackFiles(interrupted.rollback,true);storage('verify-tree',target);
-   if(!await reserve())return {deferred:true,next_action:'wait_for_task_end'};
+   if(!await reserve())return {deferred:true,next_action:'wait_for_task_end',reason:declined};
    switching=true;safeToUnlock=false;
    if(serviceRunning)shutdownVerified(installed);
    const fence=await acquireController();try{for(const file of [...interrupted.rollback].reverse())await runRollback(file,fence);}finally{await fence?.release();}
@@ -196,7 +208,7 @@ async function updateLocked(target,command,{fetcher,adapters}){
   const markSwitch=()=>{if(fs.existsSync(switchingFile))throw Error('update_interrupted_requires_recovery');journal={pid:process.pid,previous_installation:installed,rollback:[]};writeAtomicJSON(switchingFile,journal,{exclusive:true});switching=true;};
   const addJournal=file=>{journal.rollback.push(file);writeAtomicJSON(switchingFile,journal);};
   if(command==='rollback'){
-   if(state.rollback==null||Array.isArray(state.rollback)&&!state.rollback.length)throw Error('update_no_rollback');validateRollbackFiles(state.rollback);storage('verify-tree',target);if(!await reserve())return {deferred:true,next_action:'wait_for_task_end'};markSwitch();
+   if(state.rollback==null||Array.isArray(state.rollback)&&!state.rollback.length)throw Error('update_no_rollback');validateRollbackFiles(state.rollback);storage('verify-tree',target);if(!await reserve())return {deferred:true,next_action:'wait_for_task_end',reason:declined};markSwitch();
    const firstRollback=JSON.parse(fs.readFileSync(state.rollback[0]));const priorRecord=firstRollback.records.find(r=>r.kind==='installation'&&r.existed);
    if(!priorRecord)throw Error('update_rollback_journal_invalid');journal.previous_installation=JSON.parse(fs.readFileSync(priorRecord.saved));journal.rollback=[...state.rollback];writeAtomicJSON(switchingFile,journal);
    if(serviceRunning)shutdownVerified(installed);safeToUnlock=false;const fence=await acquireController();try{for(const file of [...state.rollback].reverse())await runRollback(file,fence);}finally{await fence?.release();}
@@ -210,8 +222,8 @@ async function updateLocked(target,command,{fetcher,adapters}){
   if(m.sequence<=(state.sequence||0)||!newerVersion(m.version,bundle.version))throw Error('update_downgrade_refused');
   verifyUpdateBundle(state.staged,m,nativePlatform());
   const registry=JSON.parse(fs.readFileSync(path.join(target,'deployments.json')));
-  if(!Object.values(registry).some(scope=>!deploymentPinned(scope,registry.global)))return {deferred:true,next_action:'all_deployments_pinned'};
-  if(!await reserve())return {deferred:true,next_action:'wait_for_task_end'};
+  if(!Object.values(registry).some(scope=>!deploymentPinned(scope,registry.global)))return {deferred:true,next_action:'all_deployments_pinned',reason:'all_deployments_pinned'};
+  if(!await reserve())return {deferred:true,next_action:'wait_for_task_end',reason:declined};
   markSwitch();
   // Installer refuses live controllers. Shutdown independently confirms native cleanup.
   if(serviceRunning)shutdownVerified(installed);
