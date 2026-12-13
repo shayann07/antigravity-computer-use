@@ -88,7 +88,11 @@ test('installer: Windows settles an earlier controller\'s orphan Stop that no op
   persistRecoveryStop(latch,guard,{unconfirmed:true,nonce:'e'.repeat(32)});
   fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:true,guard,children:[],dispatched:false,watchdogs_complete:true}));
   fs.writeFileSync(state+'.inputs','');
-  assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'an open task naming the Stop keeps refusing');
+  // Owner decision (#194): an open task whose controller and actors are gone,
+  // with an empty ledger, is carried over with its Stop for the new End.
+  f.adapters.install({bundle:f.fresh.bundle,target:f.target});
+  assert(readStopLatch(latch).unconfirmed,'the carried Stop is left for the new controller to settle');
+  assert.equal(JSON.parse(fs.readFileSync(taskFile,'utf8')).open,true,'the carried task is not closed by the installer');
   fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:true,guard:later,children:[],dispatched:false,watchdogs_complete:true}));
   fs.writeFileSync(state+'.inputs','k:87');
   assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,'a held key keeps refusing');
@@ -101,6 +105,40 @@ test('installer: Windows settles an earlier controller\'s orphan Stop that no op
   assert.equal(JSON.parse(fs.readFileSync(taskFile,'utf8')).open,true);
   fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
   f.adapters.install({bundle:f.fresh.bundle,target:f.target});
+ }finally{f.cleanup();}
+});
+
+// #194: a 1.0.6 controller whose native controls exited left its recovered,
+// never-dispatched task open under an unconfirmed Stop naming that task, and
+// every installer refused it. Only proof that nothing can still be held lets
+// the install carry it over; anything less keeps refusing and changes nothing.
+test('installer: Windows carries over a crashed task only when its controller, actors and ledger prove nothing is held',{skip:process.platform!=='win32'},async()=>{
+ const {persistRecoveryStop,readStopLatch}=await import('../server/recovery.mjs');
+ const f=fixture();try{
+  const data=path.join(f.target,'data');fs.mkdirSync(data,{recursive:true});
+  const latch=path.join(data,'emergency.stop'),taskFile=path.join(data,'task-state.json');
+  const stuck=(pid,{dispatched=false,children=[],ledger='',state='idle'}={})=>{
+   const guard=`guard-${pid}-3a1b2c3d-1234-4321-abcd-0123456789ab.state`;
+   for(const name of fs.readdirSync(data))fs.rmSync(path.join(data,name),{force:true});
+   fs.writeFileSync(path.join(data,guard),`${state}|t|9||9|`);fs.writeFileSync(path.join(data,guard)+'.inputs',ledger);
+   persistRecoveryStop(latch,guard,{unconfirmed:true,nonce:'f'.repeat(32)});
+   fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:true,guard,children,dispatched,watchdogs_complete:true}));
+   return guard;
+  };
+  const refuses=why=>{const before=fs.readFileSync(path.join(f.target,'installation.json'),'utf8');
+   assert.throws(()=>f.adapters.install({bundle:f.fresh.bundle,target:f.target}),/stop_recovery_required_before_install/,why);
+   assert.equal(fs.readFileSync(path.join(f.target,'installation.json'),'utf8'),before,why+': no installation file changed');
+   assert(readStopLatch(latch).unconfirmed,why+': the Stop is left as it was');};
+  stuck(process.pid);refuses('the controller that owns the task is still running');
+  stuck(2147483630,{ledger:'k:87'});refuses('a key is recorded as held');
+  stuck(2147483630,{state:'active'});refuses('the controls were mid-action');
+  stuck(2147483630,{dispatched:true,children:[2147483629,2147483628,2147483627]});refuses('input was sent and the watchdog record is missing');
+  const guard=stuck(2147483630);fs.writeFileSync(path.join(data,guard)+'.watchdog',`${process.pid}|1`);refuses('a recorded watchdog is still running');
+  stuck(2147483630);
+  const before=fs.readFileSync(taskFile,'utf8');
+  f.adapters.install({bundle:f.fresh.bundle,target:f.target});
+  assert.equal(fs.readFileSync(taskFile,'utf8'),before,'the task record is carried over byte for byte');
+  assert(readStopLatch(latch).unconfirmed,'the Stop is settled by the new End, not by the installer');
  }finally{f.cleanup();}
 });
 

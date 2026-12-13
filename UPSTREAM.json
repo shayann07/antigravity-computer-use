@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "1f40bfa00beb5f8839a508c0033c09cb2991e2d9f2daa32052ec9cd7d2757adf"
+      "sha256": "f75cf0a5cb08fd694e18066d9f9fda377a673cd96027eb59031fa425427924cc"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -652,7 +652,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "fbfd5db967e92c91c9e48acb9e48ee67221707860096084e053e8d8ae3236654"
+      "sha256": "7e4c32176b5e589d7f8436791666152d959bd20d2878c17ed2967d798fb54037"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
