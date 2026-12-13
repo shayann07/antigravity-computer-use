@@ -159,7 +159,8 @@ same `--target` if you installed somewhere else). Before installing, it:
 - otherwise stops without changing anything and prints the exact commands.
   They are: `end`; if that answers `task_owned`, `ready` and then
   `end --task` with the token `ready` printed. For a service that does not
-  answer at all, restart the Mac first, then run `end`.
+  answer at all, restart the Mac, then run `ready` (nothing starts the service
+  after a restart) and `end`, then the installer again.
 
 It never closes a running task or an update that is applying.
 

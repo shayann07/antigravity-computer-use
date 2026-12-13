@@ -67,6 +67,8 @@ for option in "$@"; do
   [ "$previous" = --target ] && [ -z "$chosen" ] && TARGET=$option && chosen=1
   previous=$option
 done
+case "$TARGET" in /*) ;; *) fail "Give --target as an absolute path. Nothing was installed." ;; esac
+while [ "$TARGET" != / ] && [ "${TARGET%/}" != "$TARGET" ]; do TARGET=${TARGET%/}; done
 # macOS keeps Accessibility and Screen Recording grants for a helper whose
 # designated requirement is unchanged. Compare the helper this install used
 # with the new one; any difference, or no previous helper, opens the setup.
@@ -114,27 +116,33 @@ clear_halted_controller() {
   while pid=$(controller_pid); do
     rounds=$((rounds + 1))
     [ "$rounds" -le 5 ] || fail "The desktop service at $TARGET keeps restarting. Nothing was installed."
-    # An idle controller shuts down normally.
-    bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null || true
-    sleep 1
-    kill -0 "$pid" 2>/dev/null || continue
     # An update that is applying owns this folder; never close it midway.
     if install_pids_matching 'scripts/update.mjs' | grep -q .; then
       fail "An update of $TARGET is running. Wait for it to finish, then run this installer again. Nothing was installed."
     fi
+    # An idle controller shuts down normally.
+    bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown >/dev/null || true
+    # A controller that accepted shutdown can take a moment to exit.
+    waited=0
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 5 ]; do sleep 1; waited=$((waited + 1)); done
+    kill -0 "$pid" 2>/dev/null || continue
     status=$(bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" status || true)
     run="\"$TARGET/cu-node\" \"$TARGET/cu.mjs\""
+    # Nothing starts the service after a restart: ready starts it, and the new
+    # controller then ends the leftover task with end, without a token.
+    after_restart="If the service does not answer, restart the Mac, then run $run ready, then $run end, then this installer again."
     if printf '%s' "$status" | grep -Eq '"state": *"stopped"'; then
       # A stopped task is the owner's to end, through the controller's own
       # End: a recovered task takes end without a token, and a new ready ends
       # one the human stopped. Neither needs the old agent's token.
       how="has stopped"; why="has stopped and no longer answers end or shutdown"
-      next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. If ready refuses, restart the Mac, then run $run end and this installer again."
-    elif ! printf '%s' "$status" | grep -Eq '"ok": *true'; then
-      # No answer within the limit: the controller is hung. Restarting ends it;
-      # the next controller then takes end without a token.
+      next="Run $run end. If it answers task_owned (even though it says to wait for the owner), run $run ready, then $run end --task followed by the task_token that ready printed. Then run this installer again. $after_restart"
+    elif [ -z "$status" ] || printf '%s' "$status" | grep -Eq '"code": *"(request_timeout|session_unavailable|session_unresponsive|session_disconnected)"'; then
+      # No answer within the limit: the controller is hung. Restarting ends it.
       how="does not answer"; why="does not answer and holds no task that sent input"
-      next="Restart the Mac, then run $run end and this installer again."
+      next="Restart the Mac, then run $run ready, then $run end, then this installer again."
+    elif ! printf '%s' "$status" | grep -Eq '"ok": *true'; then
+      fail "The desktop service in $TARGET could not be checked. Run $run status and $run diagnostics, then run this installer again. Nothing was installed."
     else
       fail "A task is still running in $TARGET. Let it finish (or press Stop on the control bar), then run this installer again. Nothing was installed."
     fi
@@ -151,6 +159,10 @@ clear_halted_controller() {
       fail "The desktop service in $TARGET $how, and its task had sent input, so this installer leaves it to the controller. $next Nothing was installed or moved."
     fi
     echo "The desktop service in $TARGET $why; closing it."
+    # Read the task state again just before closing: a task may have started.
+    if [ "$(plutil -extract open raw -o - "$task" 2>/dev/null || { [ -f "$task" ] && echo unknown || echo false; })" != "$open" ]; then
+      fail "A task started in $TARGET while this installer was checking. Let it finish, then run this installer again. Nothing was installed."
+    fi
     pids=$(install_pids)
     # shellcheck disable=SC2086
     [ -z "$pids" ] || kill -TERM $pids 2>/dev/null || true

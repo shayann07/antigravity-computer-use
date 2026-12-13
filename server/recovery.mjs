@@ -39,7 +39,7 @@ function stopRecordOnce(file,io){
 export function serviceStopHint(root,platform=process.platform){
   const node=path.join(root,'cu-node'+(platform==='win32'?'.exe':'')),launcher=path.join(root,'cu.mjs');
   // Quitting Antigravity does not end a macOS controller (see below).
-  if(!fs.existsSync(node)||!fs.existsSync(launcher))return platform==='darwin'?'Quit the installation\'s node process (desktop-service.mjs) in Activity Monitor, then try again.':'Quit Antigravity, then try again.';
+  if(!fs.existsSync(node)||!fs.existsSync(launcher))return platform==='darwin'?'With no task running, quit the installation\'s cu-node process in Activity Monitor, then try again.':'Quit Antigravity, then try again.';
   const run=`"${node}" "${launcher}"`;
   // On macOS a controller outlives Antigravity: quitting it leaves the
   // controller running as an orphan, so that advice never freed the folder.

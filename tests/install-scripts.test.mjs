@@ -56,12 +56,13 @@ test('install.sh closes only a stopped controller of its own install before inst
  assert.match(body,/\$how and its native controls are still running\. \$next/);
  assert.match(body,/its task had sent input, so this installer leaves it to the controller\. \$next/);
  // A hung controller cannot run end: the step is a restart, then end.
- assert.match(body,/how="does not answer"; why="[^"]+"\n\s*next="Restart the Mac, then run \$run end and this installer again\."/);
+ assert.match(body,/how="does not answer"; why="[^"]+"\n\s*next="Restart the Mac, then run \$run ready, then \$run end, then this installer again\."/);
  // An applying update is never closed midway.
  // Idle native controls do not block closing a controller with no task open.
  assert.match(body,/if \[ "\$open" != false \] && install_pids_matching 'AxonHost --guardian'/);
  assert.ok(body.indexOf("scripts/update.mjs")>0&&body.indexOf("scripts/update.mjs")<body.indexOf('kill -TERM'));
- assert.doesNotMatch(body,/with the task's token|diagnostics/);
+ assert.doesNotMatch(body,/with the task's token/);
+ assert.doesNotMatch(body,/had sent input[^"]*diagnostics/,'a refusal after input names steps, not only diagnostics');
 });
 test('install.sh picks the install folder as install.mjs does: --target, then the skill pointer, then the default',()=>{
  const sh=read('install.sh'),mjs=read('scripts/install.mjs');
@@ -73,13 +74,23 @@ test('install.sh picks the install folder as install.mjs does: --target, then th
 test('install.sh tells a stopped, a hung and a working controller apart from what status prints',()=>{
  const sh=read('install.sh');
  const stopped=new RegExp(sh.match(/printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
+ const hung=new RegExp(sh.match(/elif \[ -z "\$status" \] \|\| printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
  const answered=new RegExp(sh.match(/elif ! printf '%s' "\$status" \| grep -Eq '([^']+)'; then/)[1]);
  // cu.mjs prints JSON.stringify(value) without spaces in 2.0.0 through 2.0.3.
- const kind=out=>stopped.test(out)?'stopped':!answered.test(out)?'hung':'running';
+ const kind=out=>stopped.test(out)?'stopped':(out===''||hung.test(out))?'hung':!answered.test(out)?'unchecked':'running';
  assert.equal(kind(JSON.stringify({ok:true,state:'stopped',task_open:true})),'stopped');
  assert.equal(kind(''),'hung','no answer within the limit');
  assert.equal(kind(JSON.stringify({ok:false,error:{code:'request_timeout'}})),'hung');
  assert.equal(kind(JSON.stringify({ok:true,state:'idle',task_open:true})),'running');
+ // Other failures (a broken client, a bad deployment) are not taken for a hang.
+ assert.equal(kind(JSON.stringify({ok:false,error:{code:'invalid_deployment_policy'}})),'unchecked');
+ assert.match(sh,/could not be checked\. Run \$run status and \$run diagnostics/);
+ // The update check runs before shutdown is sent.
+ assert.ok(sh.indexOf("install_pids_matching 'scripts/update.mjs'")<sh.indexOf('bounded 15 "$TARGET/cu-node" "$TARGET/cu.mjs" shutdown'));
+ // The task state is read again right before anything is closed.
+ assert.ok(sh.indexOf('A task started in')<sh.indexOf('pids=$(install_pids)'));
+ // --target is absolute and has no trailing slash, so the process match works.
+ assert.match(sh,/Give --target as an absolute path/);assert.match(sh,/TARGET=\$\{TARGET%\/\}/);
 });
 test('install.sh bounds each controller call, so a hung controller cannot hold it for minutes',{skip:process.platform==='win32'},()=>{
  const sh=read('install.sh');
