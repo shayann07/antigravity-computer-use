@@ -272,7 +272,7 @@
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "4573785328c31273f5aac13c478895c6ca0042c6e8217b735a255ba62918545b"
+      "sha256": "b2c3d2b18c01f17f602a5325e726dcbdd6365ab393116ca50113dda2166f7a79"
     },
     {
       "path": "server/native/Guardian.cs",
@@ -632,7 +632,7 @@
     },
     {
       "path": "server/incidents.mjs",
-      "sha256": "177caa0f9363debe95deef74a1090d4bdf951a9ba99fc189d9b441d00a29fc20"
+      "sha256": "aa8b4f426e3eb32f452f74a8b973c3cfa81d52f5fbeaa7e691f89b7a14064702"
     },
     {
       "path": "scripts/update.mjs",
