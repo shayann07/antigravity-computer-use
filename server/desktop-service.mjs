@@ -150,9 +150,12 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
           throw Object.assign(Error('This client and live service use different permission policies. Finish the owning task and shutdown before starting the intended policy.'),{code:'deployment_policy_mismatch'});
         if(name==='computer_prepare_update'){
           const state=runtime.status();
-          const allowed=!busy&&!closing&&!taskOwnership?.owner?.used&&state.task_open===false&&['idle','stopped'].includes(state.state)&&!['guardian_stop_unconfirmed','stop_persistence_failed','guard_persistence_failed'].includes(state.control_reason)&&!state.approved_apps?.length;
+          // The first condition that blocks the update is named, so a scheduled
+          // update that defers can say why.
+          const declined=busy?'request_in_progress':closing?'shutting_down':taskOwnership?.owner?.used?'task_owner_in_use':state.task_open!==false?'task_open':!['idle','stopped'].includes(state.state)?'controller_not_idle':['guardian_stop_unconfirmed','stop_persistence_failed','guard_persistence_failed'].includes(state.control_reason)?'stop_unconfirmed':state.approved_apps?.length?'apps_approved':null;
+          const allowed=declined===null;
           if(allowed)maintenanceUntil=Date.now()+30000;
-          finished=true;socket.end(JSON.stringify({ok:allowed,prepared:allowed,next_action:allowed?'shutdown_for_update':'wait_for_task_end'})+'\n');return;
+          finished=true;socket.end(JSON.stringify({ok:allowed,prepared:allowed,next_action:allowed?'shutdown_for_update':'wait_for_task_end',...(allowed?{}:{declined_because:declined})})+'\n');return;
         }
         if(maintenanceUntil>Date.now()&&!['computer_status','computer_stop','computer_shutdown'].includes(name))throw Object.assign(Error('An installation update is preparing. No new input was accepted.'),{code:'update_in_progress'});
         // #60 caller gate: a one-shot native pipe whose kernel-verified client

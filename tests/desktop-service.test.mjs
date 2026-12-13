@@ -122,6 +122,19 @@ test('update reservation refuses an idle task and unavailable task state',async(
   controlReason=undefined;state='idle';assert.equal((await request(session,'prepare_update')).prepared,true);
  }finally{await service.shutdown();fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('a refused update reservation names the condition that blocked it',async()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-declined-'));let taskOpen=true,controlReason,state='idle',apps=[];
+ const runtime={status:()=>({state,control_reason:controlReason,approved_apps:apps,task_open:taskOpen}),async close(){}};
+ const service=await serveDesktop({directory:dir,runtime});const session=JSON.parse(fs.readFileSync(service.file));
+ const why=async()=>{const reply=await request(session,'prepare_update');return reply.prepared?'allowed':reply.declined_because;};
+ try{
+  assert.equal(await why(),'task_open');
+  taskOpen=false;state='active';assert.equal(await why(),'controller_not_idle');
+  state='stopped';controlReason='guardian_stop_unconfirmed';assert.equal(await why(),'stop_unconfirmed');
+  controlReason=undefined;apps=[{pid:1}];assert.equal(await why(),'apps_approved');
+  apps=[];assert.equal(await why(),'allowed');
+ }finally{await service.shutdown();fs.rmSync(dir,{recursive:true,force:true});}
+});
 test('direct IPC refuses replay and unverified cleanup after task recovery',async t=>{
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-recovered-ipc-')),taskFile=path.join(dir,'task-state.json');
  try{storageOperation('data',dir);}catch(error){if(['storage_unsafe_ancestor','insecure_storage_ancestor','storage_permissions_conflict'].includes(error.code)){fs.rmSync(dir,{recursive:true,force:true});t.skip('native private storage qualification refused: '+error.code);return;}throw error;}

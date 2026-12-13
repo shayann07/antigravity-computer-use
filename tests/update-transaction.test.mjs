@@ -146,6 +146,26 @@ test('installer: Windows carries over a crashed task only when its controller, a
  }finally{f.cleanup();}
 });
 
+// Seen live (13 Dec): a scheduled apply on an idle 2.0.2 deferred with no
+// error and no reason, and the update just kept waiting.
+test('a scheduled apply that defers records why, and a later apply clears it',async()=>{
+ const f=fixture();try{
+  await update(f.target,'check',f);assert.equal((await update(f.target,'status',f)).last_deferral,undefined);
+  f.adapters.prepare=async()=>({ok:false,prepared:false,next_action:'wait_for_task_end',declined_because:'task_owner_in_use'});
+  const deferred=await update(f.target,'scheduled',f);
+  assert.equal(deferred.deferred,true);assert.equal(deferred.reason,'task_owner_in_use');
+  const status=await update(f.target,'status',f);
+  assert.equal(status.last_deferral.reason,'task_owner_in_use');assert.equal(status.last_deferral.next_action,'wait_for_task_end');assert.ok(Number.isFinite(status.last_deferral.at));
+  f.adapters.prepare=async()=>({ok:false,prepared:false});
+  await update(f.target,'scheduled',f);assert.equal((await update(f.target,'status',f)).last_deferral.reason,'controller_declined','an older controller without a reason still leaves a trace');
+  f.adapters.prepare=async()=>({ok:false,prepared:false,declined_because:'Not A Code!'});
+  await update(f.target,'scheduled',f);assert.equal((await update(f.target,'status',f)).last_deferral.reason,'controller_declined','free text from the controller is never stored');
+  f.adapters.prepare=async()=>({ok:true,prepared:true});
+  const applied=await update(f.target,'scheduled',f);assert.equal(applied.applied,true,JSON.stringify(applied));
+  assert.equal((await update(f.target,'status',f)).last_deferral,undefined,'an applied update clears the old reason');
+ }finally{f.cleanup();}
+});
+
 test('direct rollback refuses a companion-only uncertainty marker without changing pins',()=>{
  const f=fixture();try{
   const next=f.adapters.install({bundle:f.fresh.bundle,target:f.target});const before=fs.readFileSync(path.join(f.target,'installation.json'),'utf8');
