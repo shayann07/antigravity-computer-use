@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "a5a8ab71ea39d08717985e8f901878ff4573032a2c8e7c6df3dca5384d69c63a"
+      "sha256": "59df18ebbd49e64e6e76262b0c77749b4c0c583a0489152833fad71a7428efaa"
     },
     {
       "path": "server/version.mjs",
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "f75cf0a5cb08fd694e18066d9f9fda377a673cd96027eb59031fa425427924cc"
+      "sha256": "ec41bed9eaacb2b793686d6f9585fd2db9dcbb5eaf3885b119577c90cf97e6dc"
     },
     {
       "path": "scripts/rollback.mjs",
@@ -432,11 +432,11 @@
     },
     {
       "path": "scripts/sidecar.mjs",
-      "sha256": "30f49bd6af31c376ea356f99a1e3ec01444ebc95815e0816772eab09c499d20a"
+      "sha256": "0b1c03e933fe8d4d04e6f05b7dba96b0c35aa9a5e9a1986ed10acb020bc9328a"
     },
     {
       "path": "tests/sidecar.test.mjs",
-      "sha256": "16fd0247a95dd5766294f07472d5e73b2c9fbc259cff8898039e8a5f1688695b"
+      "sha256": "56152d5b803f763a728077295515e173e9a515add1f8d74423f83e93d790b267"
     },
     {
       "path": "server/service-lease.mjs",
@@ -532,7 +532,7 @@
     },
     {
       "path": "scripts/quick-install.mjs",
-      "sha256": "3ef586fa6b0c79c471b666d406d800834c2b03e812b230cf938f21f99880c552"
+      "sha256": "d6316aaf9f56e8362c14c0b187a2d4c1cf27bff73c58970d73ad42952b6023a0"
     },
     {
       "path": "tests/quick-install.test.mjs",
