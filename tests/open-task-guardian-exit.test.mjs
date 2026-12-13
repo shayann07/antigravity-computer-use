@@ -109,7 +109,7 @@ mac('an unconfirmed Stop after input was sent is never settled by end',async()=>
 });
 
 test('shutdown after end does not ask exited controls for another Stop',async()=>{
-  const {runtime,guardian,dir}=make();
+  const {runtime,guardian,dir}=make();runtime.platform='darwin';
   let stops=0;guardian.stopAcknowledged=async()=>{stops++;throw Object.assign(Error('No original native controls'),{code:'guardian_stop_unconfirmed'});};
   runtime.taskOpen=true;fs.writeFileSync(path.join(dir,'task-state.json'),JSON.stringify({schema:1,open:true,guard:`guard-${process.pid}-test.state`,children:[],dispatched:false,watchdogs_complete:true}));
   runtime.state='active';runtime.token='t';
@@ -121,4 +121,36 @@ test('shutdown after end does not ask exited controls for another Stop',async()=
   assert.equal(stops,0,'no Stop is requested from controls that are gone');
   const latch=readStopLatch(path.join(dir,'emergency.stop'));
   assert.ok(!latch?.unconfirmed,'no unconfirmed Stop is written by shutdown');
+});
+
+// Every case where shutdown must still ask for Stop as before.
+const settled=async({platform='darwin',taskOpen=false,proc=null,latch='stopped',held=false}={})=>{
+  const {runtime,guardian,dir}=make();runtime.platform=platform;runtime.sessions.close=()=>{};runtime.driver.inputMayBeHeld=held;
+  let stops=0;guardian.stopAcknowledged=async()=>{stops++;throw Object.assign(Error('No original native controls'),{code:'guardian_stop_unconfirmed'});};
+  runtime.state='stopped';runtime.taskOpen=taskOpen;guardian.proc=proc;
+  const file=path.join(dir,'emergency.stop');
+  if(latch==='unconfirmed')fs.writeFileSync(file+'.unconfirmed','unconfirmed:test');else if(latch)fs.writeFileSync(file,'stopped');
+  runtime.lastControlReason='guardian_exited';
+  await runtime.close().catch(()=>{});
+  return stops;
+};
+test('shutdown still asks for Stop when it may be needed',async()=>{
+  assert.equal(await settled(),0,'the settled case skips it');
+  assert.ok(await settled({latch:'unconfirmed'})>0,'an unconfirmed Stop is attempted again');
+  assert.ok(await settled({latch:null})>0,'no Stop on record');
+  assert.ok(await settled({taskOpen:true})>0,'a task still open');
+  assert.ok(await settled({proc:{pid:1}})>0,'controls process still present');
+  assert.ok(await settled({platform:'win32'})>0,'Windows is unchanged');
+  assert.ok(await settled({held:true})>0,'input may still be held');
+});
+
+test('controls exiting after the session went idle, for a task that sent input, record a Stop instead of a storage fault',async()=>{
+  const {runtime,guardian,dir}=make();
+  runtime.taskOpen=true;runtime.dispatchStarted=true;runtime.token='t';
+  // The native deadline ended the session: control reads idle, the task is still open.
+  runtime.state='idle';
+  guardian.emit('state','stopped','guardian_exited');
+  assert.equal(runtime.state,'stopped');
+  assert.notEqual(runtime.lastControlReason,'stop_persistence_failed');
+  assert.ok(readStopLatch(path.join(dir,'emergency.stop')),'a Stop is on record');
 });

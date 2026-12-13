@@ -281,7 +281,12 @@ export class Runtime {
       // to in-flight calls as a renewable session_limit.
       if(previousState==='active'&&s==='idle'&&(!reason||reason==='session_expired')&&this.token)this.sessionExpired=true;
       this.state=s;
-      if((reason==='guardian_exited'&&previousState!=='idle'||reason==='guardian_unresponsive')&&this.latchFile)try{persistRecoveryStop(this.latchFile,this.recoveredTask&&this.priorGuard?this.priorGuard:path.basename(this.guardFile),{unconfirmed:reason==='guardian_unresponsive'||priorStopUnconfirmed});}catch{}
+      // An open task that sent input still needs its Stop on record after its
+      // session went idle at the native deadline (session_expired): without
+      // one, the check below reported stop_persistence_failed, a storage
+      // fault that was not there.
+      const sentInput=this.taskOpen===true&&(this.dispatchStarted===true||this.driver?.inputMayBeHeld===true);
+      if((reason==='guardian_exited'&&(previousState!=='idle'||sentInput)||reason==='guardian_unresponsive')&&this.latchFile)try{persistRecoveryStop(this.latchFile,this.recoveredTask&&this.priorGuard?this.priorGuard:path.basename(this.guardFile),{unconfirmed:reason==='guardian_unresponsive'||priorStopUnconfirmed});}catch{}
       // Native controls that exit while idle with no open task (sleep, a host
       // crash) cannot have input in flight, yet no Stop marker was written, so
       // the check below reported stop_persistence_failed and end, shutdown and
@@ -1394,7 +1399,7 @@ export class Runtime {
     // and that failure wrote an unconfirmed Stop that then blocked ready,
     // end and shutdown (seen live after a hung helper was ended).
     let settledExit=false;
-    if(this.state==='stopped'&&this.taskOpen===false&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
+    if((this.platform??process.platform)==='darwin'&&this.state==='stopped'&&this.taskOpen===false&&this.driver?.inputMayBeHeld!==true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
       try{const latch=readStopLatch(this.latchFile);settledExit=!!latch&&latch.unconfirmed!==true&&latch.invalid!==true;}catch{}
     }
     if(!normal&&!confirmedStop&&!settledExit)await this.stop();else await this.driver.abort?.();
