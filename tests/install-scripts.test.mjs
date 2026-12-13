@@ -136,21 +136,22 @@ test('install.sh rescues an install that has only workspace-scoped launchers',{s
 // "always"), and a newer installer closes an idle controller itself. These
 // run the real rescue loop with the controller calls stubbed and real
 // processes standing in for the controller and a standby sidecar `serve`.
-const rescueHarness=({holdsIdle,statuses,task=null})=>{
+const rescueHarness=({holdsIdle,statuses,task=null,named=true,scoped=false})=>{
  const sh=read('install.sh');
  const fns=sh.slice(sh.indexOf('controller_pid() {'),sh.indexOf('clear_halted_controller\n'));
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agcu-rescue-'));
  const target=path.join(root,'install dir'),stage=path.join(root,'stage'),home=path.join(root,'home');
  fs.mkdirSync(path.join(target,'data'),{recursive:true});fs.mkdirSync(path.join(stage,'macos-bundle','scripts'),{recursive:true});fs.mkdirSync(home);
  fs.writeFileSync(path.join(stage,'macos-bundle','scripts','install.mjs'),holdsIdle?'export async function installHoldingController(){}\n':'export function install(){}\n');
- fs.writeFileSync(path.join(target,'cu.mjs'),'');
- fs.writeFileSync(path.join(target,'cu-node'),`#!/bin/sh\nexec "${process.execPath}" "$@"\n`,{mode:0o755});
+ const launcher=scoped?'cu-abc':'cu';
+ fs.writeFileSync(path.join(target,launcher+'.mjs'),'');
+ fs.writeFileSync(path.join(target,launcher+'-node'),`#!/bin/sh\nexec "${process.execPath}" "$@"\n`,{mode:0o755});
  if(task)fs.writeFileSync(path.join(target,'data','task-state.json'),JSON.stringify(task));
  // statuses: one entry per controller generation; each is a list of replies
  // (the last repeats). Generation n is the n-th sleep process started.
  const script=`set -eu
 fail() { echo "FAIL: $1"; exit 1; }
-TARGET="$1"; HOME="$2"; LOG="$3"; cd "$4"
+TARGET="$1"; HOME="$2"; LOG="$3"; cd "$4"; NAMED=${named?1:"''"}
 ${fns}
 sleep 300 >/dev/null 2>&1 & P1=$!; sleep 300 >/dev/null 2>&1 & S1=$!; sleep 300 >/dev/null 2>&1 & P2=$!
 trap 'kill "$P1" "$S1" "$P2" 2>/dev/null || true' EXIT
@@ -187,6 +188,13 @@ test('install.sh leaves an idle controller to an installer that holds it, withou
   assert.match(h.run.stdout,/DONE/,h.run.stdout+h.run.stderr);
   assert.deepEqual(h.calls,[`status ${h.p1}`],'one status, no shutdown');
  }finally{h.cleanup();}
+});
+
+test('install.sh shuts an idle controller down once when the installer cannot hold it: scoped launchers only, or a folder it is not told',{skip:process.platform!=='darwin'},()=>{
+ for(const options of [{scoped:true},{named:false}]){
+  const h=rescueHarness({holdsIdle:true,statuses:[[idle]],...options});
+  try{assert.ok(h.calls.includes(`shutdown ${h.p1}`),JSON.stringify(options)+'\n'+h.calls.join('\n'));}finally{h.cleanup();}
+ }
 });
 
 test('install.sh still shuts an idle controller down once for an installer that would refuse it',{skip:process.platform!=='darwin'},()=>{

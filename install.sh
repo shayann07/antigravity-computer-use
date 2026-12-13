@@ -58,13 +58,16 @@ tar -xzf "$ARCHIVE"
 # must look at that folder, not the default one.
 TARGET="$HOME/Library/Application Support/AntigravityComputerUse"
 POINTER="$HOME/.gemini/config/skills/computer-use/deployment.json"
+# NAMED: the installer is told this folder (pointer or --target); only then
+# does a newer installer hold its idle controller (installHoldingController).
+NAMED=
 if pointed=$(plutil -extract target raw -o - "$POINTER" 2>/dev/null) && [ -n "$pointed" ]; then
-  case "$pointed" in /*) TARGET=$pointed ;; esac
+  case "$pointed" in /*) TARGET=$pointed; NAMED=1 ;; esac
 fi
 # The first --target wins, as in install.mjs.
 previous=; chosen=
 for option in "$@"; do
-  [ "$previous" = --target ] && [ -z "$chosen" ] && TARGET=$option && chosen=1
+  [ "$previous" = --target ] && [ -z "$chosen" ] && TARGET=$option && chosen=1 && NAMED=1
   previous=$option
 done
 case "$TARGET" in /*) ;; *) fail "Give --target as an absolute path. Nothing was installed." ;; esac
@@ -142,8 +145,11 @@ clear_halted_controller() {
   # holds it off while it installs, because the App sidecar now restarts the
   # controller after every exit. Released bundles up to 2.0.3 refuse a live
   # idle controller instead, so for them this rescue still shuts it down once.
+  # The installer holds only through the global launcher (cu.mjs) of a folder
+  # it is told (controller-hold.mjs, installHoldingController); otherwise it
+  # would refuse too, so the rescue shuts it down once as well.
   holds_idle=
-  grep -q installHoldingController ./macos-bundle/scripts/install.mjs 2>/dev/null && holds_idle=1
+  if [ -n "$NAMED" ] && [ "$launcher" = "$TARGET/cu.mjs" ] && grep -q installHoldingController ./macos-bundle/scripts/install.mjs 2>/dev/null; then holds_idle=1; fi
   # Only closures of a halted controller count toward "keeps restarting". The
   # App restarts its sidecar after every exit, and a standby sidecar `serve`
   # (waiting while another controller runs) also matches install_pids, so a
