@@ -20,3 +20,9 @@ test('a recording\'s keys never reach the activity journal',async()=>{
  const quiet=src.match(/const quiet = (.*);/);assert(quiet,'journal privacy line not found');
  assert.match(quiet[1],/kind === 'record_human'/,'record_human results must stay out of the journal summary');
 });
+test('a password-box refusal asks the person to move the focus, not for diagnostics',async()=>{
+ const {recoveryAdvice}=await import('../server/recovery.mjs');const {RECOVERY_GUIDE}=await import('../server/recovery-guide.mjs');
+ const advice=recoveryAdvice({ok:false,error:{code:'password_field',message:'A password box has the focus; nothing was recorded.'}},'computer_record_human');
+ assert.equal(advice.next_action,'human_leaves_password_box');assert.equal(advice.replay_allowed,false);
+ assert.ok(RECOVERY_GUIDE.human_leaves_password_box,'the new next step has a guide entry');
+});

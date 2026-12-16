@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "e5c496311a46b304c8d4aa4bc17b7ddfbdb43628da8aa537e59c737a0389e916"
+      "sha256": "3c54a7ac14bca19194a65cc1a91c7e9908932bad9ef1e992674c113e8b08ce32"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

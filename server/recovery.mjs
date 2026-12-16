@@ -443,6 +443,9 @@ export function recoveryAdvice(result,operation){
  // already ran returned inspect_effect_without_replay above.
  if(['window_not_maximizable','window_not_resizable'].includes(code))return {...extra,next_action:'keep_window_size',replay_allowed:false};
  if(code==='obscured')return {...extra,next_action:'observe_and_retarget',replay_allowed:false};
+ // record_human refuses while a password box has the focus: nothing was recorded,
+ // and only the person can move the focus. Not a fault to diagnose.
+ if(code==='password_field')return {...extra,next_action:'human_leaves_password_box',replay_allowed:false};
  if(['bad_points','points_unsupported'].includes(code))return {...extra,next_action:'fix_drag_points',replay_allowed:false};
  if(code==='frame_options_unsupported')return {...extra,next_action:'fix_arguments_and_retry',replay_allowed:true};
  if(code==='pointer_outside_window')return {...extra,next_action:'observe_again',replay_allowed:true};
