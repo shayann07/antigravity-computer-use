@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "0bfa3523e0f80f789cd11911f2eb23b327278b72c9245a1ceb687b839bd6fb53"
+      "sha256": "8cb8dc28ed43f61aa8953ff25876dad5f617ab301338bc5727d12412195cb87c"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "5908884edaee0c949bd6e98110f5d185e0fd4dcaf6bf095be9ae7bef94f38f25"
+      "sha256": "8edf13d5da3f410edef5a3fb3955f1533a581e48ae308938ebe31c18df5909ed"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "5a40297b7ec08960e94d8afe6d4a85dec14232af64484e7a0daaf26cec489c5d"
+      "sha256": "95885dd18b273cb18032ceff0f60d5ec3f59291ca8c9644d3df1cab3baed5e3d"
     },
     {
       "path": "server/native/Glow.cs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "549582a6d6b07a3fa0781aca74b8985fb2dac6ab2e2ac1680f70e444f4b8231e"
+      "sha256": "9a3efdf2e7b3d41cfccc887853b034661513b61327e63f3c1401450e774e2b1f"
     },
     {
       "path": "scripts/desktop.mjs",

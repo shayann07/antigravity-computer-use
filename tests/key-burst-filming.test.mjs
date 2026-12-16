@@ -186,9 +186,12 @@ test('the approval card says what will happen in plain words, never the raw requ
   assert(!/[{}]|"hwnd"|observation_id|operation/.test(t),op+': '+t);
   assert(t.split('\r\n').every(l=>l.length<=220),op+' has an overlong line');
   assert.match(t,/No reason was given|Why:/);
+  const head=t.split('\r\n')[0];assert(head.length<=64&&head.endsWith('?'),op+' heading must be a short question: '+head);
  }
- assert.match(approvalText('file_dialog',{path:'C:\\a.txt',action:'save'},w),/^Save as C:\\a\.txt in notepad\./);
- assert.match(approvalText('launch',{app:'calc.exe',reason:'Open the calculator'}),/^Open calc\.exe\./);
+ assert.match(approvalText('file_dialog',{path:'C:\\a.txt',action:'save'},w),/^Save a file\?\r\nSave as C:\\a\.txt in notepad\./);
+ const long=approvalText('file_dialog',{path:'C:\\Users\\owner\\'+'deep-folder\\'.repeat(12)+'meeting.txt',action:'save'},w).split('\r\n')[1];
+ assert.match(long,/^Save as C:\\Users.*….*meeting\.txt in notepad\.$/,'a long path keeps its file name: '+long);
+ assert.match(approvalText('launch',{app:'calc.exe',reason:'Open the calculator'}),/^Open an app\?\r\nOpen calc\.exe\./);
 });
 
 test('a macOS refusal of a Windows-only option keeps the observation for the next try',async()=>{

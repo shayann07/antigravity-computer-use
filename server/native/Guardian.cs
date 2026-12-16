@@ -1399,7 +1399,10 @@ namespace Axon {
                     int step=body.GetPositionFromCharIndex(body.GetFirstCharIndexFromLine(1)).Y-body.GetPositionFromCharIndex(0).Y;
                     if(step>0)line=step;
                 }
-                return lines*line+Px(2);
+                // A path with no spaces breaks mid-word, which the line count can
+                // miss; the measured height catches it, so the last line is never cut.
+                int measured=TextRenderer.MeasureText(body.Text,face,new Size(body.ClientSize.Width,int.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPadding).Height;
+                return Math.Max(lines*line,measured)+Px(2);
             }
             // 8 px under the bar and centred on it, above it when the bar is
             // docked low; in the middle of the screen when there is no bar.

@@ -15,3 +15,8 @@ test('a recording\'s keys never reach the receipts file',async()=>{
  assert.ok(text.includes('computer_record_human'));
  for(const leak of ['hunter','h+u','space:100','record a jump'])assert.ok(!text.includes(leak),'receipt leaked '+leak);
 });
+test('a recording\'s keys never reach the activity journal',async()=>{
+ const fs=await import('node:fs');const src=fs.readFileSync(path.resolve('server/upstream-index.mjs'),'utf8');
+ const quiet=src.match(/const quiet = (.*);/);assert(quiet,'journal privacy line not found');
+ assert.match(quiet[1],/kind === 'record_human'/,'record_human results must stay out of the journal summary');
+});

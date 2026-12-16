@@ -142,6 +142,7 @@ async function callTool(r,name,a){
   const invalid=(e,i,kind)=>Object.assign(e,{code:e.code||'invalid_steps',message:(i!=null?`Step ${i+1}${kind?' ('+kind+')':''}: `:'')+e.message.replace(/\s*No input was sent\.?$/i,'').replace(/([^.!?])$/,'$1.')+' No input was sent.'});
   let plan;try{plan=a.steps.map(({kind,...rest},i)=>{try{
    const n='computer_'+kind;if(!OPS[n]&&!['computer_wait','computer_wait_change'].includes(n))throw new Error('Unsupported batch step '+kind);
+   if(kind==='record_human')throw new Error('record_human records a person and cannot be a batch step; call it on its own.');
    const properties=TOOLS.find(t=>t.name===n).inputSchema.properties;
    if(!Object.hasOwn(properties,'hwnd'))throw new Error('Batch steps must target their owner window; use explicit paste for text instead of a window-free clipboard step.');
    if(Object.hasOwn(rest,'hwnd')||Object.hasOwn(rest,'observation_id'))throw new Error('Batch steps cannot replace the owner window or frame.');

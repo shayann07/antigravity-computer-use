@@ -339,8 +339,8 @@ namespace Axon {
         // The three questions the runtime asks, as it words them.
         internal static readonly string[] PromptSamples={
             "Allow this application for this session?\r\n\r\nMeeting notes - Notepad\r\nC:\\Windows\\System32\\notepad.exe\r\nPID 18244\r\nAccess: full.\r\n\r\nTask: Type the meeting notes into Notepad and save them.\r\n\r\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data.",
-            "Save as C:\\Users\\owner\\Documents\\Projects\\Quarterly\\A-long-folder-name-that-has-no-spaces-anywhere\\meeting.txt in notepad.\r\n\r\nWhy: Save the notes as meeting.txt in Documents.\r\n\r\nOnly you can allow this.",
-            "Launch this application?\r\n\r\nOpen the calculator to check the totals.\r\n\r\n{\r\n  \"app\": \"calc.exe\",\r\n  \"args\": []\r\n}\r\n\r\nThis starts software with your account's privileges. No shell is used. Approve only if intended."
+            "Save a file?\r\nSave as C:\\Users\\owner\\Documents…ong-folder-name-that-has-no-spaces-anywhere\\meeting.txt in notepad.\r\n\r\nWhy: Save the notes as meeting.txt in Documents.\r\n\r\nOnly you can allow this.",
+            "Record your keys?\r\nRecord the keys you press in notepad for up to 15 seconds, so the agent can repeat them.\r\nOnly that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.\r\nAfter you allow it, play. Press Esc to stop early.\r\n\r\nWhy: Learn how you take the first corner, so the agent can drive it the same way.\r\n\r\nOnly you can allow this."
         };
         // ---- The Settings menu: a raised panel under the bar. A header that
         // says whose menu it is, 44-high rows, a hairline, and a footer that

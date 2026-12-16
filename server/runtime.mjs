@@ -246,6 +246,8 @@ export function approvalText(op,args={},w=null,label=''){
   const app=w?.path?String(w.path).split(/[\\/]/).pop().replace(/\.(exe|app)$/i,''):'';
   const where=app?` in ${app}`:'';
   const short=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t;};
+  // A path keeps its end, so the file name is always on the card.
+  const shortPath=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,24)+'…'+t.slice(t.length-(n-25)):t;};
   const control=label?` “${short(label,60)}”`:'';
   const secs=Math.round(Math.min(15000,Math.max(1000,Number(args.ms)||10000))/1000);
   const lines={
@@ -253,12 +255,12 @@ export function approvalText(op,args={},w=null,label=''){
       'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
       'After you allow it, play. Press Esc to stop early.'],
     launch:[`Open ${short(args.app)}.`],
-    open:[`Open ${short(args.path)}${where}.`],
+    open:[`Open ${shortPath(args.path)}${where}.`],
     close_window:[`Close ${app||'this window'}.`],
     paste:[`Paste text${where}${control}:`,`“${short(args.text)}”`],
     paste_files:[`Paste ${Array.isArray(args.paths)?args.paths.length:'some'} file(s)${where}.`],
     clipboard:[args.text!=null?'Put text on your clipboard:':'Read what is on your clipboard.',...(args.text!=null?[`“${short(args.text)}”`]:[])],
-    file_dialog:[`${args.action==='save'?'Save as':'Open'} ${short(args.path)}${where}.`],
+    file_dialog:[`${args.action==='save'?'Save as':'Open'} ${shortPath(args.path)}${where}.`],
     key:[`Press ${short(args.keys,60)}${where}.`],
     hold:[`Hold ${short(args.keys,60)}${where}.`],
     click:[`Click${control||' here'}${where}.`],
@@ -266,8 +268,11 @@ export function approvalText(op,args={},w=null,label=''){
     type:[`Type${where}${control}:`,`“${short(args.text)}”`],
     set_value:[`Fill${control||' a field'}${where} with:`,`“${short(args.text)}”`]
   }[op]||[`${op.replace(/_/g,' ')}${control}${where}.`];
+  // The card's heading is the first line, so it is a short question; the
+  // sentence under it says exactly what happens.
+  const ask={record_human:'Record your keys?',launch:'Open an app?',open:'Open this?',close_window:'Close a window?',paste:'Paste text?',paste_files:'Paste files?',clipboard:'Use your clipboard?',file_dialog:args.action==='save'?'Save a file?':'Open a file?',key:'Press keys?',hold:'Hold keys?',click:'Click?',drag:'Drag?',type:'Type text?',set_value:'Fill a field?'}[op]||'Allow this action?';
   const why=short(args.reason,200);
-  return [...lines,'',why?`Why: ${why}`:'No reason was given. Deny if you are unsure.','','Only you can allow this.'].join('\r\n');
+  return [ask,...lines,'',why?`Why: ${why}`:'No reason was given. Deny if you are unsure.','','Only you can allow this.'].join('\r\n');
 }
 
 export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}

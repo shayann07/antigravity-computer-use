@@ -27,6 +27,7 @@ const run = steps => call(runtime, 'computer_run', {hwnd: 1, observation_id: 'f'
 
 test('an invalid computer_run step reports which step, why, and that no input was sent (#122)', async () => {
  await assert.rejects(run([{kind: 'click', name: 'A'}, {kind: 'fly'}]), e => e.code === 'invalid_steps' && /^Step 2 \(fly\): Unsupported batch step fly\. No input was sent\.$/.test(e.message));
+ await assert.rejects(run([{kind: 'click', name: 'A'}, {kind: 'record_human', ms: 3000}]), e => e.code === 'invalid_steps' && /^Step 2 \(record_human\): record_human records a person and cannot be a batch step; call it on its own\. No input was sent\.$/.test(e.message));
  await assert.rejects(run([{kind: 'click', name: 'A', hwnd: 2}]), e => e.code === 'invalid_steps' && /^Step 1 \(click\): .*No input was sent\.$/.test(e.message));
  await assert.rejects(run([{kind: 'click', name: 'A'}, {kind: 'wait_change'}, {kind: 'click', x: 2, y: 3}]), e => e.code === 'invalid_steps' && /^Step 3 \(click\): A pixel action cannot use an unseen batch observation/.test(e.message) && /No input was sent\.$/.test(e.message) && !/No input was sent\..*No input was sent/.test(e.message));
 });
