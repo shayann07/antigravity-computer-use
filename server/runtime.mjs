@@ -797,7 +797,7 @@ export class Runtime {
       }
       if(op==='fit_window'||op==='resize_window'||op==='window_state')this.frames.clear();
     }
-    const generation=this.generation;let observed=null;
+    const generation=this.generation;let observed=null,checking=true;
     const payload={...args,...this.stamp(),mode:'take',__risk:args.risk==='routine'?'routine':'sensitive'};
     let hudRegion;
     delete payload.risk;delete payload.reason;delete payload.observation_id;delete payload.observe;
@@ -907,6 +907,8 @@ export class Runtime {
       }
       payload.read_fractions=regions;delete payload.read;
     }
+    // Argument checks end here; a bad_arguments refusal before this point sent nothing.
+    checking=false;
     await avoidHud();
     const preview=(await this.driver.call('authorize',{action_op:op,action_args:payload})).result;
     if(preview.sensitive){
@@ -949,7 +951,7 @@ export class Runtime {
       return result;
     });
     }catch(error){
-      if(observed&&NO_INPUT_REFUSALS.has(error?.code)&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&error?.code==='bad_arguments')&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
       throw error;
     }
     try {

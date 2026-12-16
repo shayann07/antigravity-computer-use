@@ -118,6 +118,7 @@ test('record needs a timed burst; the runtime picks the file, and the video come
  const fps=await withKey(stub());
  await assert.rejects(key(fps.r,{keys:'w:900',record_fps:10}),e=>e.code==='bad_arguments'&&/need record/.test(e.message));
  assert(!fps.events.includes('key'));
+ assert(fps.r.frames.has('o1'),'a refused argument leaves the frame usable');
  const plain=await withKey(stub());await key(plain.r,{keys:'w:900',__record_path:'C:/elsewhere/x.mp4'});
  assert.equal(plain.r.lastPayload.__record_path,undefined,'a caller never chooses where native writes');
  const s=await withKey(stub());const call=s.r.driver.call;let sent;

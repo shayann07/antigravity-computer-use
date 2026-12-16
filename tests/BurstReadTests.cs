@@ -43,9 +43,9 @@ static class BurstReadTests
         Check(third.Invoke(null, new object[] { "12" }) == null && third.Invoke(null, new object[] { "" }) == null && third.Invoke(null, new object[] { "121" }) == null, "a reading that is not tripled is not trusted");
         using (Bitmap glyph = new Bitmap(60, 40))
         {
-            using (Graphics g = Graphics.FromImage(glyph)) { g.Clear(Color.White); g.FillRectangle(Brushes.Black, 20, 10, 10, 20); }
+            using (Graphics g = Graphics.FromImage(glyph)) { g.Clear(Color.White); g.FillRectangle(Brushes.Black, 20, 10, 10, 20); g.FillRectangle(Brushes.Black, 52, 34, 3, 3); }
             using (Bitmap t = (Bitmap)tripled.Invoke(null, new object[] { glyph, 48 }))
-                Check(t.Width == 3 * 24 + 2 * 24 + 2 * 24 && t.Height == 48 + 2 * 24 && t.GetPixel(24 + 12, 48).R < 64 && t.GetPixel(24 + 2 * 48 + 12, 48).R < 64 && t.GetPixel(24 + 24 + 12, 48).R > 192, "a lone glyph is cut to its ink and set three times");
+                Check(t.Width == 3 * 24 + 2 * 24 + 2 * 24 && t.Height == 48 + 2 * 24 && t.GetPixel(24 + 12, 48).R < 64 && t.GetPixel(24 + 2 * 48 + 12, 48).R < 64 && t.GetPixel(24 + 24 + 12, 48).R > 192, "a lone glyph is cut to its ink, ignoring a speck, and set three times");
         }
         using (Bitmap empty = new Bitmap(30, 30))
         {
