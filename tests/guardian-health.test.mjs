@@ -16,7 +16,7 @@ function fakeChild({answer=true}={}){
 }
 function make(options={},childOptions={}){
  const children=[];
- const guardian=new Guardian({},{spawnProcess:()=>{const c=fakeChild(childOptions);children.push(c);return c;},host:()=>({exe:'fixture'}),bootTimeout:2000,healthIntervalMs:20,healthTimeoutMs:20,now:()=>0,...options});
+ const guardian=new Guardian({},{spawnProcess:()=>{const c=fakeChild(childOptions);children.push(c);return c;},host:()=>({exe:'fixture'}),bootTimeout:2000,healthIntervalMs:20,healthTimeoutMs:20,healthOp:'attach',now:()=>0,...options});
  // A fixed clock: a slow runner cannot make a tick look late and skip it.
  return {guardian,children};
 }
@@ -82,10 +82,12 @@ test('checks are off unless asked for, and never start the controls',async t=>{
  children[0].emit('close',0,null);
 });
 
-test('the runtime turns checks on for macOS only',async()=>{
+test('the runtime turns checks on for macOS and Windows, each with the check its controls answer',async()=>{
  const fs=await import('node:fs');
  const source=fs.readFileSync(new URL('../server/runtime.mjs',import.meta.url),'utf8');
- assert.match(source,/new Guardian\(env,\{healthIntervalMs:process\.platform==='darwin'\?10000:0\}\)/);
+ assert.match(source,/new Guardian\(env,\{healthIntervalMs:\['darwin','win32'\]\.includes\(process\.platform\)\?10000:0\}\)/);
+ const g=fs.readFileSync(new URL('../server/guardian.mjs',import.meta.url),'utf8');
+ assert.match(g,/healthOp=process\.platform==='win32'\?'visual_status':'attach'/);
 });
 
 test('a reply to any request restarts the miss count, so misses must be consecutive',async t=>{
@@ -116,4 +118,14 @@ test('status says when the controls were ended for not answering',async()=>{
  const fs=await import('node:fs');
  const source=fs.readFileSync(new URL('../server/runtime.mjs',import.meta.url),'utf8');
  assert.match(source,/!this\.guardian\.proc&&this\.guardian\.lastExit\?\.unresponsive===true\?\{controls_ended_unresponsive:true\}/);
+});
+
+test('Windows controls are checked with visual_status, which they answer; attach is silent there',async t=>{
+ stderrQuiet(t);
+ const {guardian,children}=make({healthOp:'visual_status'});
+ await guardian.start();
+ await sleep(200);
+ assert.deepEqual(children[0].signals,[],'answered checks never kill the controls');
+ assert.ok(children[0].requests.length>=2&&children[0].requests.every(m=>m.op==='visual_status'),JSON.stringify(children[0].requests));
+ await guardian.close({normal:true});
 });

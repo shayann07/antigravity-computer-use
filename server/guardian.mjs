@@ -5,7 +5,7 @@ import {ensureHost} from './build.mjs';
 import path from 'node:path';
 
 export class Guardian extends EventEmitter {
-  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,shutdownGrace=3000,killTimeout=3000,healthIntervalMs=0,healthTimeoutMs=10000,healthMisses=2,now=()=>performance.now()}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout;this.healthIntervalMs=healthIntervalMs;this.healthTimeoutMs=healthTimeoutMs;this.healthMisses=healthMisses;this.now=now; this.pending=new Map(); this.seq=0; this.state='idle'; }
+  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,shutdownGrace=3000,killTimeout=3000,healthIntervalMs=0,healthTimeoutMs=10000,healthMisses=2,healthOp=process.platform==='win32'?'visual_status':'attach',now=()=>performance.now()}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout;this.healthIntervalMs=healthIntervalMs;this.healthTimeoutMs=healthTimeoutMs;this.healthMisses=healthMisses;this.healthOp=healthOp;this.now=now; this.pending=new Map(); this.seq=0; this.state='idle'; }
   async start() {
     if(this.starting)return this.starting;
     if(this.closing||this.cleanupFailed||this.pipeFailed||this.proc&&!this.initialized)throw Object.assign(Error('Previous local controls have not exited. Inspect diagnostics before starting another.'),{code:'guardian_cleanup_unconfirmed'});
@@ -74,6 +74,9 @@ export class Guardian extends EventEmitter {
   // changes nothing; after consecutive misses, kill that process (by its own
   // handle) so the tested exit path takes over. A pending request is never
   // pinged over: the access prompt blocks the controls for up to 90 s.
+  // The check must be answered and change nothing: the Mac helper answers
+  // attach; the Windows controls answer visual_status from their UI thread
+  // (attach is silent there), so a frozen UI counts as hung too.
   watchHealth(proc){
     clearInterval(this.healthTimer);this.healthTimer=null;
     if(!(this.healthIntervalMs>0))return;
@@ -100,7 +103,7 @@ export class Guardian extends EventEmitter {
       const timer=setTimeout(()=>{if(this.pending.get(id)?.health){this.pending.delete(id);miss();}},this.healthTimeoutMs);
       timer.unref?.();
       this.pending.set(id,{health:true,timer,resolve:()=>{waiting=false;misses=0;},reject:()=>{waiting=false;}});
-      if(this.send({op:'attach',id})===false){clearTimeout(timer);this.pending.delete(id);miss();}
+      if(this.send({op:this.healthOp,id})===false){clearTimeout(timer);this.pending.delete(id);miss();}
     };
     this.healthTimer=setInterval(tick,this.healthIntervalMs);this.healthTimer.unref?.();
   }
