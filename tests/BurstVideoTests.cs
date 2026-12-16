@@ -48,6 +48,22 @@ static class BurstVideoTests
         int frames = (int)video.GetField("Frames", Any).GetValue(rec);
         Check(frames >= 15 && frames <= 40, "about 15 frames a second were written (" + frames + ")");
         Check(File.Exists(file), "the MP4 exists");
+        bool fromWindow = (bool)video.GetProperty("FromWindow", Any).GetValue(rec, null);
+        Console.WriteLine("info capture " + (fromWindow ? "window" : "screen"));
+        if (fromWindow)
+        {
+            // Read from the GPU, the recorder keeps up with 30 a second.
+            string fast = Path.Combine(Path.GetDirectoryName(file), "burst-video-30.mp4");
+            var clock30 = System.Diagnostics.Stopwatch.StartNew();
+            object rec30 = Activator.CreateInstance(video, Any, null, new object[] { form.Handle, fast, 30, 960, clock30 }, null);
+            video.GetMethod("Start", Any).Invoke(rec30, new object[] { 1500 });
+            var until30 = clock30.ElapsedMilliseconds + 2000;
+            while (clock30.ElapsedMilliseconds < until30) { tick.Text = (n++).ToString(); Application.DoEvents(); Thread.Sleep(30); }
+            bool ok30 = (bool)video.GetMethod("Stop", Any).Invoke(rec30, null);
+            int frames30 = (int)video.GetField("Frames", Any).GetValue(rec30);
+            Check(ok30 && frames30 >= 45, "a window read from the GPU is filmed at close to 30 a second (" + frames30 + " frames in 2 s)");
+            try { File.Delete(fast); } catch { }
+        }
         if (File.Exists(file))
         {
             byte[] head = new byte[12];

@@ -1,7 +1,8 @@
 // Video for game bursts (#203): the approved window filmed to an H.264 MP4
 // while a burst runs, with Windows' own Media Foundation encoder (no extra
-// install). Frames come from the same capture as burst frames, so a covered
-// window is never filmed through other apps. Each frame keeps the moment it
+// install). Frames come from Windows Graphics Capture, which reads only that
+// window's own pixels; without it, from the same screen capture as burst frames,
+// so a covered window is never filmed through other apps. Each frame keeps the moment it
 // was taken, so a slow capture shows as a held frame, never as sped-up time.
 // Windows editions without the H.264 encoder (N editions without the Media
 // Feature Pack) report the video as unavailable.
@@ -26,9 +27,11 @@ namespace Axon
         readonly ManualResetEvent ready = new ManualResetEvent(false);
         volatile bool stopping;
         Thread thread;
+        WindowFrames gpu;
         internal string Error;
         internal int Frames, Width, Height;
         internal long FirstMs = -1, LastMs = -1;
+        internal bool FromWindow { get { return gpu != null; } }
 
         internal BurstVideo(IntPtr window, string path, int fps, int maxWidth, System.Diagnostics.Stopwatch clock)
         {
@@ -75,31 +78,28 @@ namespace Axon
             try
             {
                 MFStartup(0x20070, 0); started = true;
-                Bitmap first = FrameSheet.Capture(window, maxWidth);
-                if (first == null) { Error = "the window could not be captured"; return; }
-                Size size = FitSize(first.Width, first.Height, maxWidth);
+                // Windows Graphics Capture reads the window from the GPU, far
+                // cheaper than copying the screen; the screen copy remains when
+                // it is unavailable.
+                gpu = WindowFrames.Open(window, 1000);
+                Bitmap first = gpu != null ? null : FrameSheet.CaptureFull(window);
+                if (gpu == null && first == null) { Error = "the window could not be captured"; return; }
+                Size size = gpu != null ? FitSize(gpu.Width, gpu.Height, maxWidth) : FitSize(first.Width, first.Height, maxWidth);
                 Width = size.Width; Height = size.Height;
                 int stream;
                 // Opening the encoder can take a second or two when other
                 // capture starts at the same time; the sizing picture is stale
                 // by then, so filming starts with a fresh one.
-                first.Dispose();
+                if (first != null) first.Dispose();
                 writer = Open(path, Width, Height, fps, out stream);
                 using (Bitmap canvas = new Bitmap(Width, Height, PixelFormat.Format32bppRgb))
                 {
                     long due = clock.ElapsedMilliseconds;
-                    Bitmap frame = FrameSheet.Capture(window, maxWidth);
                     while (true)
                     {
                         long at = clock.ElapsedMilliseconds;
-                        if (frame != null)
+                        if (Draw(canvas))
                         {
-                            using (frame)
-                            using (Graphics g = Graphics.FromImage(canvas))
-                            {
-                                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-                                g.DrawImage(frame, new Rectangle(0, 0, Width, Height));
-                            }
                             if (FirstMs < 0) FirstMs = at;
                             Write(writer, stream, canvas, (at - FirstMs) * 10000L, 10000000L / fps);
                             LastMs = at; Frames++;
@@ -111,7 +111,6 @@ namespace Axon
                         if (due < now) due = now;
                         while (!stopping && clock.ElapsedMilliseconds < due) Thread.Sleep(2);
                         if (stopping) break;
-                        frame = FrameSheet.Capture(window, maxWidth);
                     }
                 }
                 writer.DoFinalize();
@@ -120,8 +119,27 @@ namespace Axon
             finally
             {
                 if (writer != null) Marshal.ReleaseComObject(writer);
+                if (gpu != null) gpu.Dispose();
                 if (started) { try { MFShutdown(); } catch { } }
                 ready.Set();
+            }
+        }
+
+        // The window's current picture scaled into the canvas, from the GPU
+        // capture when open, else from the screen. False when none was taken.
+        bool Draw(Bitmap canvas)
+        {
+            using (Graphics g = Graphics.FromImage(canvas))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                Rectangle dest = new Rectangle(0, 0, Width, Height);
+                if (gpu != null) return gpu.DrawLatest(g, dest);
+                using (Bitmap frame = FrameSheet.CaptureFull(window))
+                {
+                    if (frame == null) return false;
+                    g.DrawImage(frame, dest);
+                    return true;
+                }
             }
         }
 

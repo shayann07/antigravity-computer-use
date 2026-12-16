@@ -99,12 +99,21 @@ namespace Axon
         // covering-window pixels are never substituted.
         internal static Bitmap Capture(IntPtr h, int maxWidth)
         {
+            using (Bitmap full = CaptureFull(h))
+                return full == null ? null : Scale(full, maxWidth);
+        }
+
+        // The same picture at the window's own size, for callers that scale
+        // it themselves (a video frame scales once, straight into its canvas).
+        internal static Bitmap CaptureFull(IntPtr h)
+        {
             Native.RECT wr;
             if (h == IntPtr.Zero || !Native.GetWindowRect(h, out wr)) return null;
             Native.RECT vr = Native.VisibleFrame(h, wr);
             int w = vr.Right - vr.Left, ht = vr.Bottom - vr.Top;
             if (w <= 0 || ht <= 0) return null;
-            using (Bitmap full = new Bitmap(w, ht, PixelFormat.Format24bppRgb))
+            Bitmap full = new Bitmap(w, ht, PixelFormat.Format24bppRgb);
+            try
             {
                 bool ok = false;
                 if (Native.IsUnobscured(h, vr))
@@ -124,9 +133,10 @@ namespace Axon
                         finally { g.ReleaseHdc(hdc); }
                     }
                 }
-                if (!ok) return null;
-                return Scale(full, maxWidth);
+                if (!ok) { full.Dispose(); return null; }
+                return full;
             }
+            catch { full.Dispose(); throw; }
         }
 
         internal static Bitmap Scale(Bitmap src, int maxWidth)

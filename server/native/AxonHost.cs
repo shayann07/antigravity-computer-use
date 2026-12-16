@@ -4261,6 +4261,9 @@ namespace Axon
             record["fps"] = seconds > 0 ? Math.Round((video.Frames - 1) / seconds, 1) : 0.0;
             record["width"] = video.Width; record["height"] = video.Height;
             record["started_ms"] = video.FirstMs - keysFrom;
+            // "window": read from the GPU, full frame rate; "screen": the
+            // slower screen copy used where Windows Graphics Capture is missing.
+            record["capture"] = video.FromWindow ? "window" : "screen";
             res["record"] = record;
         }
 
