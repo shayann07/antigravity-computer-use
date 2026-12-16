@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "9a3efdf2e7b3d41cfccc887853b034661513b61327e63f3c1401450e774e2b1f"
+      "sha256": "fec8dc2065dc4ad4c248e10815597028b0cca8194676f6180a2ee64f8bff0fc4"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -344,7 +344,7 @@
     },
     {
       "path": "scripts/arguments.mjs",
-      "sha256": "3a23df8e5fdcc1eea65b9aefdf59d3d6281f3aed79c7d6e7fb8597c4818de22d"
+      "sha256": "d2dd15adf08b9ab95870afb75e648d229ef4de72eff738c6ae8b1842d491dad2"
     },
     {
       "path": "server/receipts.mjs",
@@ -352,7 +352,7 @@
     },
     {
       "path": "tests/arguments.test.mjs",
-      "sha256": "83c32d3269fbae9f4b5eddbe8e830296bb7d7119f320a4f7b4873ca1f57374b5"
+      "sha256": "a61227a23e831233bd2430d3e4ba9c873410ef3a4790764931d3a92d130317bc"
     },
     {
       "path": "tests/receipts.test.mjs",
