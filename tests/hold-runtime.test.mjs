@@ -18,6 +18,7 @@ function stub(){
    if(op==='authorize')return {result:{sensitive:false}};
    if(op==='hold')return {result:{holding:{keys:['w'],hwnd:7,held_ms:0,ms_left:5000}}};
    if(op==='release')return {result:{released:{keys:['w'],released:'release',held_ms:900}}};
+   if(op==='reflex')return {result:{ended:'deadline',ticks:30,achieved_hz:14.8,rules:[{key:'a',fired:2}]}};
    if(op==='look')return {result:{moved:[40,0],steps:12,steps_sent:12,holding:{keys:['w'],hwnd:7,held_ms:300,ms_left:4700}}};
    if(op==='key')return {result:{held_ms:100,adopted_keys:['w']}};
    throw Error('unexpected op '+op);
@@ -86,4 +87,20 @@ test('looking around keeps a hold down; a click ends it',{skip:process.platform=
  const out=await call(r,'computer_look',args({observation_id:'o2',dx:40,dy:0,ms:100}));clearTimeout(r.holdBackstop);
  assert.deepEqual(out.result.moved,[40,0]);assert.deepEqual(r.driver.holding.keys,['w'],'still held after look');
  assert.equal(sent.find(s=>s.op==='look').payload.dx,40);
+});
+
+test('reflex rules parse from text, regions become fractions of the last image, bad rules send nothing',async()=>{
+ const {parseReflexRule}=await import('../server/runtime.mjs');
+ assert.deepEqual(parseReflexRule('region 600,500,200,60 mean_x < 0.45 -> tap a 80'),{region:[600,500,200,60],metric:'mean_x',op:'<',value:0.45,action:'tap',key:'a',ms:80});
+ assert.deepEqual(parseReflexRule('region 0,0,10,10 changed > 0.3 -> hold space'),{region:[0,0,10,10],metric:'changed',op:'>',value:0.3,action:'hold',key:'space'});
+ for(const bad of ['region 1,2,3 mean > 0.5 -> tap a 80','region 1,2,3,4 speed > 0.5 -> tap a','region 1,2,3,4 mean = 0.5 -> tap a','mean > 0.5 -> tap a'])assert.throws(()=>parseReflexRule(bad),e=>e.code==='bad_arguments',bad);
+ if(process.platform==='darwin')return;
+ const {r,sent}=stub();r.lastImageSize=new Map([[7,{width:800,height:600}]]);r.zoomFractions=Runtime.prototype.zoomFractions;
+ await call(r,'computer_reflex',args({rules:['region 400,300,200,150 mean_x < 0.45 -> tap a 80'],hold:'w',ms:2000}));
+ const sentReflex=sent.find(s=>s.op==='reflex');assert(sentReflex,'reflex sent');
+ const reg=sentReflex.payload.rules[0].region;assert.equal(reg.length,4);assert(reg.every(v=>v>=0&&v<=1),JSON.stringify(reg));
+ assert(sentReflex.payload.__session_left_ms>0);
+ const before=sent.length;
+ await assert.rejects(call(r,'computer_reflex',args({observation_id:'o2',rules:['region 700,500,500,500 mean > 0.5 -> tap a 80'],ms:1000})),e=>e.code==='bad_arguments');
+ assert(!sent.slice(before).some(s=>s.op==='reflex'),'a region outside the image sends nothing');
 });

@@ -641,7 +641,7 @@ namespace Axon
                     _busy = IsActingOp(op);
                     // Any other action ends a hold first; a timed burst on the
                     // same window adopts the held keys instead (OpKeyBurst).
-                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && op != "look" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
+                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && op != "look" && op != "reflex" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
                     // Which window the user had in front before this action,
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
@@ -703,6 +703,7 @@ namespace Axon
                 case "key": return OpKey(a);
                 case "hold": return OpHold(a);
                 case "look": return OpLook(a);
+                case "reflex": return OpReflex(a);
                 case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
                 case "focus": return OpFocus(a);
@@ -4322,6 +4323,52 @@ namespace Axon
             return res;
         }
 
+        // A bounded rule loop (#203): pixel figures of the window tap or hold
+        // keys several times a second. Keys held from an earlier call on the
+        // same window are adopted as its base keys; every key is lifted at the end.
+        static object OpReflex(Dictionary<string, object> a)
+        {
+            List<ReflexRule> rules = new List<ReflexRule>();
+            object[] raw = Get(a, "rules") as object[];
+            System.Collections.ArrayList list = Get(a, "rules") as System.Collections.ArrayList;
+            if (raw == null && list != null) raw = list.ToArray();
+            if (raw == null || raw.Length == 0 || raw.Length > ReflexPolicy.MaxRules) throw new AxonError("bad_arguments", "reflex takes 1 to " + ReflexPolicy.MaxRules + " rules. No input was sent.", null);
+            foreach (object r in raw) rules.Add(ReflexPolicy.Rule(r as Dictionary<string, object>, VkOf));
+            long ms = Long(Get(a, "ms"), 0);
+            if (ms <= 0 || ms > ReflexPolicy.MaxMs) throw new AxonError("bad_arguments", "reflex runs 1 to " + ReflexPolicy.MaxMs + " ms. No input was sent.", null);
+            long left = Long(Get(a, "__session_left_ms"), -1);
+            if (left >= 0 && ms > left) ms = left;
+            int hz = Int(Get(a, "hz"), ReflexPolicy.DefaultHz);
+            if (hz < ReflexPolicy.MinHz || hz > ReflexPolicy.MaxHz) throw new AxonError("bad_arguments", "reflex runs at " + ReflexPolicy.MinHz + " to " + ReflexPolicy.MaxHz + " Hz. No input was sent.", null);
+            string holdSpec = Str(Get(a, "hold"));
+            HashSet<ushort> baseKeys = string.IsNullOrEmpty(holdSpec) ? new HashSet<ushort>() : HoldPolicy.ParseKeys(holdSpec, VkOf);
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "reflex needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            // Held keys on this window stay down as base keys; their names are known.
+            HashSet<ushort> adopted = _holds.Adopt(window);
+            HashSet<ushort> lifted = new HashSet<ushort>();
+            foreach (ushort vk in adopted) if (!baseKeys.Contains(vk)) { lifted.Add(vk); }
+            foreach (ushort vk in lifted) { try { Native.KeyUp(vk); } catch { } }
+            ReflexRunner runner = new ReflexRunner(
+                delegate { return FrameSheet.Capture(window, 320); },
+                delegate(ushort vk) { if (adopted.Contains(vk) && !lifted.Contains(vk)) { adopted.Remove(vk); return; } Native.KeyDown(vk); },
+                delegate(ushort vk) { Native.KeyUp(vk); },
+                delegate { try { ControlFence.Check(); return null; } catch (AxonError e) { return e.Code; } },
+                delegate { return ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()); },
+                delegate { return _holdClock.ElapsedMilliseconds; },
+                delegate(int wait) { System.Threading.Thread.Sleep(wait); });
+            bool fineTimer = Native.timeBeginPeriod(1) == 0;
+            try
+            {
+                foreach (KeyValuePair<string, object> kv in runner.Run(rules, baseKeys, ms, hz)) res[kv.Key] = kv.Value;
+            }
+            finally { if (fineTimer) Native.timeEndPeriod(1); }
+            return res;
+        }
+
         // Lets held keys go now. Works after a Stop: releasing is never refused.
         static object OpRelease(Dictionary<string, object> a)
         {
@@ -5780,7 +5827,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

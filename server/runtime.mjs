@@ -20,7 +20,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','hold','look','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','look','reflex','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -50,6 +50,14 @@ const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior acto
 // worker's own pre-send checks; the observation they cite stays usable.
 // A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
 export const TIMED_BURST=/:\d/;
+// A reflex rule as text: "region X,Y,W,H METRIC OP VALUE -> tap KEY MS" or
+// "... -> hold KEY". The region is in the pixels of the last full image.
+const REFLEX_RULE=/^\s*region\s+(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s+(mean_x|mean|changed)\s*([<>])\s*([\d.]+)\s*->\s*(tap|hold)\s+([a-z0-9]+)(?:\s+(\d+))?\s*$/i;
+export function parseReflexRule(text){
+ const m=REFLEX_RULE.exec(String(text));
+ if(!m)throw Object.assign(new Error(`Rule "${String(text).slice(0,80)}" is not "region X,Y,W,H mean|mean_x|changed <|> VALUE -> tap KEY MS" or "-> hold KEY". No input was sent.`),{code:'bad_arguments'});
+ return {region:[+m[1],+m[2],+m[3],+m[4]],metric:m[5].toLowerCase(),op:m[6],value:+m[7],action:m[8].toLowerCase(),key:m[9].toLowerCase(),...(m[10]?{ms:+m[10]}:{})};
+}
 const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
 const UNSENT_REFUSALS=new Set(['bad_keys','pointer_outside_window','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported','frame_options_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
@@ -225,6 +233,7 @@ export function observedIndex(elements,selector){
 // outcome mid-word. Give it time in proportion to its length; the desktop
 // client's own 100 s deadline still bounds the whole request.
 export function actionDeadline(op,payload){
+  if(op==='reflex')return {timeoutMs:Math.max(0,Number(payload?.ms)||0)+10000};
   if(op!=='type'||typeof payload?.text!=='string')return undefined;
   return {timeoutMs:30000+payload.text.length*120};
 }
@@ -868,9 +877,16 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       // Chosen frame moments, crops, HUD insets and more than 8 frames are
       // Windows-only for now; macOS would ignore them, so they are refused.
-      if((op==='hold'||op==='look'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+      if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
       // A hold never outlasts the session: native clamps it to what is left.
       // Not part of the approval fingerprint (leading __).
+      if(op==='reflex'){
+        const rules=(Array.isArray(payload.rules)?payload.rules:[payload.rules]).map(parseReflexRule);
+        for(const rule of rules){try{rule.region=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rule.region);}catch(error){if(error.code==='no_image')throw error;throw Object.assign(new Error('A reflex region must lie inside the last full image of this window. No input was sent.'),{code:'bad_arguments'});}}
+        payload.rules=rules;
+        if(Date.now()+Number(payload.ms||0)>=this.deadline)fail('session_limit','Too little session time is left for this reflex run. No input was sent.');
+        payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
+      }
       if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
       if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
       // Frame moments go to native as one list; crops are given in the pixels
@@ -896,7 +912,7 @@ export class Runtime {
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
       // from capture, exactly as burst does, and always show them again.
-      const filming=op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys));
+      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
