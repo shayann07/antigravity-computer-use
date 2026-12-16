@@ -30,6 +30,9 @@ namespace Axon
         // Text read in each requested region, in order (null entries when OCR
         // was unavailable); null when nothing was asked.
         internal string[] Read;
+        // The read regions cut at capture time; read after the burst so the
+        // OCR never delays a later frame.
+        internal Bitmap[] ReadParts;
     }
 
     // What a filmed burst captures: when, which part, and an optional inset.
@@ -361,7 +364,7 @@ namespace Axon
                         byte[] samples;
                         double[] fig = FrameSheet.Figures(b, prev, out samples);
                         frame.Brightness = fig[0]; frame.Changed = fig[1]; prev = samples;
-                        if (read != null) frame.Read = ReadRegions(b);
+                        if (read != null) frame.ReadParts = CutRegions(b);
                         if (crop != null || hud != null || b.Width > width) { Bitmap cut = FrameSheet.Cut(b, crop, hud, width); b.Dispose(); b = cut; }
                     }
                 }
@@ -374,25 +377,44 @@ namespace Axon
         // OCR reported unavailable (engine missing or too slow) on some frame.
         internal bool ReadUnavailable { get { return readUnavailable; } }
 
-        string[] ReadRegions(Bitmap b)
+        Bitmap[] CutRegions(Bitmap b)
         {
-            string[] texts = new string[read.Count];
+            Bitmap[] parts = new Bitmap[read.Count];
             for (int r = 0; r < read.Count; r++)
             {
                 double[] f = read[r];
                 Rectangle rect = FrameSheet.CropRect(b.Width, b.Height, f[0], f[1], f[2], f[3]);
-                if (rect.Width < 1 || rect.Height < 1) continue;
-                using (Bitmap part = b.Clone(rect, PixelFormat.Format32bppArgb)) texts[r] = WindowsOcr.ReadText(part, 1000);
-                if (texts[r] == null) readUnavailable = true;
+                if (rect.Width >= 1 && rect.Height >= 1) parts[r] = b.Clone(rect, PixelFormat.Format32bppArgb);
             }
-            return texts;
+            return parts;
+        }
+
+        void ReadParts(List<SheetFrame> taken)
+        {
+            foreach (SheetFrame frame in taken)
+            {
+                Bitmap[] parts = frame.ReadParts;
+                if (parts == null) continue;
+                frame.ReadParts = null;
+                string[] texts = new string[parts.Length];
+                for (int r = 0; r < parts.Length; r++)
+                {
+                    if (parts[r] == null) continue;
+                    using (Bitmap part = parts[r]) texts[r] = WindowsOcr.ReadText(part, 1000);
+                    if (texts[r] == null) readUnavailable = true;
+                }
+                frame.Read = texts;
+            }
         }
 
         internal List<SheetFrame> Stop()
         {
             stopping = true;
             if (thread != null) thread.Join(2000);
-            lock (frames) return new List<SheetFrame>(frames);
+            List<SheetFrame> taken;
+            lock (frames) taken = new List<SheetFrame>(frames);
+            if (read != null) ReadParts(taken);
+            return taken;
         }
     }
 }

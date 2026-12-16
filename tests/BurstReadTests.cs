@@ -80,6 +80,13 @@ static class BurstReadTests
         form.Close();
 
         Check(frames.Count == 3, "three frames captured with reading on (" + frames.Count + ")");
+        long[] due = { 300, 600, 860 };
+        for (int i = 0; i < frames.Count && i < due.Length; i++)
+        {
+            long at = (long)frameType.GetField("AtMs", Any).GetValue(frames[i]);
+            // Reading happens after the burst, so it never makes a frame late.
+            Check(at >= due[i] && at < due[i] + 150, "frame " + (i + 1) + " taken on time (" + at + " ms, due " + due[i] + ")");
+        }
         foreach (object f in frames)
         {
             string[] read = (string[])frameType.GetField("Read", Any).GetValue(f);
