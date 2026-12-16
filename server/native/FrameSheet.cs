@@ -336,8 +336,14 @@ namespace Axon
             return i == count - 1 ? Math.Max(0, totalMs - 40) : totalMs * (i + 1) / count;
         }
 
-        internal void Start()
+        internal void Start() { Start(0); }
+
+        // Frame moments count from the first key, which goes down offsetMs
+        // after the burst clock started (listening and video start first).
+        long offset;
+        internal void Start(long offsetMs)
         {
+            offset = offsetMs;
             thread = new Thread(Run);
             thread.IsBackground = true;
             thread.Start();
@@ -350,10 +356,10 @@ namespace Axon
             int captureWidth = crop != null || hud != null || read != null ? Math.Max(width, 1600) : width;
             for (int i = 0; i < count && !stopping; i++)
             {
-                long due = Due(i, count, totalMs, at);
+                long due = Due(i, count, totalMs, at) + offset;
                 while (!stopping && clock.ElapsedMilliseconds < due) Thread.Sleep(5);
                 if (stopping) break;
-                long taken = clock.ElapsedMilliseconds;
+                long taken = clock.ElapsedMilliseconds - offset;
                 Bitmap b = null;
                 SheetFrame frame = new SheetFrame { AtMs = taken, Label = "t=" + taken.ToString(CultureInfo.InvariantCulture) + " ms" };
                 try

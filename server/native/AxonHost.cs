@@ -4054,7 +4054,7 @@ namespace Axon
             {
                 if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record needs the approved window. No input was sent.", null);
                 video = new BurstVideo(window, recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
-                video.Start(1500);
+                video.Start(3000);
             }
             // Optional frame pacing: present times of the approved window.
             BurstPacing pacing = null; List<long> paced = null;
@@ -4064,9 +4064,12 @@ namespace Axon
                 pacing = new BurstPacing(window);
                 pacing.Start(1500);
             }
-            if (recorder != null) recorder.Start();
+            // Listening, video and pacing take a moment to start; keys, segment
+            // ends, frame moments and held_ms all count from the first key.
+            long keysFrom = clock.ElapsedMilliseconds, keysUntil = -1;
+            if (recorder != null) recorder.Start(keysFrom);
             int done = 0, misses = 0;
-            long scheduled = 0;
+            long scheduled = keysFrom;
             bool focusLost = false, released = true;
             AxonError stopped = null;
             // A Stop that kills this worker leaves it unable to answer. It
@@ -4084,7 +4087,7 @@ namespace Axon
                     ev["event"] = "burst_progress";
                     ev["segments"] = segments.Count;
                     ev["segments_completed"] = done;
-                    ev["held_ms"] = now;
+                    ev["held_ms"] = now - keysFrom;
                     WriteLine(ev);
                 }
                 catch { }
@@ -4125,6 +4128,7 @@ namespace Axon
                 {
                     foreach (ushort vk in down) Native.KeyUp(vk);
                     down.Clear();
+                    keysUntil = clock.ElapsedMilliseconds;
                     ControlFence.CheckKeyboard();
                     if (window == IntPtr.Zero || ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()))
                     {
@@ -4162,6 +4166,7 @@ namespace Axon
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 else foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
+                if (keysUntil < 0) keysUntil = clock.ElapsedMilliseconds;
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
                 if (recorder != null) shots = recorder.Stop();
@@ -4179,7 +4184,7 @@ namespace Axon
                 details["sent"] = spec;
                 details["segments"] = segments.Count;
                 details["segments_completed"] = done;
-                details["held_ms"] = clock.ElapsedMilliseconds;
+                details["held_ms"] = keysUntil - keysFrom;
                 details["interrupted"] = "stopped";
                 details["keys_released"] = true;
                 details["released_keys"] = heldAtInterrupt ?? new List<object>();
@@ -4204,8 +4209,8 @@ namespace Axon
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
             }
-            if (listener != null) AudioReport(res, listener, heard);
-            if (video != null) VideoReport(res, video, filmed, recordPath);
+            if (listener != null) AudioReport(res, listener, heard, keysFrom);
+            if (video != null) VideoReport(res, video, filmed, recordPath, keysFrom);
             if (pacing != null)
             {
                 Dictionary<string, object> figures = pacing.Error == null ? BurstPacing.Figures(paced) : null;
@@ -4215,7 +4220,7 @@ namespace Axon
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
-            res["held_ms"] = clock.ElapsedMilliseconds;
+            res["held_ms"] = keysUntil - keysFrom;
             // Keys were sent before focus left, so this is a partial result, not a
             // refusal: the agent observes and decides, it never replays the burst.
             if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; res["released_keys"] = heldAtInterrupt ?? new List<object>(); }
@@ -4245,7 +4250,7 @@ namespace Axon
             });
 
         // The burst video, written by native to the path the runtime chose.
-        static void VideoReport(Dictionary<string, object> res, BurstVideo video, bool filmed, string path)
+        static void VideoReport(Dictionary<string, object> res, BurstVideo video, bool filmed, string path, long keysFrom)
         {
             if (!filmed) { res["record_unavailable"] = "No video was written: " + (video.Error ?? "no frame was captured") + "."; return; }
             Dictionary<string, object> record = new Dictionary<string, object>();
@@ -4255,17 +4260,17 @@ namespace Axon
             record["frames"] = video.Frames;
             record["fps"] = seconds > 0 ? Math.Round((video.Frames - 1) / seconds, 1) : 0.0;
             record["width"] = video.Width; record["height"] = video.Height;
-            record["started_ms"] = video.FirstMs;
+            record["started_ms"] = video.FirstMs - keysFrom;
             res["record"] = record;
         }
 
-        static void AudioReport(Dictionary<string, object> res, AudioListener listener, float[] heard)
+        static void AudioReport(Dictionary<string, object> res, AudioListener listener, float[] heard, long keysFrom)
         {
             if (listener.Error != null || heard == null) { res["audio_unavailable"] = "No audio was captured: " + (listener.Error ?? "capture did not start") + "."; return; }
             Dictionary<string, object> audio = new Dictionary<string, object>();
             audio["window_ms"] = 250;
             audio["seconds"] = Math.Round(heard.Length / (double)AudioListener.Rate, 2);
-            audio["windows"] = AudioFigures.Windows(heard, AudioListener.Rate, 250, Math.Max(0, listener.StartedMs));
+            audio["windows"] = AudioFigures.Windows(heard, AudioListener.Rate, 250, Math.Max(0, listener.StartedMs) - keysFrom);
             double sum = 0, peak = 0;
             foreach (float v in heard) { sum += v * v; if (Math.Abs(v) > peak) peak = Math.Abs(v); }
             audio["rms_db"] = heard.Length == 0 ? AudioFigures.FloorDb : AudioFigures.Db(Math.Sqrt(sum / heard.Length));

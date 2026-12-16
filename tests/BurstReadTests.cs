@@ -87,10 +87,9 @@ static class BurstReadTests
         ((IList)readList).Add(new double[] { 0, 0.12, 0.5, 0.3 });
         ((IList)readList).Add(new double[] { 0.5, 0.6, 0.5, 0.4 });
         object recorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 3, 900L, 480, clock, null, null, null, readList }, null);
-        recorderType.GetMethod("Start", Any).Invoke(recorder, null);
+        recorderType.GetMethod("Start", Any, null, Type.EmptyTypes, null).Invoke(recorder, null);
         while (clock.ElapsedMilliseconds < 1100) { Application.DoEvents(); Thread.Sleep(10); }
         IList frames = (IList)recorderType.GetMethod("Stop", Any).Invoke(recorder, null);
-        form.Close();
 
         Check(frames.Count == 3, "three frames captured with reading on (" + frames.Count + ")");
         long[] due = { 300, 600, 860 };
@@ -109,6 +108,25 @@ static class BurstReadTests
             Check(read[1] == "", "the empty region reads empty (got '" + read[1] + "')");
         }
         Check(!(bool)recorderType.GetProperty("ReadUnavailable", Any).GetValue(recorder, null), "OCR was available throughout");
+        // Keys go down after listening and video start: frame moments count
+        // from the first key, not from when the burst clock started.
+        var late = System.Diagnostics.Stopwatch.StartNew();
+        Thread.Sleep(800);
+        long keysFrom = late.ElapsedMilliseconds;
+        object offsetRecorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 2, 600L, 320, late }, null);
+        recorderType.GetMethod("Start", Any, null, new[] { typeof(long) }, null).Invoke(offsetRecorder, new object[] { keysFrom });
+        Thread.Sleep(3000); // ample: a loaded test machine captures slowly
+        IList offsetFrames = (IList)recorderType.GetMethod("Stop", Any).Invoke(offsetRecorder, null);
+        // A loaded machine can lose the last frame (see the timing check
+        // above); the offset shows on whichever frames were taken.
+        Check(offsetFrames.Count >= 1, "offset frames taken (" + offsetFrames.Count + ")");
+        long[] dueAfterKeys = { 300, 560 };
+        for (int i = 0; i < offsetFrames.Count && i < 2; i++)
+        {
+            long at = (long)frameType.GetField("AtMs", Any).GetValue(offsetFrames[i]);
+            Check(at >= dueAfterKeys[i] && at < dueAfterKeys[i] + 200, "frame " + (i + 1) + " counts from the first key (" + at + " ms, due " + dueAfterKeys[i] + "; the clock had run 800 ms)");
+        }
+        form.Close();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         return failures == 0 ? 0 : 1;
     }

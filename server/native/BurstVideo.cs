@@ -80,11 +80,15 @@ namespace Axon
                 Size size = FitSize(first.Width, first.Height, maxWidth);
                 Width = size.Width; Height = size.Height;
                 int stream;
+                // Opening the encoder can take a second or two when other
+                // capture starts at the same time; the sizing picture is stale
+                // by then, so filming starts with a fresh one.
+                first.Dispose();
                 writer = Open(path, Width, Height, fps, out stream);
                 using (Bitmap canvas = new Bitmap(Width, Height, PixelFormat.Format32bppRgb))
                 {
                     long due = clock.ElapsedMilliseconds;
-                    Bitmap frame = first;
+                    Bitmap frame = FrameSheet.Capture(window, maxWidth);
                     while (true)
                     {
                         long at = clock.ElapsedMilliseconds;
