@@ -70,20 +70,23 @@ namespace Axon
         [DllImport("user32.dll")] internal static extern bool IsHungAppWindow(IntPtr h);
         // A window whose thread is not pumping messages. Every UI Automation
         // call into it would block until it recovers, so callers skip it.
-        // Windows' own hung flag is only a hint: a game that renders and polls
-        // input but has seen no input for a few seconds is flagged as hung
-        // (#202). The window counts as hung only when it also leaves a plain
-        // WM_NULL unanswered for HungConfirmMs.
+        // Windows' own hung flag is only a hint: a packaged game that kept
+        // rendering and taking input was flagged as hung after a few idle
+        // seconds (#202). A flagged window counts as hung only when it also
+        // leaves a plain WM_NULL unanswered for HungConfirmMs.
         internal const uint HungConfirmMs = 500;
         internal static bool WindowHung(IntPtr h)
         {
             if (h == IntPtr.Zero || !IsWindow(h)) return false;
             IntPtr res;
-            // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window,
-            // and fails at once when Windows has flagged the window as hung.
-            if (!IsHungAppWindow(h) && SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
-            // Second opinion without SMTO_ABORTIFHUNG: waits for the window's
-            // thread to take the message, however Windows has flagged it.
+            if (!IsHungAppWindow(h))
+            {
+                // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window.
+                if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
+                return IsWindow(h);
+            }
+            // Flagged: a second opinion without SMTO_ABORTIFHUNG waits for the
+            // window's thread to take the message.
             if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0000, HungConfirmMs, out res) != IntPtr.Zero) return false;
             return IsWindow(h);
         }
