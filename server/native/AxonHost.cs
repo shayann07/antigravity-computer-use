@@ -107,6 +107,10 @@ namespace Axon
         {
             if (!IsWindow(h) || r.Right <= r.Left || r.Bottom <= r.Top) return false;
             IntPtr root = GetAncestor(h, 2); if (root == IntPtr.Zero) return false;
+            // A hidden, minimised or cloaked window (another virtual desktop)
+            // is not what is on screen at its rectangle: copying the screen
+            // there would show other apps, so callers must render it instead.
+            if (!IsWindowVisible(root) || IsIconic(root) || IsCloaked(root)) return false;
             HashSet<IntPtr> seen = new HashSet<IntPtr>(); seen.Add(root);
             for (IntPtr above=GetWindowRel(root,3);above!=IntPtr.Zero;above=GetWindowRel(above,3))
             {
