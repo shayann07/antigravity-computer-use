@@ -20,7 +20,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -868,6 +868,9 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       // Chosen frame moments, crops, HUD insets and more than 8 frames are
       // Windows-only for now; macOS would ignore them, so they are refused.
+      if((op==='hold'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported','hold and hold_after_ms are not available on macOS yet. No input was sent.');
+      // A hold never outlasts the session: native clamps it to what is left.
+      if(op==='hold'||op==='key')payload.session_left_ms=Math.max(0,this.deadline-Date.now());
       if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
       // Frame moments go to native as one list; crops are given in the pixels
       // of the last full image of this window, as zoom is, and go as fractions.
@@ -1098,6 +1101,8 @@ export class Runtime {
     }while(true);
   }
   async finish(options={}){
+    // Held keys are let go before the task ends, so its cleanup proof holds.
+    if(this.driver?.holding){try{await Runtime.prototype.release.call(this);}catch{}}
     if(this.finishing)return this.finishing;
     const taskWindows=[...(this.taskWindows||[])].filter(Number.isSafeInteger);this.taskWindows=null;
     this.generation++;this.frames.clear();this.grants.clear();this.token='';this.sessionExpired=false;
@@ -1296,6 +1301,18 @@ export class Runtime {
       await new Promise(resolve=>setTimeout(resolve,100));
     }
   }
+  // Lets held keys go now. Allowed in any state, also after a Stop: releasing
+  // input is never the wrong thing to do.
+  async release(){
+    if(!this.driver?.proc)return {released:false,reason:'no_worker'};
+    try{const result=(await this.driver.call('release',{},{timeoutMs:3000})).result;this.driver.holding=null;return result;}
+    catch(error){
+      // A worker that cannot answer is replaced; its ledger keys are released
+      // by the recovery helper when it exits.
+      try{await this.driver.abort();}catch{}
+      return {released:false,reason:'worker_unresponsive',worker_replaced:true};
+    }
+  }
   async stop(){
     this.callerHost=null;
     if(this.stopping)return this.stopping;
@@ -1368,7 +1385,7 @@ export class Runtime {
     }
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
-  status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
+  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:this.driver.holding}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
     // A Stop still being confirmed decides first: stop() marks the state
     // stopped before its acknowledgement arrives, and a failure there changes

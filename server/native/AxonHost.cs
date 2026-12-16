@@ -617,6 +617,7 @@ namespace Axon
 
                     if (op == "shutdown")
                     {
+                        EndHold("shutdown");
                         Dictionary<string, object> bye = new Dictionary<string, object>();
                         bye["bye"] = true;
                         Native.EndExclusive();
@@ -627,6 +628,9 @@ namespace Axon
                     System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                     object result;
                     _busy = IsActingOp(op);
+                    // Any other action ends a hold first; a timed burst on the
+                    // same window adopts the held keys instead (OpKeyBurst).
+                    if (_busy && op != "hold" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
                     // Which window the user had in front before this action,
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
@@ -686,6 +690,8 @@ namespace Axon
                 case "type": return OpType(a);
                 case "set_value": return OpSetValue(a);
                 case "key": return OpKey(a);
+                case "hold": return OpHold(a);
+                case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
                 case "focus": return OpFocus(a);
                 case "fit_window": return OpFitWindow(a);
@@ -712,11 +718,16 @@ namespace Axon
 
         // ---- protocol plumbing ------------------------------------------------
 
+        static readonly object _writeLock = new object();
         static void WriteLine(object obj)
         {
-            string json = _js.Serialize(obj);
-            Console.Out.WriteLine(json);
-            Console.Out.Flush();
+            // The hold thread writes events too; one line at a time.
+            lock (_writeLock)
+            {
+                string json = _js.Serialize(obj);
+                Console.Out.WriteLine(json);
+                Console.Out.Flush();
+            }
         }
 
         static void Respond(object id, object result, long ms)
@@ -3987,7 +3998,23 @@ namespace Axon
                 System.Threading.Thread.Sleep(40);
                 res["first_sent"] = Str(Get(a, "first")).ToLowerInvariant();
             }
-            HashSet<ushort> down = new HashSet<ushort>();
+            // Keys held from an earlier call on this window stay down into the
+            // burst; a hold on another window is let go first.
+            long holdAfterMs = Long(Get(a, "hold_after_ms"), 0);
+            if (holdAfterMs > 0 && thenVk != 0) throw new AxonError("bad_arguments", "hold_after_ms and then cannot be combined: then lets every key go. No input was sent.", null);
+            if (holdAfterMs > 0) holdAfterMs = HoldPolicy.Duration(holdAfterMs, Long(Get(a, "session_left_ms"), -1));
+            HashSet<ushort> down;
+            lock (_holdLock)
+            {
+                down = HoldPolicy.Adopt(_hold, window);
+                if (_hold != null)
+                {
+                    if (down.Count > 0) { _hold.Released = "adopted"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null; }
+                    else EndHoldLocked("next_action", true);
+                }
+            }
+            if (down.Count > 0) res["adopted_keys"] = keyNames(down);
+            bool keepHeld = false;
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // Optional frames, captured on a second thread so segment timing is untouched.
@@ -4080,8 +4107,22 @@ namespace Axon
             finally
             {
                 if (!finished || focusLost) heldAtInterrupt = keyNames(down);
+                // hold_after_ms: a burst that ran to its end in the same window
+                // keeps its last segment's keys down as a hold.
+                keepHeld = holdAfterMs > 0 && finished && !focusLost && down.Count > 0;
+                if (keepHeld)
+                {
+                    lock (_holdLock)
+                    {
+                        foreach (KeyValuePair<ushort, string> n in names) _holdNames[n.Key] = n.Value;
+                        HoldState h = new HoldState(new HashSet<ushort>(down), window, _holdClock.ElapsedMilliseconds, _holdClock.ElapsedMilliseconds + holdAfterMs);
+                        _hold = h;
+                        StartHoldThread(h);
+                        res["holding"] = HoldReport(h);
+                    }
+                }
                 // Releasing skips the fence by design: a Stop must never leave a key down.
-                foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
+                else foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
@@ -4128,6 +4169,141 @@ namespace Axon
             // refusal: the agent observes and decides, it never replays the burst.
             if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; res["released_keys"] = heldAtInterrupt ?? new List<object>(); }
             return res;
+        }
+
+        // ---- keys held between calls (#203) ---------------------------------
+        //
+        // A hold presses its keys through the input ledger (released by the
+        // recovery process if this worker dies) and a background thread lets
+        // them go on its deadline, on Stop or the human's Esc, when the window
+        // loses the keyboard, on release, on any other action, and on shutdown.
+        // A timed burst on the same window adopts the keys without lifting them.
+        static readonly object _holdLock = new object();
+        static HoldState _hold, _lastHold;
+        static readonly System.Diagnostics.Stopwatch _holdClock = System.Diagnostics.Stopwatch.StartNew();
+        static Dictionary<ushort, string> _holdNames = new Dictionary<ushort, string>();
+
+        static List<object> HoldKeyNames(HoldState h)
+        {
+            List<object> list = new List<object>();
+            foreach (ushort vk in h.Keys) list.Add(_holdNames.ContainsKey(vk) ? _holdNames[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
+            return list;
+        }
+
+        static Dictionary<string, object> HoldReport(HoldState h)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["keys"] = HoldKeyNames(h);
+            r["hwnd"] = Hwnd(h.Window);
+            if (h.Released == null) { r["held_ms"] = _holdClock.ElapsedMilliseconds - h.StartedMs; r["ms_left"] = Math.Max(0, h.UntilMs - _holdClock.ElapsedMilliseconds); }
+            else { r["released"] = h.Released; r["held_ms"] = h.ReleasedMs - h.StartedMs; }
+            return r;
+        }
+
+        // Lets the held keys go. Caller holds _holdLock. Releasing skips the
+        // fence by design, as a burst's release does.
+        static void EndHoldLocked(string why, bool liftKeys)
+        {
+            HoldState h = _hold;
+            if (h == null || h.Released != null) return;
+            if (liftKeys) foreach (ushort vk in h.Keys) { try { Native.KeyUp(vk); } catch { } }
+            h.Released = why; h.ReleasedMs = _holdClock.ElapsedMilliseconds;
+            _lastHold = h; _hold = null;
+            try
+            {
+                Dictionary<string, object> ev = HoldReport(h);
+                ev["event"] = "hold_released";
+                WriteLine(ev);
+            }
+            catch { }
+        }
+
+        static void EndHold(string why) { lock (_holdLock) EndHoldLocked(why, true); }
+
+        static void StartHoldThread(HoldState h)
+        {
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                while (true)
+                {
+                    System.Threading.Thread.Sleep(15);
+                    lock (_holdLock)
+                    {
+                        if (_hold != h) return;
+                        bool stopped = false;
+                        try { ControlFence.CheckKeyboard(); } catch { stopped = true; }
+                        bool same = false;
+                        try { same = ControlFence.SameKeyboardWindow(h.Window, Native.GetForegroundWindow()); } catch { same = false; }
+                        string why = HoldPolicy.Check(h, _holdClock.ElapsedMilliseconds, stopped, same);
+                        if (why != null) { EndHoldLocked(why, true); return; }
+                    }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Presses keys and keeps them down after this call returns.
+        static object OpHold(Dictionary<string, object> a)
+        {
+            string spec = Str(Get(a, "keys"));
+            HashSet<ushort> keys = HoldPolicy.ParseKeys(spec, VkOf);
+            long ms = HoldPolicy.Duration(Long(Get(a, "ms"), 0), Long(Get(a, "session_left_ms"), -1));
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "hold needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            lock (_holdLock)
+            {
+                // A new hold on the same window keeps keys both holds share down.
+                HashSet<ushort> kept = HoldPolicy.Adopt(_hold, window);
+                if (_hold != null)
+                {
+                    foreach (ushort vk in _hold.Keys) if (!keys.Contains(vk) || !kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
+                    _hold.Released = "replaced"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null;
+                }
+                foreach (string part in spec.Split('+')) { string k = part.Trim(); if (k.Length > 0) _holdNames[VkOf(k)] = k.ToLowerInvariant(); }
+                HoldState h = new HoldState(keys, window, _holdClock.ElapsedMilliseconds, _holdClock.ElapsedMilliseconds + ms);
+                HashSet<ushort> pressed = new HashSet<ushort>();
+                try
+                {
+                    foreach (ushort vk in keys) if (!kept.Contains(vk)) { Native.KeyDown(vk); pressed.Add(vk); }
+                }
+                catch
+                {
+                    // A Stop or a refused send: nothing stays held.
+                    foreach (ushort vk in keys) if (pressed.Contains(vk) || kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
+                    throw;
+                }
+                _hold = h;
+                StartHoldThread(h);
+                res["holding"] = HoldReport(h);
+            }
+            return res;
+        }
+
+        // Lets held keys go now. Works after a Stop: releasing is never refused.
+        static object OpRelease(Dictionary<string, object> a)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            lock (_holdLock)
+            {
+                if (_hold != null) { EndHoldLocked("release", true); res["released"] = HoldReport(_lastHold); }
+                else { res["released"] = false; if (_lastHold != null) res["last_hold"] = HoldReport(_lastHold); }
+            }
+            return res;
+        }
+
+        // The current or last hold, for status.
+        static object HoldStatus()
+        {
+            lock (_holdLock)
+            {
+                if (_hold != null) return HoldReport(_hold);
+                if (_lastHold != null) return HoldReport(_lastHold);
+                return null;
+            }
         }
 
         // A single key for first/then: any key a burst may hold, and Esc.
@@ -5576,7 +5752,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

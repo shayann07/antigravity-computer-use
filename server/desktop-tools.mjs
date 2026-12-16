@@ -17,7 +17,9 @@ export const TOOLS=[
  tool('computer_type','Type up to 400 UTF-16 units into the observed focus/element. For larger text use explicit paste and verify the result.',{...target,text:{...str,maxLength:400}},['hwnd','observation_id','text','reason']),
  tool('computer_paste','Explicit clipboard operation: paste text into the observed editor, then restore saved clipboard formats unless another app changed it. Verify actual contents afterward.',{...target,text:{...str,maxLength:20000}},['hwnd','observation_id','text','reason']),
  tool('computer_set_value','Set an observed field by index or exact unique name/role/automation_id. Supply exactly one of text or numeric value. Inspect the result.',{...target,text:str,value:{type:'number'}},['hwnd','observation_id','reason']),
- tool('computer_key','Press a chord: ctrl+a, enter, tab, etc. Optional index focuses and verifies that control first; otherwise uses current focus. Native sensitive checks apply.',{...target,keys:str,frames:{type:'integer',minimum:0,maximum:16},frame_width:{type:'integer',minimum:160,maximum:800},at:{type:'array',items:{type:'integer'},minItems:1,maxItems:16,description:'Timed burst only: moments in ms for the frames, rising, e.g. 500,2000,3500 (sets the frame count).'},crop:{type:'array',items:num,minItems:4,maxItems:4,description:'Timed burst frames only: x,y,width,height in the pixels of your last full image of this window; each frame shows only that part.'},hud:{type:'array',items:num,minItems:4,maxItems:4,description:'Timed burst frames only: x,y,width,height in the pixels of your last full image of this window; a small inset of that part (a HUD) in each frame.'},first:{type:'string',description:'Timed burst only: one key tapped just before the burst, such as esc to unpause.'},then:{type:'string',description:'Timed burst only: one key tapped right after the burst ends, such as esc to pause the game while you look.'}},['hwnd','observation_id','keys','reason']),
+ tool('computer_key','Press a chord: ctrl+a, enter, tab, etc. Optional index focuses and verifies that control first; otherwise uses current focus. Native sensitive checks apply.',{...target,keys:str,frames:{type:'integer',minimum:0,maximum:16},frame_width:{type:'integer',minimum:160,maximum:800},at:{type:'array',items:{type:'integer'},minItems:1,maxItems:16,description:'Timed burst only: moments in ms for the frames, rising, e.g. 500,2000,3500 (sets the frame count).'},crop:{type:'array',items:num,minItems:4,maxItems:4,description:'Timed burst frames only: x,y,width,height in the pixels of your last full image of this window; each frame shows only that part.'},hold_after_ms:{type:'integer',minimum:1,maximum:60000,description:'Timed burst only (Windows): keep the last segment\'s keys down for this long after the burst, as a hold.'},hud:{type:'array',items:num,minItems:4,maxItems:4,description:'Timed burst frames only: x,y,width,height in the pixels of your last full image of this window; a small inset of that part (a HUD) in each frame.'},first:{type:'string',description:'Timed burst only: one key tapped just before the burst, such as esc to unpause.'},then:{type:'string',description:'Timed burst only: one key tapped right after the burst ends, such as esc to pause the game while you look.'}},['hwnd','observation_id','keys','reason']),
+ tool('computer_hold','Windows: press keys and keep them down after this call returns, for a game (the car keeps driving while you read a sheet). Ends on its deadline (ms, default 20000, max 60000), on release, on any other action except a timed burst on the same window (which adopts the keys), on Stop or Esc, when the window loses the keyboard, and on end. Esc, Win, Alt and Ctrl are refused.',{...target,keys:str,ms:{type:'integer',minimum:1,maximum:60000}},['hwnd','observation_id','keys','reason']),
+ tool('computer_release','Let held keys go now. Always allowed, also after a Stop.'),
  tool('computer_scroll','Scroll element or screenshot point. Negative amount scrolls down.',{...target,amount:{...num,minimum:-20,maximum:20},horizontal:bool,into_view:bool},['hwnd','observation_id','reason']),
  tool('computer_drag','Drag real cursor; from/to are screenshot pixels. Or pass points (2-400 [x,y] screenshot points) for one continuous stroke through every point, such as a curve on a canvas.',{...target,from:{type:'array',items:num,minItems:2,maxItems:2},to:{type:'array',items:num,minItems:2,maxItems:2},points:{type:'array',items:{type:'array',items:num,minItems:2,maxItems:2},minItems:2,maxItems:400},steps:{...num,minimum:2,maximum:120},button:str},['hwnd','observation_id','reason']),
  tool('computer_focus','Activate an approved app.',{hwnd:num,reason:str,risk:{type:'string',enum:['routine','sensitive']}},['hwnd','reason']),
@@ -41,7 +43,7 @@ export const TOOLS=[
  tool('computer_stop','Stop: halt input at once, release inputs, end the task and revoke app approvals. Report and wait for the human; never retry immediately.'),
  tool('computer_status','Read status without permission prompts or screenshots.')
 ];
-const OPS={computer_move:'move',computer_click:'click',computer_type:'type',computer_paste:'paste',computer_key:'key',computer_scroll:'scroll',computer_drag:'drag',computer_focus:'focus',computer_fit_window:'fit_window',computer_resize_window:'resize_window',computer_window_state:'window_state',computer_close_window:'close_window',computer_set_value:'set_value',computer_clipboard:'clipboard',computer_open:'open',computer_file_dialog:'file_dialog'};
+const OPS={computer_move:'move',computer_click:'click',computer_type:'type',computer_paste:'paste',computer_key:'key',computer_hold:'hold',computer_scroll:'scroll',computer_drag:'drag',computer_focus:'focus',computer_fit_window:'fit_window',computer_resize_window:'resize_window',computer_window_state:'window_state',computer_close_window:'close_window',computer_set_value:'set_value',computer_clipboard:'clipboard',computer_open:'open',computer_file_dialog:'file_dialog'};
 // Schema and argument errors are raised before any input is sent, so they carry
 // bad_arguments and route to fix_arguments_and_retry instead of diagnostics.
 export function validate(name,args){
@@ -83,6 +85,17 @@ function validateArgs(name,args){
  if(name==='computer_drag'&&(pixel||named||Object.hasOwn(args,'index')))throw new Error('Drag uses only from/to screenshot coordinates');
 }
 export async function call(r,name,a){
+ const result=await callTool(r,name,a);
+ // Keys held between calls: the reply says what is still held, and a hold
+ // that ended since the last reply (deadline, Stop, focus) is reported once.
+ if(result&&typeof result==='object'&&!Array.isArray(result)&&r?.driver){
+  if(result.holding&&typeof result.holding==='object')r.driver.holding=result.holding;
+  const ended=r.driver.holdReleased;if(ended&&name!=='computer_status'){result.hold_released=ended;r.driver.holdReleased=null;}
+  if(OPS[name]&&OPS[name]!=='hold'&&r.driver.holding&&!result.holding&&!(name==='computer_key'&&result.adopted_keys))r.driver.holding=null;
+ }
+ return result;
+}
+async function callTool(r,name,a){
  validate(name,a);
  if(name==='computer_status')return r.status();
  if(name==='computer_controls')return r.showControls();
@@ -105,6 +118,7 @@ export async function call(r,name,a){
  if(name==='computer_feedback')return r.feedback(a);
  if(name==='computer_end')return r.finish();
  if(name==='computer_stop')return r.stop();
+ if(name==='computer_release')return r.release();
  if(name==='computer_launch')return r.launch(a);
  if(name==='computer_run'){
   // Validate the whole plan before sending the first input. A typo in step8
