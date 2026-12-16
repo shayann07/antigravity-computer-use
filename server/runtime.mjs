@@ -15,6 +15,7 @@ import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
+import {gamepadNotice} from './gamepad-driver.mjs';
 import {updateNotice} from './update-notice.mjs';
 import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
@@ -148,7 +149,7 @@ export function keyBurstBudgetMs(keys){
 // Checks a burst's shape and limits before anything is dispatched, mirroring
 // KeyBurstPolicy, so a malformed burst is refused while the observation stays
 // usable. The native policy remains the final check.
-const BURST_SHAPE=/^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
+const BURST_SHAPE=/^[a-z0-9+.=\-]+:\d{1,4}(,[a-z0-9+.=\-]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
 export function checkKeyBurst(keys){
   if(typeof keys!=='string'||!keys.includes(':'))return;
   const s=keys.replaceAll(' ','');
@@ -159,6 +160,7 @@ export function checkKeyBurst(keys){
     if(names.toLowerCase()!=='none')for(const part of names.split('+')){
       if(!part)fail('bad_keys',`Empty key in burst segment "${segment}". No input was sent.`);
       if(BURST_REFUSED.has(part.toLowerCase()))fail('bad_keys','Esc, Win, Alt and Ctrl cannot be held in a burst. No input was sent.');
+      if(!/^pad\./i.test(part)&&/[.=]/.test(part))fail('bad_keys',`"${part}" is not a key. Pad controls start with pad., such as pad.a or pad.lx=-0.5. No input was sent.`);
     }
   }
   if(segments.length>32||total>15000)fail('bad_keys',`A burst allows at most 32 segments and 15000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
@@ -489,7 +491,7 @@ export class Runtime {
       // The guardian notes, natively, the window the human had in front as the
       // task opens. The agent never names or sees it; End may bring it back.
       if(taskStarted&&['win32','darwin'].includes(process.platform))try{this.guardian.send({op:'remember_foreground'});}catch{}
-      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(typeof this.guardian.stopHotkey==='string'&&this.guardian.stopHotkey!=='Ctrl+Alt+F12'?{stop_hotkey:this.guardian.stopHotkey}:{}),...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
+      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),...(process.platform==='win32'?(n=>n?{gamepad_notice:n}:{})(gamepadNotice()):{}),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(typeof this.guardian.stopHotkey==='string'&&this.guardian.stopHotkey!=='Ctrl+Alt+F12'?{stop_hotkey:this.guardian.stopHotkey}:{}),...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
     }catch(error){
@@ -874,6 +876,7 @@ export class Runtime {
       payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
+    if(op==='key'&&process.platform==='darwin'&&/(^|[+,])pad\./i.test(String(payload.keys).replaceAll(' ','')))fail('frame_options_unsupported','The virtual gamepad (pad. controls) is Windows-only. No input was sent.');
     if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, record, pacing, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
     // Frame moments go to native as one list; crops are given in the pixels
     // of the last full image of this window, as zoom is, and go as fractions.

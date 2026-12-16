@@ -43,3 +43,18 @@ Each image you open costs a model turn, so get the most from each one.
   Metrics: `mean` brightness, `mean_x` the bright centre left to right, `changed` share.
   Values run 0 to 1; regions are in your last full image's pixels; separate rules with `;`. The reply gives
   `achieved_hz`, how each rule fired and why it ended; every key is lifted at the end.
+- Gamepad (Windows): add `pad.` controls to a timed burst to drive a virtual Xbox 360
+  controller, for example `key --keys "pad.rt=0.8+pad.lx=-0.4:1200,pad.a:100,none:200"`.
+  Buttons: `a b x y lb rb back start ls rs up down left right guide`. Sticks `lx ly rx ry`
+  run from -1 to 1 (`ly=1` is up); triggers `lt rt` run from 0 to 1 (`pad.rt` alone is full).
+  They mix with keys, and frames, `--read`, `--record` and the rest work as usual. Each
+  segment sets the whole pad: controls not named in a segment return to rest, and the pad
+  rests at the end, on Stop and on Esc. The reply's `pad` gives `slot` and `plugged_now`.
+  The pad stays plugged in until `end`, so the game does not see it come and go. A game
+  may only notice it after `plugged_now: true`; open its controller settings if it ignores it.
+- Gamepad driver: the pad needs the ViGEmBus driver. `gamepad_driver_missing` or
+  `gamepad_driver_incompatible` means it is missing or outdated; tell the person to run the
+  gamepad install command from the hint. Windows asks them for permission; never try to
+  raise that prompt yourself. `gamepad_notice` in a `ready` reply means a driver update shipped:
+  pass its message on once. Online games with anti-cheat may block or flag virtual
+  controllers: use the pad there only if the person says so. On macOS `pad.` is refused.

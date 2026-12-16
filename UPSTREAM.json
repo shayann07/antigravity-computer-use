@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "c2770fe94921389632a04121fa23bf77615e1ec2be1a40237133ba670f6e5d16",
+      "local_sha256": "e3073506dcd48cc1b06d04c30c5a5a9d14d823605f65a928bf932dd67d1bab8b",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "54588f1bc17ee65bb9c2f51e114af0e9ca823e09505f28ec7ab5632d05993ccc",
+      "local_sha256": "cd62b915e52fbae94edf96bed221db36f7ad110d79dc2b7ddc1f73dfc5493ff7",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "6ed6aeefcec107d18fe9699acd54ae7b9a681ec43d12c714fbee5b198e09c2ad"
+      "sha256": "7e5b9e11e398e9f9fb95a3393c7f93d31a5dac76aac6ab67375eb77946c7a240"
     },
     {
       "path": "server/mcp.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "3e6001db90e9b4207686f352cf2a63ce12b179fcad8bca7c445ff8e53c31a683"
+      "sha256": "05880f9196b03a4234b3f8633b9c863b1b264a1a7586e353c65c0c8ef7181acd"
     },
     {
       "path": "tests/install.test.mjs",
@@ -836,7 +836,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "e340387ca949e254b0b5148d87547c665732abec2f4162ad1e25b881520c4d99"
+      "sha256": "64dde1fdba6d027ccec96324edcf1edf2691e59b60b1b6f98e54c998f1049900"
     },
     {
       "path": "docs/RELEASE.md",

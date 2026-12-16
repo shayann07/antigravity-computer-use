@@ -633,6 +633,7 @@ namespace Axon
                     if (op == "shutdown")
                     {
                         EndHold("shutdown");
+                        UnplugPad();
                         Dictionary<string, object> bye = new Dictionary<string, object>();
                         bye["bye"] = true;
                         Native.EndExclusive();
@@ -3988,7 +3989,7 @@ namespace Axon
             Dictionary<ushort, string> names = new Dictionary<ushort, string>();
             foreach (string seg in spec.Replace(" ", "").Split(','))
                 foreach (string part in seg.Substring(0, seg.LastIndexOf(':')).Split('+'))
-                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
+                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase) && !part.StartsWith("pad.", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
             Func<HashSet<ushort>, List<object>> keyNames = delegate(HashSet<ushort> keys)
             {
                 List<object> list = new List<object>();
@@ -4004,6 +4005,15 @@ namespace Axon
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
             RequireForeground(window, a, res);
+            // A virtual Xbox pad, plugged once and kept for the session so the
+            // game never sees it come and go between calls. Plugged before the
+            // burst's clock starts, so timing is unchanged.
+            bool usesPad = KeyBurstPolicy.UsesPad(segments);
+            if (usesPad)
+            {
+                if (Long(Get(a, "hold_after_ms"), 0) > 0) throw new AxonError("bad_arguments", "hold_after_ms keeps keyboard keys down; the pad returns to rest after every burst. No input was sent.", null);
+                res["pad"] = EnsurePad();
+            }
 
             // The opening tap comes before the burst's clock starts, so segment
             // and frame timing are unchanged.
@@ -4104,6 +4114,8 @@ namespace Axon
                     // Recorded before sending, so a failed send is still released below.
                     foreach (ushort vk in segments[s].Keys)
                         if (down.Add(vk)) Native.KeyDown(vk);
+                    // In a pad burst, a segment without pad controls rests the pad.
+                    if (usesPad) SubmitPad(segments[s].Pad);
                     // Ends are scheduled from the burst's start, so a slow key send at one
                     // boundary does not push every later segment back.
                     scheduled += segments[s].Ms;
@@ -4165,6 +4177,8 @@ namespace Axon
                 }
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 else foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
+                // The pad always ends at rest, on every exit.
+                if (usesPad) { try { SubmitPad(null); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
                 if (keysUntil < 0) keysUntil = clock.ElapsedMilliseconds;
                 // Stop the recorder on every exit, including Stop and focus loss,
@@ -4312,6 +4326,65 @@ namespace Axon
         }
 
         static void EndHold(string why) { _holds.End(why, true); }
+
+        // The session's virtual pad. Closing the bus handle unplugs it, so a
+        // host that dies never leaves a pad behind.
+        static readonly object _padGate = new object();
+        static VirtualPad _pad;
+        static Dictionary<string, object> EnsurePad()
+        {
+            lock (_padGate)
+            {
+                Dictionary<string, object> r = new Dictionary<string, object>();
+                bool fresh = _pad == null;
+                if (fresh)
+                {
+                    try { _pad = VirtualPad.Plug(); }
+                    catch (InvalidOperationException e) { throw PadError(e.Message); }
+                    // Games poll for new controllers; give them a moment to notice.
+                    System.Threading.Thread.Sleep(400);
+                }
+                r["type"] = "xbox360";
+                r["slot"] = (long)_pad.Serial;
+                r["plugged_now"] = fresh;
+                return r;
+            }
+        }
+        static AxonError PadError(string code)
+        {
+            string hint = code == "gamepad_driver_missing" ? "The gamepad driver is not installed. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder (Windows asks them for permission), then retry."
+                : code == "gamepad_driver_incompatible" ? "The installed gamepad driver does not answer this version. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder, then retry."
+                : code == "gamepad_slots_full" ? "Every virtual pad slot is taken by other apps; close them and retry."
+                : "Restart Computer Use and retry; if it repeats, reinstall the gamepad driver.";
+            return new AxonError(code, "The virtual gamepad is not available (" + code + "). No input was sent.", hint);
+        }
+        static void SubmitPad(PadFrame f)
+        {
+            lock (_padGate)
+            {
+                if (_pad == null) return;
+                VirtualPad.State st = new VirtualPad.State();
+                if (f != null)
+                {
+                    foreach (string b in f.Buttons) st.Buttons |= VirtualPad.ButtonBit(b);
+                    st.LX = VirtualPad.Axis(f.LX); st.LY = VirtualPad.Axis(f.LY);
+                    st.RX = VirtualPad.Axis(f.RX); st.RY = VirtualPad.Axis(f.RY);
+                    st.LeftTrigger = VirtualPad.Trigger(f.LT); st.RightTrigger = VirtualPad.Trigger(f.RT);
+                }
+                try { _pad.Submit(st); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // The driver went away mid-session: forget the pad so the next burst re-plugs.
+                    try { _pad.Dispose(); } catch { }
+                    _pad = null;
+                    throw new AxonError("gamepad_lost", "The virtual gamepad stopped answering; the burst was stopped.", "Retry; the pad is plugged in again on the next burst.");
+                }
+            }
+        }
+        static void UnplugPad()
+        {
+            lock (_padGate) { if (_pad != null) { try { _pad.Dispose(); } catch { } _pad = null; } }
+        }
 
         // Ticks every 15 ms; the full fence (Stop latch, guard state, watchdog,
         // desktop) every 105 ms.

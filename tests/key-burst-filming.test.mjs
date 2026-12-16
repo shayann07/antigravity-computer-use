@@ -50,6 +50,11 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
   }
+  for(const keys of ['pad.a:100','w+pad.rt=1:500','none:50,PAD.LX=-1:100']){
+   const s=await withKey(stub());
+   await assert.rejects(key(s.r,{keys}),e=>e.code==='frame_options_unsupported'&&/Windows-only/.test(e.message),keys);
+   assert(!s.events.includes('key'),'no key sent for '+keys);
+  }
  }finally{Object.defineProperty(process,'platform',real);}
 });
 
