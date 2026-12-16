@@ -816,7 +816,7 @@
     },
     {
       "path": "server/liquidglass-host/LiquidGlass.Host.csproj",
-      "sha256": "1ee4a908bd6f0b2626d6e6d3ca60fe289eb626587075be97cda59a5c5da6fb5c"
+      "sha256": "8fa1cc638d4290c9ffefab81a0c3783d2c3c1b99ad002272a9d938e4e48e0675"
     },
     {
       "path": "tests/LiquidGlassClientProbe.cs",
