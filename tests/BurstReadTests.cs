@@ -81,6 +81,17 @@ static class BurstReadTests
             using (Graphics g = Graphics.FromImage(blank)) g.Clear(Color.DimGray);
             Check(Convert.ToString(readText.Invoke(null, new object[] { blank, 3000 })) == "", "a blank region reads as empty, not null");
         }
+        // An empty region at a window's edge holds only the frame: a thin light
+        // line, or the two lines of a corner. No read of it may return "1".
+        foreach (int corner in new[] { 0, 1 })
+            foreach (Color line in new[] { Color.FromArgb(96, 96, 96), Color.White })
+                using (Bitmap frame = new Bitmap(320, 160))
+                {
+                    using (Graphics g = Graphics.FromImage(frame)) using (Pen pen = new Pen(line))
+                    { g.Clear(Color.Black); g.DrawLine(pen, 319, 0, 319, 159); if (corner == 1) g.DrawLine(pen, 0, 159, 319, 159); }
+                    string got = Convert.ToString(readText.Invoke(null, new object[] { frame, 3000 }));
+                    Check(got == "", "a window " + (corner == 1 ? "corner" : "edge") + " (" + line.R + ") in an empty region reads empty (got '" + got + "')");
+                }
 
         Func<object, string> refusal = value => { try { regions.Invoke(null, new object[] { value, "read" }); return null; } catch (TargetInvocationException e) { return e.InnerException.Message; } };
         Check(regions.Invoke(null, new object[] { null, "read" }) == null, "no regions is no reading");

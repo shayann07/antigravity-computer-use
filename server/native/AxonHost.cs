@@ -4113,7 +4113,14 @@ namespace Axon
                     foreach (ushort vk in new List<ushort>(down))
                         if (!segments[s].Keys.Contains(vk)) { down.Remove(vk); Native.KeyUp(vk); }
                     // Recorded before sending, so a failed send is still released below.
-                    foreach (ushort vk in segments[s].Keys)
+                    // Newly pressed modifiers lead the other keys (KeyBurstPolicy.LeadMs).
+                    List<ushort> fresh = new List<ushort>();
+                    foreach (ushort vk in segments[s].Keys) if (!down.Contains(vk)) fresh.Add(vk);
+                    int lead = KeyBurstPolicy.LeadMs(fresh, segments[s].Ms);
+                    foreach (ushort vk in fresh)
+                        if (KeyBurstPolicy.IsModifier(vk) && down.Add(vk)) Native.KeyDown(vk);
+                    if (lead > 0) System.Threading.Thread.Sleep(lead);
+                    foreach (ushort vk in fresh)
                         if (down.Add(vk)) Native.KeyDown(vk);
                     // In a pad burst, a segment without pad controls rests the pad.
                     if (usesPad) SubmitPad(segments[s].Pad);

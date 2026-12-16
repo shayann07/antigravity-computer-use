@@ -36,7 +36,7 @@ export const TOOLS=[
  tool('computer_launch','Launch an existing GUI application (.exe on Windows, .app on macOS) under the host permission policy. Optional observe returns the first unambiguous visible window of that exact launched PID and executable; never relaunch on observe_pending or verification_error.',{app:str,args:{type:'array',items:str},observe:bool,reason:str},['app','reason']),
  tool('computer_open','Open document/folder with its handler; separate confirmation.',{...target,path:str},['hwnd','observation_id','path','reason']),
  tool('computer_file_dialog','Fill and confirm an ALREADY OPEN native file picker. Use owner hwnd, fresh frame and exact path. entry_method clipboard explicitly uses temporary clipboard-preserving paste for atomic filename entry; keyboard is the compatibility default. Never confirms a mismatched filename.',{...target,path:str,action:{type:'string',enum:['open','save']},entry_method:{type:'string',enum:['keyboard','clipboard']}},['hwnd','observation_id','path','reason']),
- tool('computer_run','Run 1-8 predictable actions or observed waits sequentially. images:"all" returns a screenshot after every step, not only the last. Combined polling budgets are at most30seconds; slow observations can extend actual elapsed time. Stop on first failure or unmet wait; do not replay completed steps.',{hwnd:num,observation_id:str,save:{type:'string',maxLength:40,description:'Save these steps under this name after they validate.'},macro:{type:'string',maxLength:40,description:'Replay the steps saved under this name instead of steps.'},steps:{type:'array',minItems:1,maxItems:contract.batch_steps,items:{type:'object'}},images:{type:'string',enum:['last','all']},reason:str},['hwnd','observation_id','reason']),
+ tool('computer_run','Run 1-8 predictable actions or observed waits sequentially. images:"all" returns a screenshot after every step, not only the last. Combined polling budgets are at most30seconds; slow observations can extend actual elapsed time. Stop on first failure or unmet wait; do not replay completed steps. A step with optional:true that is refused before any input (target not found, ambiguous, obscured) or whose wait is not met is reported as skipped and the batch goes on; any other failure still stops it.',{hwnd:num,observation_id:str,save:{type:'string',maxLength:40,description:'Save these steps under this name after they validate.'},macro:{type:'string',maxLength:40,description:'Replay the steps saved under this name instead of steps.'},steps:{type:'array',minItems:1,maxItems:contract.batch_steps,items:{type:'object'}},images:{type:'string',enum:['last','all']},reason:str},['hwnd','observation_id','reason']),
  tool('computer_wait','Wait for expected UI text without repeating input: until waits for text to appear; until_gone waits for text you observed (such as a Cancel or progress label) to disappear, and the text must be visible when the wait starts. Supply exactly one. Optional abort_on strings stop early on a known failure; failures win if success and failure appear together. Do not combine abort_on with query: filtering may hide failures. Returns a fresh observation; with_image controls screenshot capture.',{hwnd:num,until:selectorText,until_gone:selectorText,abort_on:{type:'array',minItems:1,maxItems:8,items:selectorText},timeout_ms:{...num,minimum:100,maximum:30000},query:str,with_image:bool,reason:str},['hwnd','reason']),
  tool('computer_burst','Capture 2-10 screenshots of an approved window at a fixed interval (50-1000 ms), for checking a short animation or transition. Pictures only: no accessibility tree, no input, no observation_id.',{hwnd:num,frames:{...num,minimum:2,maximum:10},interval_ms:{...num,minimum:50,maximum:1000},max_width:{...num,minimum:100,maximum:1400},sheet:bool,reason:str},['hwnd','reason']),
  tool('computer_record_human','Windows: record the person playing a moment in an approved window, without sending input, and return it as a timed burst in keys that computer_key can replay (keys and, if the person uses one, a controller as pad. controls). The person approves each recording on the local card, then plays; the bar shows that a recording is running. Ends at ms (1000 to 15000), after idle_end_ms (500 to 5000) without a change, when the window loses focus, or on Esc. Esc, Win, Alt and Ctrl are never recorded.',{...target,ms:{...num,minimum:1000,maximum:15000},idle_end_ms:{...num,minimum:500,maximum:5000}},['hwnd','observation_id','reason']),
@@ -49,6 +49,11 @@ export const TOOLS=[
  tool('computer_stop','Stop: halt input at once, release inputs, end the task and revoke app approvals. Report and wait for the human; never retry immediately.'),
  tool('computer_status','Read status without permission prompts or screenshots.')
 ];
+// optional:true run steps may be skipped only when the runtime refused them
+// before sending anything and kept the frame (runtime.mjs UNSENT_REFUSALS and
+// NO_INPUT_REFUSALS): a missing, ambiguous or covered target. Argument mistakes
+// and every uncertain outcome still stop the batch.
+const OPTIONAL_SKIPPABLE=new Set(['target_not_observed','ambiguous_observed_target','obscured','hud_target_obscured','pointer_outside_window']);
 const OPS={computer_move:'move',computer_click:'click',computer_type:'type',computer_paste:'paste',computer_key:'key',computer_hold:'hold',computer_look:'look',computer_reflex:'reflex',computer_record_human:'record_human',computer_scroll:'scroll',computer_drag:'drag',computer_focus:'focus',computer_fit_window:'fit_window',computer_resize_window:'resize_window',computer_window_state:'window_state',computer_close_window:'close_window',computer_set_value:'set_value',computer_clipboard:'clipboard',computer_open:'open',computer_file_dialog:'file_dialog'};
 // Schema and argument errors are raised before any input is sent, so they carry
 // bad_arguments and route to fix_arguments_and_retry instead of diagnostics.
@@ -140,7 +145,8 @@ async function callTool(r,name,a){
   // A step that fails validation reports which step and why, with a code the
   // agent can act on, instead of a bare refusal.
   const invalid=(e,i,kind)=>Object.assign(e,{code:e.code||'invalid_steps',message:(i!=null?`Step ${i+1}${kind?' ('+kind+')':''}: `:'')+e.message.replace(/\s*No input was sent\.?$/i,'').replace(/([^.!?])$/,'$1.')+' No input was sent.'});
-  let plan;try{plan=a.steps.map(({kind,...rest},i)=>{try{
+  let plan;try{plan=a.steps.map(({kind,optional,...rest},i)=>{try{
+   if(optional!==undefined&&typeof optional!=='boolean')throw new Error('optional must be true or false.');
    const n='computer_'+kind;if(!OPS[n]&&!['computer_wait','computer_wait_change'].includes(n))throw new Error('Unsupported batch step '+kind);
    if(kind==='record_human')throw new Error('record_human records a person and cannot be a batch step; call it on its own.');
    const properties=TOOLS.find(t=>t.name===n).inputSchema.properties;
@@ -160,7 +166,7 @@ async function callTool(r,name,a){
    // it. Every other step, the last step and an explicit settle_ms keep it.
    const pureFollowing=nextPixel&&!['index','name','role','automation_id'].some(k=>Object.hasOwn(following,k));
    if(kind==='drag'&&pureFollowing&&properties.observe&&!Object.hasOwn(rest.observe||{},'settle_ms'))args.observe.settle_ms=0;
-   validate(n,args);return {kind,n,args,framed};
+   validate(n,args);return {kind,n,args,framed,optional:optional===true};
   }catch(e){throw invalid(e,i,kind);}});
   const waitBudget=plan.filter(step=>['computer_wait','computer_wait_change'].includes(step.n)).reduce((sum,step)=>sum+(step.args.timeout_ms??15000),0);
   if(waitBudget>contract.batch_wait_ms)throw new Error('Combined batch waits must not exceed30seconds.');
@@ -174,12 +180,14 @@ async function callTool(r,name,a){
   // Saved once the whole plan validates, before its first input.
   // A saved plan never keeps the user's text on disk.
   if(a.save!=null){const text=a.steps.findIndex(st=>['type','paste','set_value','clipboard','paste_files'].includes(st.kind));if(text>=0)throw Object.assign(Error(`Step ${text+1} (${a.steps[text].kind}) carries text, which a saved macro does not keep. Save the plan without it. No input was sent.`),{code:'bad_arguments'});saveMacro(macroDir,a.save,a.steps);}
-  const completed=[];let last=null;let observation=a.observation_id;
+  const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
+  const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
   for(let i=0;i<plan.length;i++){
-   const {kind,n,args,framed}=plan[i];
+   const {kind,n,args,framed,optional}=plan[i];
    try{
     last=await call(r,n,framed?{...args,observation_id:observation}:args);
     if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};
+    if(last.ok===false&&optional&&last.delivery_unknown!==true&&last.input_completed!==true&&OPTIONAL_SKIPPABLE.has(last.error?.code)){skip(i,kind,last.error.code);continue;}
     if(last.ok===false){
      const error=last.error&&typeof last.error==='object'&&!Array.isArray(last.error)&&typeof last.error.code==='string'
       ?last.error:{code:'batch_step_failed',message:'The step reported failure. Inspect the app before continuing.'};
@@ -190,16 +198,22 @@ async function callTool(r,name,a){
     const stepImage=a.images==='all'&&i<plan.length-1&&last.image&&typeof last.image==='object'?{image:last.image}:{};
     completed.push({index:i,kind,ok:true,...stepImage,...(['computer_wait','computer_wait_change'].includes(n)&&last.wait_metrics?{wait_metrics:last.wait_metrics}:{})});
     if(last.verification_error)return {...last,batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'verification'}};
+    if(optional&&(n==='computer_wait'&&!last.matched&&!last.aborted||n==='computer_wait_change'&&!last.changed)&&!last.incomplete&&typeof last.metadata?.observation_id==='string'){completed.pop();skip(i,kind,n==='computer_wait'?'wait_condition_timeout':'wait_change_timeout');observation=last.metadata.observation_id;lastGood=last;continue;}
     if(n==='computer_wait'&&!last.matched){
      completed.pop();return {...last,ok:false,verification_error:{code:last.aborted?'wait_failure_observed':last.incomplete?'wait_observation_incomplete':'wait_condition_timeout',message:last.aborted?'A known failure was observed. Inspect the returned state; do not replay prior steps.':last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'Expected observed text was not found. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
     }
     if(n==='computer_wait_change'&&!last.changed){
      completed.pop();return {...last,ok:false,verification_error:{code:last.incomplete?'wait_observation_incomplete':'wait_change_timeout',message:last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'No accessible tree change was observed. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
     }
-    observation=last.metadata?.observation_id;
-   }catch(e){return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
+    observation=last.metadata?.observation_id;lastGood=last;
+   }catch(e){
+    if(optional&&e.delivery_unknown!==true&&e.input_completed!==true&&OPTIONAL_SKIPPABLE.has(e.code)){skip(i,kind,e.code);continue;}
+    return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
   }
-  return {...last,batch:{completed,skipped:0}};
+  // A skipped step kept the frame, so the last good reply still describes the window.
+  const skippedOptional=completed.filter(c=>c.optional_skipped).length;
+  if(!lastGood)lastGood=await call(r,'computer_snapshot',{hwnd:a.hwnd,reason:a.reason,with_image:a.images==='all'});
+  return {...lastGood,batch:{completed,skipped:0,...(skippedOptional?{optional_skipped:skippedOptional}:{})}};
  }
  return r.action(OPS[name],a);
 }

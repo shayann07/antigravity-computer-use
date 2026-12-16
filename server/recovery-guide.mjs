@@ -39,6 +39,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  inspect_recovered_task:entry(A,'end','Run end once; if it is refused, follow the recovery in that reply.'),
  inspect_status_then_human_controls:entry(A,'status','Read status; if stopped, ask the human to use the control bar.'),
  await_user_decision:entry(H,null,'The human answers the approval prompt on screen.','Approvals are human-only.'),
+ human_leaves_password_box:entry(H,null,'The person moves the focus out of the password box; then ask before recording again. Nothing was recorded.','Keys are never recorded in a password box.'),
  report_and_wait_for_human:entry(H,null,'The human stopped the task. Report what was done and wait for the human to ask again; never retry immediately. The next ready starts a fresh task and asks for app approval again.','Only the human restarts work after Stop.'),
  renew_task_and_continue:entry(A,'end','The session or action budget ran out and no input was sent. Run end, then ready, then observe and continue from the first unfinished step.'),
  ask_human_before_resume:entry(H,null,'An older native helper reports a pause and there is no Resume. The human presses Esc; ready then starts a fresh task.','Only the human ends a pause.'),
