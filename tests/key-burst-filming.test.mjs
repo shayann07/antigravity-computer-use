@@ -190,3 +190,14 @@ test('the approval card says what will happen in plain words, never the raw requ
  assert.match(approvalText('file_dialog',{path:'C:\\a.txt',action:'save'},w),/^Save as C:\\a\.txt in notepad\./);
  assert.match(approvalText('launch',{app:'calc.exe',reason:'Open the calculator'}),/^Open calc\.exe\./);
 });
+
+test('a macOS refusal of a Windows-only option keeps the observation for the next try',async()=>{
+ const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:'darwin'});
+ try{
+  for(const [op,extra] of [['key',{keys:'pad.a:100'}],['key',{keys:'w:500',listen:true}],['record_human',{}],['hold',{keys:'w',ms:500}]]){
+   const s=await withKey(stub());
+   await assert.rejects(Runtime.prototype.action.call(s.r,op,{hwnd:7,observation_id:'o1',risk:'routine',reason:'x',...extra}),e=>e.code==='frame_options_unsupported',op);
+   assert(s.r.frames.has('o1'),op+' '+JSON.stringify(extra)+' used up the observation');
+  }
+ }finally{Object.defineProperty(process,'platform',real);}
+});

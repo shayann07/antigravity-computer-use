@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "b36674735db783e9d39e8f595451c4415297d8175c96e65e63a0d82131d1cdcb"
+      "sha256": "0bfa3523e0f80f789cd11911f2eb23b327278b72c9245a1ceb687b839bd6fb53"
     },
     {
       "path": "server/mcp.mjs",

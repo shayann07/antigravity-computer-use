@@ -985,7 +985,7 @@ export class Runtime {
       return result;
     });
     }catch(error){
-      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&error?.code==='bad_arguments')&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&(error?.code==='bad_arguments'||error?.code==='frame_options_unsupported'))&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
       throw error;
     }
     try {
@@ -1305,7 +1305,7 @@ export class Runtime {
     await this.driver.start();
     this.guardian.send({op:'attach',pid:this.driver.info.pid});
     payload.__worker_epoch=this.driver.epoch;
-    const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:`Launch this application?\r\n\r\n${args.reason}\r\n\r\n${JSON.stringify({app,args:payload.args},null,2)}\r\n\r\nThis starts software with your account's privileges. No shell is used. Approve only if intended.`});
+    const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:approvalText('launch',{app:app+(payload.args?.length?' '+payload.args.join(' '):''),reason:args.reason})+'\r\nIt runs with your account\'s rights.'});
     if(!a.allowed)fail(a.decision==='timeout'?'approval_timeout':'permission_denied',a.decision==='timeout'?'Application launch approval timed out.':'Human denied application launch.');
     this.check();const launchGeneration=this.generation;
     const result=await this.sessions.withInput('launch',{title:path.basename(app)},async()=>{
