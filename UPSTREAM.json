@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "c2770fe94921389632a04121fa23bf77615e1ec2be1a40237133ba670f6e5d16",
+      "local_sha256": "3c0ca7132574d570bd3b568f8e7feac5f64eac2bea5e4f350556c5fa176c2572",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "54588f1bc17ee65bb9c2f51e114af0e9ca823e09505f28ec7ab5632d05993ccc",
+      "local_sha256": "405b3c19f920bd796ba5c810f3c72d12c1c05bbfc7cba5751feeeb4fa5b4ae67",
       "modified": true
     },
     {
@@ -78,7 +78,7 @@
     {
       "path": "server/native/Presence.cs",
       "upstream_sha256": "b8af4f75a36a1045c8eef0f8af52dd4142c4efb87797c094b913a3da8715fece",
-      "local_sha256": "fafc5468f12ff7a777120f50121dadbb0fc812d4f97f83eec8964480dfd0cb90",
+      "local_sha256": "13fb7369613ff69d0c8c1f52ceb5632b18d0733cbfa8bef703b42238cad7f134",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "6ed6aeefcec107d18fe9699acd54ae7b9a681ec43d12c714fbee5b198e09c2ad"
+      "sha256": "8cb8dc28ed43f61aa8953ff25876dad5f617ab301338bc5727d12412195cb87c"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "d4efaeb9b7bdf8bfd1862040204d6235444d54e93258f4b2c5002b26ee59fc78"
+      "sha256": "8edf13d5da3f410edef5a3fb3955f1533a581e48ae308938ebe31c18df5909ed"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "7eb89616b7d18f91bfad84a4277995b3287a1ae5ae6c51f99ba0d484b98de23b"
+      "sha256": "95885dd18b273cb18032ceff0f60d5ec3f59291ca8c9644d3df1cab3baed5e3d"
     },
     {
       "path": "server/native/Glow.cs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "c037ee708500b1da304387b5217ae9153b334b312d2fd8de2b968267b4be2f7b"
+      "sha256": "9a3efdf2e7b3d41cfccc887853b034661513b61327e63f3c1401450e774e2b1f"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "3e6001db90e9b4207686f352cf2a63ce12b179fcad8bca7c445ff8e53c31a683"
+      "sha256": "18f4100cabda6b9a571afe8c97d10a2a70360a70fa82aae93632ca969ac1eca6"
     },
     {
       "path": "tests/install.test.mjs",
@@ -564,7 +564,7 @@
     },
     {
       "path": "server/control-contract.json",
-      "sha256": "4b56fe5054959286b25895a5b8e93b73a0ddff563eaebbcda5ea77d2b092002a"
+      "sha256": "152f0261da132dc05749838a7afdb1607b51643073660a0b644b4502476d2a92"
     },
     {
       "path": "server/macos-build.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "7798d466e0b254cce65731cce1c6448ea3e014d38971e7693d37c95bb8ca9be7"
+      "sha256": "0bb65a012db4c65ff6c22aebfff83aff6d0624cd9e6d5b9a5cc857e00e5fdfdf"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -816,7 +816,7 @@
     },
     {
       "path": "server/liquidglass-host/LiquidGlass.Host.csproj",
-      "sha256": "1ee4a908bd6f0b2626d6e6d3ca60fe289eb626587075be97cda59a5c5da6fb5c"
+      "sha256": "8fa1cc638d4290c9ffefab81a0c3783d2c3c1b99ad002272a9d938e4e48e0675"
     },
     {
       "path": "tests/LiquidGlassClientProbe.cs",
@@ -836,7 +836,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "e340387ca949e254b0b5148d87547c665732abec2f4162ad1e25b881520c4d99"
+      "sha256": "b5c3a5a21a3d973a319ff3cef5dc772d57f3aa63dc507ec0ea71725dc16c1c4b"
     },
     {
       "path": "docs/RELEASE.md",

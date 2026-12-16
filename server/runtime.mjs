@@ -15,12 +15,13 @@ import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
 import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
+import {gamepadNotice} from './gamepad-driver.mjs';
 import {updateNotice} from './update-notice.mjs';
 import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','hold','look','reflex','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','look','reflex','record_human','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -148,7 +149,7 @@ export function keyBurstBudgetMs(keys){
 // Checks a burst's shape and limits before anything is dispatched, mirroring
 // KeyBurstPolicy, so a malformed burst is refused while the observation stays
 // usable. The native policy remains the final check.
-const BURST_SHAPE=/^[a-z0-9+]+:\d{1,4}(,[a-z0-9+]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
+const BURST_SHAPE=/^[a-z0-9+.=\-]+:\d{1,4}(,[a-z0-9+.=\-]+:\d{1,4})*$/i,BURST_REFUSED=new Set(['esc','escape','ctrl','control','alt','win','meta']);
 export function checkKeyBurst(keys){
   if(typeof keys!=='string'||!keys.includes(':'))return;
   const s=keys.replaceAll(' ','');
@@ -159,6 +160,7 @@ export function checkKeyBurst(keys){
     if(names.toLowerCase()!=='none')for(const part of names.split('+')){
       if(!part)fail('bad_keys',`Empty key in burst segment "${segment}". No input was sent.`);
       if(BURST_REFUSED.has(part.toLowerCase()))fail('bad_keys','Esc, Win, Alt and Ctrl cannot be held in a burst. No input was sent.');
+      if(!/^pad\./i.test(part)&&/[.=]/.test(part))fail('bad_keys',`"${part}" is not a key. Pad controls start with pad., such as pad.a or pad.lx=-0.5. No input was sent.`);
     }
   }
   if(segments.length>32||total>15000)fail('bad_keys',`A burst allows at most 32 segments and 15000 ms in total; this one has ${segments.length} segments and ${total} ms. Split it into several bursts. No input was sent.`);
@@ -233,9 +235,44 @@ export function observedIndex(elements,selector){
 // outcome mid-word. Give it time in proportion to its length; the desktop
 // client's own 100 s deadline still bounds the whole request.
 export function actionDeadline(op,payload){
-  if(op==='reflex')return {timeoutMs:Math.max(0,Number(payload?.ms)||0)+10000};
+  if(op==='reflex'||op==='record_human')return {timeoutMs:Math.max(0,Number(payload?.ms)||10000)+15000};
   if(op!=='type'||typeof payload?.text!=='string')return undefined;
   return {timeoutMs:30000+payload.text.length*120};
+}
+
+// The approval card in plain words: what will happen, where, and why. The
+// person reads this, so it names the effect, never the raw request.
+export function approvalText(op,args={},w=null,label=''){
+  const app=w?.path?String(w.path).split(/[\\/]/).pop().replace(/\.(exe|app)$/i,''):'';
+  const where=app?` in ${app}`:'';
+  const short=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t;};
+  // A path keeps its end, so the file name is always on the card.
+  const shortPath=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,24)+'…'+t.slice(t.length-(n-25)):t;};
+  const control=label?` “${short(label,60)}”`:'';
+  const secs=Math.round(Math.min(15000,Math.max(1000,Number(args.ms)||10000))/1000);
+  const lines={
+    record_human:[`Record the keys you press${where} for up to ${secs} seconds, so the agent can repeat them.`,
+      'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
+      'After you allow it, play. Press Esc to stop early.'],
+    launch:[`Open ${short(args.app)}.`],
+    open:[`Open ${shortPath(args.path)}${where}.`],
+    close_window:[`Close ${app||'this window'}.`],
+    paste:[`Paste text${where}${control}:`,`“${short(args.text)}”`],
+    paste_files:[`Paste ${Array.isArray(args.paths)?args.paths.length:'some'} file(s)${where}.`],
+    clipboard:[args.text!=null?'Put text on your clipboard:':'Read what is on your clipboard.',...(args.text!=null?[`“${short(args.text)}”`]:[])],
+    file_dialog:[`${args.action==='save'?'Save as':'Open'} ${shortPath(args.path)}${where}.`],
+    key:[`Press ${short(args.keys,60)}${where}.`],
+    hold:[`Hold ${short(args.keys,60)}${where}.`],
+    click:[`Click${control||' here'}${where}.`],
+    drag:[`Drag${control}${where}.`],
+    type:[`Type${where}${control}:`,`“${short(args.text)}”`],
+    set_value:[`Fill${control||' a field'}${where} with:`,`“${short(args.text)}”`]
+  }[op]||[`${op.replace(/_/g,' ')}${control}${where}.`];
+  // The card's heading is the first line, so it is a short question; the
+  // sentence under it says exactly what happens.
+  const ask={record_human:'Record your keys?',launch:'Open an app?',open:'Open this?',close_window:'Close a window?',paste:'Paste text?',paste_files:'Paste files?',clipboard:'Use your clipboard?',file_dialog:args.action==='save'?'Save a file?':'Open a file?',key:'Press keys?',hold:'Hold keys?',click:'Click?',drag:'Drag?',type:'Type text?',set_value:'Fill a field?'}[op]||'Allow this action?';
+  const why=short(args.reason,200);
+  return [ask,...lines,'',why?`Why: ${why}`:'No reason was given. Deny if you are unsure.','','Only you can allow this.'].join('\r\n');
 }
 
 export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
@@ -489,7 +526,7 @@ export class Runtime {
       // The guardian notes, natively, the window the human had in front as the
       // task opens. The agent never names or sees it; End may bring it back.
       if(taskStarted&&['win32','darwin'].includes(process.platform))try{this.guardian.send({op:'remember_foreground'});}catch{}
-      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(typeof this.guardian.stopHotkey==='string'&&this.guardian.stopHotkey!=='Ctrl+Alt+F12'?{stop_hotkey:this.guardian.stopHotkey}:{}),...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
+      return {...this.status(),session_handle:this.sessionHandle,task_started:taskStarted,update_notice:updateNotice(dataDir()),...(process.platform==='win32'?(n=>n?{gamepad_notice:n}:{})(gamepadNotice()):{}),ready:visible&&this.state!=='stopped'&&this.state!=='paused'&&!this.recoveredTask,controls_visible:visible,desktop_context:controls.desktop_context,...(typeof this.guardian.stopHotkey==='string'&&this.guardian.stopHotkey!=='Ctrl+Alt+F12'?{stop_hotkey:this.guardian.stopHotkey}:{}),...(['native_liquid_glass','visual_effect_fallback'].includes(controls.material_backend)?{visual_material:controls.material_backend}:{}),guardian_running:!!this.guardian.proc,guardian_exit:this.guardian.lastExit??null,
         ...(this.state==='stopped'&&!(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true)?{replay_allowed:false,error:{code:'native_latch_still_enforced',message:'These native controls still hold Stop after a restart. Update the installation; this build needs the native change described in CLAUDE-STYLE-CONTROL.md. No input was sent.'}}:{}),
         next_action:this.state==='stopped'?(this.lastControlReason==='input_cleanup_failed'||this.driver?.inputMayBeHeld===true?'inspect_input_cleanup':'native_update_required'):this.state==='paused'?'ask_human_before_resume':this.recoveredTask?'inspect_recovered_task':'discover_or_launch'};
     }catch(error){
@@ -863,6 +900,7 @@ export class Runtime {
     // approval fingerprint and the worker all see the same payload.
     // Chosen frame moments, crops, HUD insets and more than 8 frames are
     // Windows-only for now; macOS would ignore them, so they are refused.
+    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(15000,Math.max(1000,Math.floor(Number(payload.ms)||10000)));payload.idle_end_ms=Math.min(5000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));}
     if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
@@ -874,6 +912,7 @@ export class Runtime {
       payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
+    if(op==='key'&&process.platform==='darwin'&&/(^|[+,])pad\./i.test(String(payload.keys).replaceAll(' ','')))fail('frame_options_unsupported','The virtual gamepad (pad. controls) is Windows-only. No input was sent.');
     if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, record, pacing, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
     // Frame moments go to native as one list; crops are given in the pixels
     // of the last full image of this window, as zoom is, and go as fractions.
@@ -914,7 +953,7 @@ export class Runtime {
     if(preview.sensitive){
       const filenameClipboard=op==='file_dialog'&&args.entry_method==='clipboard'?'\r\nFilename entry explicitly uses the local clipboard temporarily and restores preservable formats.\r\n':'';
       const answer=await this.guardian.prompt({kind:'action',hwnd:w?.hwnd,host_pid:this.driver.info?.pid,action_op:op,args:payload,label:preview.label||'',
-        message:`Approve ONE sensitive operation?\r\n\r\n${args.reason||'No effect explanation supplied — deny if unclear.'}\r\n${filenameClipboard}\r\nApplication: ${w?.path||'Clipboard / desktop'}\r\nControl: ${preview.label||'(pixel/keyboard operation)'}\r\n\r\n${JSON.stringify({operation:op,args},null,2)}\r\n\r\nCheck the actual target. Never let an agent approve this dialog. Deny if the result is unclear.`});
+        message:approvalText(op,args,w,preview.label)+(filenameClipboard?'\r\nThe file name goes in through your clipboard for a moment; it is put back afterwards.':'')});
       if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Sensitive operation approval timed out.':'Human denied the sensitive operation.');payload.__permit=answer.permit;
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
@@ -951,7 +990,7 @@ export class Runtime {
       return result;
     });
     }catch(error){
-      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&error?.code==='bad_arguments')&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&(error?.code==='bad_arguments'||error?.code==='frame_options_unsupported'))&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
       throw error;
     }
     try {
@@ -1271,7 +1310,7 @@ export class Runtime {
     await this.driver.start();
     this.guardian.send({op:'attach',pid:this.driver.info.pid});
     payload.__worker_epoch=this.driver.epoch;
-    const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:`Launch this application?\r\n\r\n${args.reason}\r\n\r\n${JSON.stringify({app,args:payload.args},null,2)}\r\n\r\nThis starts software with your account's privileges. No shell is used. Approve only if intended.`});
+    const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:approvalText('launch',{app:app+(payload.args?.length?' '+payload.args.join(' '):''),reason:args.reason})+'\r\nIt runs with your account\'s rights.'});
     if(!a.allowed)fail(a.decision==='timeout'?'approval_timeout':'permission_denied',a.decision==='timeout'?'Application launch approval timed out.':'Human denied application launch.');
     this.check();const launchGeneration=this.generation;
     const result=await this.sessions.withInput('launch',{title:path.basename(app)},async()=>{

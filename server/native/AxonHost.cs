@@ -633,6 +633,7 @@ namespace Axon
                     if (op == "shutdown")
                     {
                         EndHold("shutdown");
+                        UnplugPad();
                         Dictionary<string, object> bye = new Dictionary<string, object>();
                         bye["bye"] = true;
                         Native.EndExclusive();
@@ -707,6 +708,7 @@ namespace Axon
                 case "key": return OpKey(a);
                 case "hold": return OpHold(a);
                 case "look": return OpLook(a);
+                case "record_human": return OpRecordHuman(a);
                 case "reflex": return OpReflex(a);
                 case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
@@ -3988,7 +3990,7 @@ namespace Axon
             Dictionary<ushort, string> names = new Dictionary<ushort, string>();
             foreach (string seg in spec.Replace(" ", "").Split(','))
                 foreach (string part in seg.Substring(0, seg.LastIndexOf(':')).Split('+'))
-                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
+                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase) && !part.StartsWith("pad.", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
             Func<HashSet<ushort>, List<object>> keyNames = delegate(HashSet<ushort> keys)
             {
                 List<object> list = new List<object>();
@@ -4004,6 +4006,15 @@ namespace Axon
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
             RequireForeground(window, a, res);
+            // A virtual Xbox pad, plugged once and kept for the session so the
+            // game never sees it come and go between calls. Plugged before the
+            // burst's clock starts, so timing is unchanged.
+            bool usesPad = KeyBurstPolicy.UsesPad(segments);
+            if (usesPad)
+            {
+                if (Long(Get(a, "hold_after_ms"), 0) > 0) throw new AxonError("bad_arguments", "hold_after_ms keeps keyboard keys down; the pad returns to rest after every burst. No input was sent.", null);
+                res["pad"] = EnsurePad();
+            }
 
             // The opening tap comes before the burst's clock starts, so segment
             // and frame timing are unchanged.
@@ -4104,6 +4115,8 @@ namespace Axon
                     // Recorded before sending, so a failed send is still released below.
                     foreach (ushort vk in segments[s].Keys)
                         if (down.Add(vk)) Native.KeyDown(vk);
+                    // In a pad burst, a segment without pad controls rests the pad.
+                    if (usesPad) SubmitPad(segments[s].Pad);
                     // Ends are scheduled from the burst's start, so a slow key send at one
                     // boundary does not push every later segment back.
                     scheduled += segments[s].Ms;
@@ -4165,6 +4178,8 @@ namespace Axon
                 }
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 else foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
+                // The pad always ends at rest, on every exit.
+                if (usesPad) { try { SubmitPad(null); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
                 if (keysUntil < 0) keysUntil = clock.ElapsedMilliseconds;
                 // Stop the recorder on every exit, including Stop and focus loss,
@@ -4313,6 +4328,65 @@ namespace Axon
 
         static void EndHold(string why) { _holds.End(why, true); }
 
+        // The session's virtual pad. Closing the bus handle unplugs it, so a
+        // host that dies never leaves a pad behind.
+        static readonly object _padGate = new object();
+        static VirtualPad _pad;
+        static Dictionary<string, object> EnsurePad()
+        {
+            lock (_padGate)
+            {
+                Dictionary<string, object> r = new Dictionary<string, object>();
+                bool fresh = _pad == null;
+                if (fresh)
+                {
+                    try { _pad = VirtualPad.Plug(); }
+                    catch (InvalidOperationException e) { throw PadError(e.Message); }
+                    // Games poll for new controllers; give them a moment to notice.
+                    System.Threading.Thread.Sleep(400);
+                }
+                r["type"] = "xbox360";
+                r["slot"] = (long)_pad.Serial;
+                r["plugged_now"] = fresh;
+                return r;
+            }
+        }
+        static AxonError PadError(string code)
+        {
+            string hint = code == "gamepad_driver_missing" ? "The gamepad driver is not installed. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder (Windows asks them for permission), then retry."
+                : code == "gamepad_driver_incompatible" ? "The installed gamepad driver does not answer this version. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder, then retry."
+                : code == "gamepad_slots_full" ? "Every virtual pad slot is taken by other apps; close them and retry."
+                : "Restart Computer Use and retry; if it repeats, reinstall the gamepad driver.";
+            return new AxonError(code, "The virtual gamepad is not available (" + code + "). No input was sent.", hint);
+        }
+        static void SubmitPad(PadFrame f)
+        {
+            lock (_padGate)
+            {
+                if (_pad == null) return;
+                VirtualPad.State st = new VirtualPad.State();
+                if (f != null)
+                {
+                    foreach (string b in f.Buttons) st.Buttons |= VirtualPad.ButtonBit(b);
+                    st.LX = VirtualPad.Axis(f.LX); st.LY = VirtualPad.Axis(f.LY);
+                    st.RX = VirtualPad.Axis(f.RX); st.RY = VirtualPad.Axis(f.RY);
+                    st.LeftTrigger = VirtualPad.Trigger(f.LT); st.RightTrigger = VirtualPad.Trigger(f.RT);
+                }
+                try { _pad.Submit(st); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // The driver went away mid-session: forget the pad so the next burst re-plugs.
+                    try { _pad.Dispose(); } catch { }
+                    _pad = null;
+                    throw new AxonError("gamepad_lost", "The virtual gamepad stopped answering; the burst was stopped.", "Retry; the pad is plugged in again on the next burst.");
+                }
+            }
+        }
+        static void UnplugPad()
+        {
+            lock (_padGate) { if (_pad != null) { try { _pad.Dispose(); } catch { } _pad = null; } }
+        }
+
         // Ticks every 15 ms; the full fence (Stop latch, guard state, watchdog,
         // desktop) every 105 ms.
         static void StartHoldThread(HoldState h)
@@ -4371,6 +4445,129 @@ namespace Axon
         // Turns a game's camera: dx, dy relative mickeys spread over ms. A hold
         // stays down through it (steering while driving). Stops when the window
         // loses the keyboard twice in a row, as a burst does, or on Stop.
+        // record_human: the person plays a moment in the approved window while
+        // their own keys (and a real controller, if one is in use) are recorded
+        // as a timed burst the agent can replay. Sends no input. The banner says
+        // a recording is running; it ends at its time limit, after the person
+        // stops for a moment, when the window loses focus, or on Esc or Stop.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct XInputState { public uint Packet; public ushort Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
+        [System.Runtime.InteropServices.DllImport("xinput1_4.dll")]
+        static extern int XInputGetState(int index, out XInputState state);
+        static object OpRecordHuman(Dictionary<string, object> a)
+        {
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record_human needs the approved window.", null);
+            GuardSameWindow(a, window);
+            // The approval card has just closed; bring the window forward even
+            // when it already looks in front, so its own focus is restored.
+            Native.ForceForeground(window);
+            System.Threading.Thread.Sleep(120);
+            RequireForeground(window, a, new Dictionary<string, object>());
+            long limit = Math.Max(1000, Math.Min(HumanRecording.MaxMs, Long(Get(a, "ms"), 10000)));
+            long idleEnd = Math.Max(500, Math.Min(5000, Long(Get(a, "idle_end_ms"), 2000)));
+            // Our own virtual pad is never recorded as the person's.
+            bool padOk = _pad == null;
+            var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
+            var keys = new List<HumanKeyEvent>();
+            var pad = new List<HumanPadSample>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            string ended = "time", lastPad = null;
+            long lastChange = -1;
+            var heldNow = new HashSet<long>();
+            bool focusLost = false;
+            // A password box in focus is never recorded: checked before the
+            // first key and about four times a second; finding one discards
+            // everything recorded so far.
+            Func<bool> passwordFocused = delegate
+            {
+                bool pw = false;
+                Quick(delegate { AutomationElement f = AutomationElement.FocusedElement; pw = f != null && f.Current.IsPassword; }, 150);
+                return pw;
+            };
+            if (passwordFocused()) throw new AxonError("password_field", "A password box has the focus; nothing was recorded.", "Recording keys is not allowed while a password box has the focus.");
+            long lastPasswordCheck = 0;
+            long lastGuardCheck = 0, nextRefocus = 0;
+            int ignoredKeys = 0;
+            bool password = false;
+            Overlay.Status("recording your keys in this window");
+            // The worker runs without the presence hook (the guardian owns it),
+            // so a recording installs it for its own duration only.
+            bool ownHook = !Presence.Running;
+            if (ownHook) Presence.Start();
+            Presence.HumanSink = sink;
+            try
+            {
+                if (!Presence.HooksOk) throw new AxonError("record_unavailable", "Windows did not allow the keyboard hook; nothing was recorded.", null);
+                while (clock.ElapsedMilliseconds < limit)
+                {
+                    // Stop and Esc end it through the guard; a focus change ends it
+                    // below as focus_lost rather than as an error.
+                    if (clock.ElapsedMilliseconds - lastGuardCheck >= 100) { lastGuardCheck = clock.ElapsedMilliseconds; ControlFence.Check(); }
+                    bool front = ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow());
+                    long[] e;
+                    while (sink.TryDequeue(out e))
+                    {
+                        long at = (long)((e[0] - t0) * tickMs);
+                        if (!front) { if (e[2] == 1) ignoredKeys++; continue; }
+                        if (e[2] == 1) heldNow.Add(e[1]); else heldNow.Remove(e[1]);
+                        keys.Add(new HumanKeyEvent(at, (ushort)e[1], e[2] == 1));
+                        lastChange = at;
+                    }
+                    if (padOk)
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            XInputState x;
+                            if (XInputGetState(i, out x) != 0) continue;
+                            var smp = new HumanPadSample { AtMs = clock.ElapsedMilliseconds, Buttons = x.Buttons, LT = x.LT, RT = x.RT, LX = x.LX, LY = x.LY, RX = x.RX, RY = x.RY };
+                            string tok = HumanRecording.PadTokens(smp);
+                            if (front && tok != lastPad) { pad.Add(smp); if (lastPad != null || tok.Length > 0) lastChange = smp.AtMs; lastPad = tok; }
+                            break;
+                        }
+                    }
+                    if (clock.ElapsedMilliseconds - lastPasswordCheck >= 250)
+                    {
+                        lastPasswordCheck = clock.ElapsedMilliseconds;
+                        if (front && passwordFocused()) { password = true; ended = "password_field"; break; }
+                    }
+                    // Something can take the foreground just after the card closes;
+                    // in the first second, before the person has pressed anything,
+                    // the window is brought back.
+                    if (!front && lastChange < 0 && clock.ElapsedMilliseconds < 1500 && clock.ElapsedMilliseconds >= nextRefocus) { Native.ForceForeground(window); nextRefocus = clock.ElapsedMilliseconds + 300; }
+                    if (!front && lastChange >= 0) { focusLost = true; ended = "focus_lost"; break; }
+                    bool padIdle = string.IsNullOrEmpty(lastPad);
+                    if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
+                    System.Threading.Thread.Sleep(8);
+                }
+            }
+            finally
+            {
+                Presence.HumanSink = null;
+                if (ownHook) Presence.Stop();
+                Overlay.Status("");
+            }
+            long end = clock.ElapsedMilliseconds;
+            if (ended == "idle") end = lastChange;
+            if (password) { keys.Clear(); pad.Clear(); }
+            HumanRecordingResult r = HumanRecording.Build(keys, pad, end);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["keys"] = r.Spec;
+            res["segments"] = r.Segments;
+            res["total_ms"] = r.TotalMs;
+            res["ended"] = ended;
+            res["empty"] = r.Segments == 0;
+            if (r.Truncated) res["truncated"] = true;
+            if (r.DroppedKeys.Count > 0) res["dropped_keys"] = new List<object>(r.DroppedKeys);
+            if (!padOk) res["controller_recorded"] = false;
+            if (focusLost) res["focus_lost"] = true;
+            // How many presses went to another window: a count only, never which keys.
+            if (ignoredKeys > 0) res["ignored_keys"] = ignoredKeys;
+            return res;
+        }
+
         static object OpLook(Dictionary<string, object> a)
         {
             List<int[]> steps = LookPolicy.Steps(Int(Get(a, "dx"), 0), Int(Get(a, "dy"), 0), Int(Get(a, "ms"), 0));
@@ -5933,7 +6130,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "record_human": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

@@ -33,6 +33,8 @@ const WIN_SOURCES = [
   path.join(HERE, 'native', 'SnapshotText.cs'),
   path.join(HERE, 'native', 'KeyboardTargetPolicy.cs'),
   path.join(HERE, 'native', 'KeyBurstPolicy.cs'),
+  path.join(HERE, 'native', 'VirtualPad.cs'),
+  path.join(HERE, 'native', 'HumanRecording.cs'),
   path.join(HERE, 'native', 'HoldPolicy.cs'),
   path.join(HERE, 'native', 'LookPolicy.cs'),
   path.join(HERE, 'native', 'ReflexPolicy.cs'),

@@ -3,6 +3,7 @@ import {ensureHost,SOURCES,HOST_SOURCE_FOLDER} from '../server/build.mjs';
 import {createHash} from 'node:crypto';
 import {ensureStorageGuard} from '../server/storage.mjs';
 import {nativePlatform} from '../server/platform.mjs';
+import {DRIVER_PIN,DRIVER_FOLDER,sha256File} from '../server/gamepad-driver.mjs';
 const platform=nativePlatform();
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
@@ -23,7 +24,20 @@ fs.copyFileSync(ensureStorageGuard(),path.join(out,'bin',platform.storage));
 // the runtime rebuild it from this source with the system's own compiler.
 if(process.platform==='win32'){fs.mkdirSync(path.join(out,HOST_SOURCE_FOLDER),{recursive:true});for(const file of SOURCES)fs.copyFileSync(file,path.join(out,HOST_SOURCE_FOLDER,path.basename(file)));}
 fs.copyFileSync(process.execPath,path.join(out,platform.node));
-const modules=['index.mjs','desktop-service.mjs','task-ownership.mjs','task-coordinator.mjs','service-lease.mjs','desktop-tools.mjs','receipts.mjs','incidents.mjs','update-core.mjs','storage.mjs','deployment.mjs','mcp.mjs','runtime.mjs','guardian.mjs','driver.mjs','build.mjs','sessions.mjs','policy.mjs','conversation-approvals.mjs','render.mjs','upstream-utils.mjs','version.mjs','platform.mjs','macos-build.mjs','control-contract.json'];
+// Windows ships the pinned ViGEmBus installer for the virtual gamepad. It is
+// fetched once into the ignored cache and must match the pinned size and hash.
+if(process.platform==='win32'){
+ const cache=path.join(root,'.localdata','cache',DRIVER_PIN.file);
+ if(!fs.existsSync(cache)||fs.statSync(cache).size!==DRIVER_PIN.size){
+  fs.mkdirSync(path.dirname(cache),{recursive:true});
+  const response=await fetch(DRIVER_PIN.url);
+  if(!response.ok)throw new Error('Could not download the gamepad driver installer: HTTP '+response.status);
+  fs.writeFileSync(cache+'.part',Buffer.from(await response.arrayBuffer()));fs.renameSync(cache+'.part',cache);
+ }
+ if(sha256File(cache)!==DRIVER_PIN.sha256)throw new Error('The gamepad driver installer does not match the pinned SHA-256; refusing to bundle it.');
+ fs.mkdirSync(path.join(out,DRIVER_FOLDER),{recursive:true});fs.copyFileSync(cache,path.join(out,DRIVER_FOLDER,DRIVER_PIN.file));
+}
+const modules=['gamepad-driver.mjs','index.mjs','desktop-service.mjs','task-ownership.mjs','task-coordinator.mjs','service-lease.mjs','desktop-tools.mjs','receipts.mjs','incidents.mjs','update-core.mjs','storage.mjs','deployment.mjs','mcp.mjs','runtime.mjs','guardian.mjs','driver.mjs','build.mjs','sessions.mjs','policy.mjs','conversation-approvals.mjs','render.mjs','upstream-utils.mjs','version.mjs','platform.mjs','macos-build.mjs','control-contract.json'];
 fs.mkdirSync(path.join(out,'server'),{recursive:true});for(const f of modules)fs.copyFileSync(path.join(root,'server',f),path.join(out,'server',f));
 fs.copyFileSync(path.join(root,'server/auto-update.mjs'),path.join(out,'server/auto-update.mjs'));
 fs.copyFileSync(path.join(root,'server/recovery.mjs'),path.join(out,'server/recovery.mjs'));
@@ -49,7 +63,7 @@ if(process.platform==='win32'){
  // Double-click installer with the recommended defaults (global skill plus
  // background startup), matching macOS install.command. No spaces in the
  // name: GitHub renames release assets that contain them.
- fs.writeFileSync(path.join(out,'Install.Computer.Use.cmd'),'@echo off\r\n"%~dp0node.exe" "%~dp0scripts\\install.mjs" --integration direct --sidecar %*\r\nif errorlevel 1 (echo. & echo Installation did not finish. Read the message above.) else (echo. & echo Done. In Antigravity, type /computer-use and describe your task.)\r\npause\r\n');
+ fs.writeFileSync(path.join(out,'Install.Computer.Use.cmd'),'@echo off\r\n"%~dp0node.exe" "%~dp0scripts\\install.mjs" --integration direct --sidecar %*\r\nif errorlevel 1 goto failed\r\necho.\r\nchoice /C YN /M "Also install the gamepad driver (ViGEmBus) so the agent can play controller games? Windows will ask for permission"\r\nif errorlevel 2 ("%~dp0node.exe" "%~dp0scripts\\gamepad.mjs" decline) else ("%~dp0node.exe" "%~dp0scripts\\gamepad.mjs" install)\r\n:failed\r\nif errorlevel 1 (echo. & echo Installation did not finish. Read the message above.) else (echo. & echo Done. In Antigravity, type /computer-use and describe your task.)\r\npause\r\n');
 }
 else {
  for(const [name,body]of [

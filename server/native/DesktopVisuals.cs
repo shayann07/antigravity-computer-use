@@ -244,6 +244,9 @@ namespace Axon {
         internal const int PromptWidth=496,PromptMargin=36,PromptInset=6,PromptPad=10,PromptTitle=22,PromptBodyMost=300;
         internal const int PromptButtonWidth=104,PromptButtonHeight=44,PromptRing=3;
         internal const string PromptNote="No answer in 90 s counts as Deny";
+        internal const int PromptSeconds=90;
+        // The note counts down so the person sees how long the card waits.
+        internal static string PromptCountdown(int seconds) {return "Denied automatically in "+Math.Max(0,seconds)+" s";}
         internal static Color PromptSurface(bool contrast) {return contrast?SystemColors.Window:InkSurface;}
         internal static Color PromptInk(bool contrast) {return contrast?SystemColors.WindowText:Rest;}
         internal static Font PromptFont(float zoom) {return Face(13*zoom,false);}
@@ -293,12 +296,12 @@ namespace Axon {
             }
         }
         // The dialog's own drawing: the title, the rule over the buttons, and the note beside them.
-        internal static void PromptFace(Graphics g,float width,string title,float rule,float noteWidth,bool contrast,PromptApp app=null) {
+        internal static void PromptFace(Graphics g,float width,string title,float rule,float noteWidth,bool contrast,PromptApp app=null,int secondsLeft=-1) {
             g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             using(Font head=Face(16,true))using(Font small=Face(12,false)) {
                 Text(g,title,head,contrast?SystemColors.WindowText:PaperText,new RectangleF(PromptPad,PromptPad,width-2*PromptPad,PromptTitle));
                 using(Pen line=new Pen(contrast?SystemColors.WindowText:Color.FromArgb(26,255,255,255),1))g.DrawLine(line,PromptPad,rule+.5f,width-PromptPad,rule+.5f);
-                Text(g,PromptNote,small,contrast?SystemColors.WindowText:Mist,new RectangleF(PromptPad,rule+12,noteWidth,PromptButtonHeight));
+                Text(g,secondsLeft>=0?PromptCountdown(secondsLeft):PromptNote,small,contrast?SystemColors.WindowText:Mist,new RectangleF(PromptPad,rule+12,noteWidth,PromptButtonHeight));
                 if(app!=null)PromptAppRow(g,width,app,contrast);
             }
         }
@@ -336,8 +339,8 @@ namespace Axon {
         // The three questions the runtime asks, as it words them.
         internal static readonly string[] PromptSamples={
             "Allow this application for this session?\r\n\r\nMeeting notes - Notepad\r\nC:\\Windows\\System32\\notepad.exe\r\nPID 18244\r\nAccess: full.\r\n\r\nTask: Type the meeting notes into Notepad and save them.\r\n\r\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data.",
-            "Approve ONE sensitive operation?\r\n\r\nSave the notes as meeting.txt in Documents.\r\n\r\nApplication: C:\\Windows\\System32\\notepad.exe\r\nControl: Save\r\n\r\n{\r\n  \"operation\": \"file_dialog\",\r\n  \"args\": {\r\n    \"hwnd\": 7210712,\r\n    \"path\": \"C:\\\\Users\\\\owner\\\\Documents\\\\Projects\\\\Quarterly\\\\A-long-folder-name-that-has-no-spaces-anywhere\\\\meeting.txt\",\r\n    \"entry_method\": \"type\",\r\n    \"reason\": \"Save the notes as meeting.txt in Documents.\"\r\n  }\r\n}\r\n\r\nCheck the actual target. Never let an agent approve this dialog. Deny if the result is unclear.",
-            "Launch this application?\r\n\r\nOpen the calculator to check the totals.\r\n\r\n{\r\n  \"app\": \"calc.exe\",\r\n  \"args\": []\r\n}\r\n\r\nThis starts software with your account's privileges. No shell is used. Approve only if intended."
+            "Save a file?\r\nSave as C:\\Users\\owner\\Documents…ong-folder-name-that-has-no-spaces-anywhere\\meeting.txt in notepad.\r\n\r\nWhy: Save the notes as meeting.txt in Documents.\r\n\r\nOnly you can allow this.",
+            "Record your keys?\r\nRecord the keys you press in notepad for up to 15 seconds, so the agent can repeat them.\r\nOnly that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.\r\nAfter you allow it, play. Press Esc to stop early.\r\n\r\nWhy: Learn how you take the first corner, so the agent can drive it the same way.\r\n\r\nOnly you can allow this."
         };
         // ---- The Settings menu: a raised panel under the bar. A header that
         // says whose menu it is, 44-high rows, a hairline, and a footer that
