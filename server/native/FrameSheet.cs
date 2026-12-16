@@ -254,11 +254,14 @@ namespace Axon
             {
                 byte[] row = new byte[d.Stride];
                 long[] sum = new long[gw * gh]; int[] count = new int[gw * gh];
-                for (int y = 0; y < b.Height; y++)
+                // About 4 x 4 samples per cell: a full-size capture under a game
+                // took 320 ms to average every pixel and cost burst frames.
+                int ys = Math.Max(1, b.Height / (gh * 4)), xs = Math.Max(1, b.Width / (gw * 4));
+                for (int y = 0; y < b.Height; y += ys)
                 {
                     System.Runtime.InteropServices.Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), row, 0, d.Stride);
                     int cy = Math.Min(gh - 1, y * gh / b.Height);
-                    for (int x = 0; x < b.Width; x++)
+                    for (int x = 0; x < b.Width; x += xs)
                     {
                         int cx = Math.Min(gw - 1, x * gw / b.Width), o = x * 3;
                         sum[cy * gw + cx] += (row[o] * 29 + row[o + 1] * 150 + row[o + 2] * 77) >> 8;
