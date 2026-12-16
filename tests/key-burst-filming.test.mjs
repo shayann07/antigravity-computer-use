@@ -45,7 +45,7 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{record:true},{frames:9}]){
+  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{record:true},{pacing:true},{frames:9}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
@@ -133,4 +133,12 @@ test('record needs a timed burst; the runtime picks the file, and the video come
  const saved=compact(out,dir);
  assert.equal(saved.record.path,sent.__record_path);assert.match(saved.record.kept,/newest/);
  assert(fs.readdirSync(path.join(dir,'observations')).length<=50,'old videos are pruned like pictures');
+});
+
+test('pacing needs a timed burst and goes to native as asked',{skip:process.platform==='darwin'},async()=>{
+ const chord=await withKey(stub());
+ await assert.rejects(key(chord.r,{keys:'enter',pacing:true}),e=>e.code==='bad_arguments'&&/timed burst/.test(e.message));
+ assert(!chord.events.includes('key'));
+ const s=await withKey(stub());await key(s.r,{keys:'w:900',pacing:true});
+ assert.equal(s.r.lastPayload.pacing,true);
 });

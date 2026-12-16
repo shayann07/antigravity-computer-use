@@ -4056,6 +4056,14 @@ namespace Axon
                 video = new BurstVideo(window, recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
                 video.Start(1500);
             }
+            // Optional frame pacing: present times of the approved window.
+            BurstPacing pacing = null; List<long> paced = null;
+            if (Bool(Get(a, "pacing"), false))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "pacing needs the approved window. No input was sent.", null);
+                pacing = new BurstPacing(window);
+                pacing.Start(1500);
+            }
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
             long scheduled = 0;
@@ -4159,6 +4167,7 @@ namespace Axon
                 if (recorder != null) shots = recorder.Stop();
                 if (listener != null) heard = listener.Stop();
                 if (video != null) filmed = video.Stop();
+                if (pacing != null) paced = pacing.Stop();
                 if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
             }
             // A Stop between key events leaves a known partial burst once every
@@ -4197,6 +4206,12 @@ namespace Axon
             }
             if (listener != null) AudioReport(res, listener, heard);
             if (video != null) VideoReport(res, video, filmed, recordPath);
+            if (pacing != null)
+            {
+                Dictionary<string, object> figures = pacing.Error == null ? BurstPacing.Figures(paced) : null;
+                if (figures != null) res["pacing"] = figures;
+                else res["pacing_unavailable"] = pacing.Error != null ? "No frame timing: " + pacing.Error + "." : "No frame timing: the window showed fewer than 3 new frames (a still picture sends none).";
+            }
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
@@ -4229,8 +4244,7 @@ namespace Axon
                 WriteLine(ev);
             });
 
-        // Audio figures every 250 ms, plus a spectrogram and a WAV, both
-        // saved by the service like a sheet and returned as paths.
+        // The burst video, written by native to the path the runtime chose.
         static void VideoReport(Dictionary<string, object> res, BurstVideo video, bool filmed, string path)
         {
             if (!filmed) { res["record_unavailable"] = "No video was written: " + (video.Error ?? "no frame was captured") + "."; return; }

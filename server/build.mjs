@@ -38,6 +38,7 @@ const WIN_SOURCES = [
   path.join(HERE, 'native', 'ReflexPolicy.cs'),
   path.join(HERE, 'native', 'AudioListen.cs'),
   path.join(HERE, 'native', 'BurstVideo.cs'),
+    path.join(HERE, 'native', 'BurstPacing.cs'),
   path.join(HERE, 'native', 'DesktopContext.cs'),
   path.join(HERE, 'native', 'WindowGeometry.cs'),
   path.join(HERE, 'native', 'CallerGate.cs'),

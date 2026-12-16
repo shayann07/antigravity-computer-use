@@ -43,7 +43,7 @@ static class BurstVideoTests
         while (clock.ElapsedMilliseconds < until) { tick.Text = (n++).ToString(); Application.DoEvents(); Thread.Sleep(30); }
         bool ok = (bool)video.GetMethod("Stop", Any).Invoke(rec, null);
         string error = (string)video.GetField("Error", Any).GetValue(rec);
-        if (error != null && error.Contains("Media Foundation")) { Console.WriteLine("SKIP " + error); return 0; }
+        if (error != null && error.Contains("Media Foundation")) { Console.WriteLine("SKIP " + error); return failures == 0 ? 0 : 1; }
         Check(ok && error == null, "the recorder finished without an error (" + error + ")");
         int frames = (int)video.GetField("Frames", Any).GetValue(rec);
         Check(frames >= 15 && frames <= 40, "about 15 frames a second were written (" + frames + ")");
