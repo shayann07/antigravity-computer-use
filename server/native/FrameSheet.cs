@@ -33,8 +33,6 @@ namespace Axon
     // Parsed apart from the capture so the limits are unit-tested.
     internal sealed class FrameRequest
     {
-        internal long[] AtMs;          // null: evenly spaced
-        internal int[] Crop, Hud;      // x, y, width, height in window pixels, or null
         internal const int MaxFrames = 16;
 
         internal static long[] ParseAt(string spec, long totalMs)
@@ -54,25 +52,17 @@ namespace Axon
             return at;
         }
 
-        internal static int[] ParseRect(string spec, string name)
+        // x, y, width, height as fractions of the window (0..1), or null.
+        internal static double[] ParseFractions(object value, string name)
         {
-            if (string.IsNullOrEmpty(spec)) return null;
-            string[] parts = spec.Replace(" ", "").Split(',');
-            if (parts.Length != 4) throw Bad(name + " is x,y,width,height in window pixels.");
-            int[] r = new int[4];
+            System.Collections.IList list = value as System.Collections.IList;
+            if (value == null) return null;
+            if (list == null || list.Count != 4) throw Bad(name + " is x,y,width,height.");
+            double[] f = new double[4];
             for (int i = 0; i < 4; i++)
-                if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out r[i])) throw Bad(name + " is x,y,width,height in window pixels.");
-            if (r[2] < 8 || r[3] < 8) throw Bad(name + " must be at least 8 by 8 pixels.");
-            return r;
-        }
-
-        // The rectangle as fractions of a window of the given size, or an error
-        // when it reaches outside the window.
-        internal static double[] Fractions(int[] r, int windowWidth, int windowHeight, string name)
-        {
-            if (windowWidth <= 0 || windowHeight <= 0 || r[0] + r[2] > windowWidth || r[1] + r[3] > windowHeight)
-                throw Bad(name + " reaches outside the window (" + windowWidth + " x " + windowHeight + ").");
-            return new double[] { r[0] / (double)windowWidth, r[1] / (double)windowHeight, r[2] / (double)windowWidth, r[3] / (double)windowHeight };
+                if (!double.TryParse(Convert.ToString(list[i], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out f[i]) || double.IsNaN(f[i])) throw Bad(name + " is x,y,width,height.");
+            if (f[0] < 0 || f[1] < 0 || f[2] <= 0 || f[3] <= 0 || f[0] + f[2] > 1.0001 || f[1] + f[3] > 1.0001) throw Bad(name + " reaches outside the window.");
+            return f;
         }
 
         static AxonError Bad(string message) { return new AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed."); }

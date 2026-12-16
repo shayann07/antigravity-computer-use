@@ -30,13 +30,13 @@ class FrameOptionsTests {
             Refuses(() => Call("FrameRequest", "ParseAt", "4001", 4000L), "moment after the end");
             Refuses(() => Call("FrameRequest", "ParseAt", "-5", 4000L), "negative moment");
             Refuses(() => Call("FrameRequest", "ParseAt", "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17", 4000L), "17 moments");
-            var crop = (int[])Call("FrameRequest", "ParseRect", "10,20,300,100", "crop");
-            if (crop[0] != 10 || crop[3] != 100) throw new Exception("rect parse");
-            Refuses(() => Call("FrameRequest", "ParseRect", "10,20,300", "crop"), "three numbers");
-            Refuses(() => Call("FrameRequest", "ParseRect", "10,20,4,100", "crop"), "a 4 px wide crop");
-            var f = (double[])Call("FrameRequest", "Fractions", crop, 1000, 500, "crop");
-            if (Math.Abs(f[0] - 0.01) > 1e-9 || Math.Abs(f[3] - 0.2) > 1e-9) throw new Exception("fractions");
-            Refuses(() => Call("FrameRequest", "Fractions", new int[] { 900, 0, 200, 100 }, 1000, 500, "crop"), "a crop past the right edge");
+            var crop = (double[])Call("FrameRequest", "ParseFractions", new object[] { 0.01, 0.04, "0.3", 0.2 }, "crop");
+            if (Math.Abs(crop[0] - 0.01) > 1e-9 || Math.Abs(crop[2] - 0.3) > 1e-9) throw new Exception("fractions parse");
+            if (Call("FrameRequest", "ParseFractions", null, "crop") != null) throw new Exception("no crop");
+            Refuses(() => Call("FrameRequest", "ParseFractions", new object[] { 0.1, 0.1, 0.3 }, "crop"), "three numbers");
+            Refuses(() => Call("FrameRequest", "ParseFractions", new object[] { 0.9, 0, 0.2, 0.1 }, "crop"), "a crop past the right edge");
+            Refuses(() => Call("FrameRequest", "ParseFractions", new object[] { 0.1, 0.1, 0, 0.1 }, "crop"), "an empty crop");
+            Refuses(() => Call("FrameRequest", "ParseFractions", "0,0,1,1", "crop"), "a string");
 
             // Even spacing keeps its old moments; chosen moments are capped just before release.
             if ((long)Call("BurstRecorder", "Due", 0, 4, 4000L, null) != 1000 || (long)Call("BurstRecorder", "Due", 3, 4, 4000L, null) != 3960) throw new Exception("even spacing");

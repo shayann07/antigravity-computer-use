@@ -11,7 +11,7 @@ function stub({throwOnKey=false}={}){
   async observe(args){observed.push(args);return {metadata:{observation_id:'o2'}};},
   guardian:{send(m){events.push(m.op);},async request(m){events.push(m.op);return {allowed:true};}},
   sessions:{async withInput(_op,_meta,fn){return fn();}},
-  driver:{epoch:1,info:{pid:99},async start(){},async call(op){
+  driver:{epoch:1,info:{pid:99},async start(){},async call(op,payload){r.lastPayload=payload;
    if(op==='authorize')return {result:{sensitive:false}};
    if(op==='key'){events.push('key');if(throwOnKey)throw Object.assign(Error('worker died'),{code:'input_outcome_unknown'});return {result:{held_ms:100}};}
    throw Error('unexpected op '+op);
@@ -45,10 +45,29 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{frames:9}]){
+  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{frames:9}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
   }
  }finally{Object.defineProperty(process,'platform',real);}
+});
+
+test('crop and hud go to native as fractions of the last full image; at goes as one list; at alone films',async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',at:[500,1000],crop:[700,394,700,394],hud:'0,0,140,79'});
+ const p=s.r.lastPayload;
+ assert.equal(p.at,'500,1000');
+ assert.deepEqual(p.crop_fractions,[0.5,0.5,0.5,0.5]);
+ assert.deepEqual(p.hud_fractions,[0,0,0.1,0.10025380710659898]);
+ assert.equal(p.crop,undefined);assert.equal(p.hud,undefined);
+ assert(s.events.includes('capture')&&s.events.includes('capture_end'),'frames chosen with at hide the controls from capture');
+});
+
+test('a crop outside the last image or without one is refused before any key',async()=>{
+ const none=await withKey(stub());
+ await assert.rejects(key(none.r,{keys:'w:1500',frames:2,crop:[0,0,100,100]}),e=>e.code==='no_image'&&/crop/.test(e.message)&&/No input was sent/.test(e.message));
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await assert.rejects(key(s.r,{keys:'w:1500',frames:2,crop:[1300,0,200,100]}),e=>e.code==='bad_arguments'&&/crop/.test(e.message));
+ for(const t of [none,s])assert(!t.events.includes('key'));
 });

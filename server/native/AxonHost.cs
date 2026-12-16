@@ -3994,19 +3994,11 @@ namespace Axon
             int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
             long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
             long[] frameAt = FrameRequest.ParseAt(Str(Get(a, "at")), totalMs);
-            int[] cropPx = FrameRequest.ParseRect(Str(Get(a, "crop")), "crop"), hudPx = FrameRequest.ParseRect(Str(Get(a, "hud")), "hud");
+            // Crops arrive as fractions of the window, converted by the runtime
+            // from the pixels of the caller's last full image.
+            double[] cropF = FrameRequest.ParseFractions(Get(a, "crop_fractions"), "crop"), hudF = FrameRequest.ParseFractions(Get(a, "hud_fractions"), "hud");
             if (frameAt != null) frameCount = frameAt.Length;
-            if (frameCount == 0 && (cropPx != null || hudPx != null)) throw new AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", null);
-            double[] cropF = null, hudF = null;
-            if (cropPx != null || hudPx != null)
-            {
-                Native.RECT wr;
-                if (window == IntPtr.Zero || !Native.GetWindowRect(window, out wr)) throw new AxonError("window_gone", "The selected window closed. No input was sent.", null);
-                // Frames show the window's visible frame, the same area a snapshot shows.
-                Native.RECT vr = Native.VisibleFrame(window, wr);
-                if (cropPx != null) cropF = FrameRequest.Fractions(cropPx, vr.Right - vr.Left, vr.Bottom - vr.Top, "crop");
-                if (hudPx != null) hudF = FrameRequest.Fractions(hudPx, vr.Right - vr.Left, vr.Bottom - vr.Top, "hud");
-            }
+            if (frameCount == 0 && (cropF != null || hudF != null)) throw new AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", null);
             BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF) : null;
             List<SheetFrame> shots = null; bool finished = false;
             if (recorder != null) recorder.Start();
@@ -4060,6 +4052,22 @@ namespace Axon
                     }
                     if (!focusLost) { done++; progress(true); }
                 }
+                // The closing tap goes only after a burst that ran to its end,
+                // its keys released first, still in the same window. A Stop
+                // here is answered like any Stop during the burst.
+                if (thenVk != 0 && !focusLost)
+                {
+                    foreach (ushort vk in down) Native.KeyUp(vk);
+                    down.Clear();
+                    ControlFence.CheckKeyboard();
+                    if (window == IntPtr.Zero || ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()))
+                    {
+                        try { Native.KeyDown(thenVk); System.Threading.Thread.Sleep(60); }
+                        finally { Native.KeyUp(thenVk); }
+                        res["then_sent"] = Str(Get(a, "then")).ToLowerInvariant();
+                    }
+                    else res["then_sent"] = false;
+                }
                 finished = true;
             }
             catch (AxonError ax)
@@ -4093,19 +4101,8 @@ namespace Axon
                 details["interrupted"] = "stopped";
                 details["keys_released"] = true;
                 details["released_keys"] = heldAtInterrupt ?? new List<object>();
+                if (res.ContainsKey("first_sent")) details["first_sent"] = res["first_sent"];
                 throw new AxonError(stopped.Code, stopped.Message, stopped.Hint) { Details = details };
-            }
-            // The closing tap goes only after a burst that ran to its end, every
-            // key released, and still in the same window.
-            if (thenVk != 0 && finished && !focusLost && released)
-            {
-                ControlFence.CheckKeyboard();
-                if (window == IntPtr.Zero || ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()))
-                {
-                    Native.KeyDown(thenVk); System.Threading.Thread.Sleep(60); Native.KeyUp(thenVk);
-                    res["then_sent"] = Str(Get(a, "then")).ToLowerInvariant();
-                }
-                else res["then_sent"] = false;
             }
             if (shots != null)
             {

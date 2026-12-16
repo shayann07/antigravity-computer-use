@@ -868,7 +868,17 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       // Chosen frame moments, crops, HUD insets and more than 8 frames are
       // Windows-only for now; macOS would ignore them, so they are refused.
-      if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud and more than 8 frames are not available on macOS yet. No input was sent.');
+      if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+      // Frame moments go to native as one list; crops are given in the pixels
+      // of the last full image of this window, as zoom is, and go as fractions.
+      if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
+      for(const name of ['crop','hud'])if(op==='key'&&payload[name]!=null){
+        const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
+        if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
+        try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
+        catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
+        delete payload[name];
+      }
       if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
       // macOS window handles are the worker's own, so the guardian gets app pids there.
@@ -882,7 +892,7 @@ export class Runtime {
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
       // from capture, exactly as burst does, and always show them again.
-      const filming=op==='key'&&Number(payload.frames)>0&&TIMED_BURST.test(String(payload.keys));
+      const filming=op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
