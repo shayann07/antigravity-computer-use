@@ -51,7 +51,7 @@ const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior acto
 // A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
 export const TIMED_BURST=/:\d/;
 const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
-const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
+const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported','frame_options_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
  if(matches.length===1)return matches[0];
@@ -866,6 +866,9 @@ export class Runtime {
       // Recheck after a sensitive prompt or a wait for the shared input lease.
       await avoidHud();
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
+      // Chosen frame moments, crops, HUD insets and more than 8 frames are
+      // Windows-only for now; macOS would ignore them, so they are refused.
+      if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud and more than 8 frames are not available on macOS yet. No input was sent.');
       if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
       // macOS window handles are the worker's own, so the guardian gets app pids there.

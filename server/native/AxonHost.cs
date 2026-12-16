@@ -3967,7 +3967,21 @@ namespace Axon
             // Optional frames, captured on a second thread so segment timing is untouched.
             int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
             long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
-            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock) : null;
+            long[] frameAt = FrameRequest.ParseAt(Str(Get(a, "at")), totalMs);
+            int[] cropPx = FrameRequest.ParseRect(Str(Get(a, "crop")), "crop"), hudPx = FrameRequest.ParseRect(Str(Get(a, "hud")), "hud");
+            if (frameAt != null) frameCount = frameAt.Length;
+            if (frameCount == 0 && (cropPx != null || hudPx != null)) throw new AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", null);
+            double[] cropF = null, hudF = null;
+            if (cropPx != null || hudPx != null)
+            {
+                Native.RECT wr;
+                if (window == IntPtr.Zero || !Native.GetWindowRect(window, out wr)) throw new AxonError("window_gone", "The selected window closed. No input was sent.", null);
+                // Frames show the window's visible frame, the same area a snapshot shows.
+                Native.RECT vr = Native.VisibleFrame(window, wr);
+                if (cropPx != null) cropF = FrameRequest.Fractions(cropPx, vr.Right - vr.Left, vr.Bottom - vr.Top, "crop");
+                if (hudPx != null) hudF = FrameRequest.Fractions(hudPx, vr.Right - vr.Left, vr.Bottom - vr.Top, "hud");
+            }
+            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF) : null;
             List<SheetFrame> shots = null; bool finished = false;
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
@@ -4055,6 +4069,16 @@ namespace Axon
             }
             if (shots != null)
             {
+                List<object> figures = new List<object>();
+                foreach (SheetFrame f in shots)
+                {
+                    Dictionary<string, object> row = new Dictionary<string, object>();
+                    row["at_ms"] = f.AtMs; row["captured"] = f.Image != null;
+                    if (f.Brightness >= 0) row["brightness"] = f.Brightness;
+                    if (f.Changed >= 0) row["changed"] = f.Changed;
+                    figures.Add(row);
+                }
+                res["frame_figures"] = figures;
                 try { res["sheet"] = FrameSheet.Compose(shots, 70); }
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
@@ -4676,7 +4700,7 @@ namespace Axon
         {
             System.Collections.IList images = Get(a, "images") as System.Collections.IList;
             System.Collections.IList labels = Get(a, "labels") as System.Collections.IList;
-            if (images == null || images.Count == 0 || images.Count > FrameSheet.MaxFrames * 2) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
+            if (images == null || images.Count == 0 || images.Count > 16) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
             List<SheetFrame> frames = new List<SheetFrame>();
             try
             {

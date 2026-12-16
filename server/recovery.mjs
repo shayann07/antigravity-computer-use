@@ -444,6 +444,7 @@ export function recoveryAdvice(result,operation){
  if(['window_not_maximizable','window_not_resizable'].includes(code))return {...extra,next_action:'keep_window_size',replay_allowed:false};
  if(code==='obscured')return {...extra,next_action:'observe_and_retarget',replay_allowed:false};
  if(['bad_points','points_unsupported'].includes(code))return {...extra,next_action:'fix_drag_points',replay_allowed:false};
+ if(code==='frame_options_unsupported')return {...extra,next_action:'fix_arguments_and_retry',replay_allowed:true};
  if(code==='invalid_application')return {...extra,next_action:'fix_app_path',replay_allowed:false};
  if(code==='capture_changed')return {...extra,next_action:'observe_again',replay_allowed:false};
  if(code==='window_capture_unavailable')return {...extra,next_action:'focus_target_then_observe',replay_allowed:false};
