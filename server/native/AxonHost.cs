@@ -4278,6 +4278,17 @@ namespace Axon
             GuardSameWindow(a, window);
             Dictionary<string, object> res = new Dictionary<string, object>();
             RequireForeground(window, a, res);
+            // A shown pointer (a menu, or a game that has not captured the mouse)
+            // must start and stay over the window: relative motion would walk it
+            // onto other apps.
+            Func<bool> pointerAway = delegate
+            {
+                int px, py;
+                if (!CursorSafety.Showing(out px, out py)) return false;
+                IntPtr under = Native.RootWindowAt(px, py);
+                return under != IntPtr.Zero && under != window && !Overlay.IsAnyOverlayWindow(under);
+            };
+            if (pointerAway()) throw new AxonError("pointer_outside_window", "The pointer is shown and not over the window, so look would move it onto other apps. No input was sent.", "Click into the game so it captures the mouse, or use move.");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int sentX = 0, sentY = 0, done = 0, misses = 0;
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
@@ -4289,6 +4300,7 @@ namespace Axon
                     else misses = 0;
                     Native.MouseRelative(step[0], step[1]);
                     sentX += step[0]; sentY += step[1]; done++;
+                    if (pointerAway()) { res["stopped"] = "pointer_left_window"; break; }
                     long due = (long)done * LookPolicy.StepMs - clock.ElapsedMilliseconds;
                     if (done < steps.Count && due > 0) System.Threading.Thread.Sleep((int)due);
                 }

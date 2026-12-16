@@ -133,7 +133,9 @@ namespace Axon {
             if (ControlContract.SensitiveOperation(op)) return true;
             if (ControlContract.AmbiguousOperation(op) && String.IsNullOrWhiteSpace(label)) return true;
             if(op=="key"||op=="hold") {
+                // A burst's first and then taps are keys too: Enter there needs the card.
                 string key=Convert.ToString(a["keys"]).ToLowerInvariant();
+                foreach(string extra in new[]{"first","then"}) if(a.ContainsKey(extra)&&a[extra]!=null) key+=","+Convert.ToString(a[extra]).ToLowerInvariant();
                 if(ControlContract.Pattern("sensitive_key_pattern","enter|return|delete|alt\\+|option\\+|win|meta|super|(?:ctrl|cmd|command)\\+(?:(?:shift|alt|option)\\+)*[svx](?![a-z0-9])",key)) return true;
             }
             if(a.ContainsKey("hwnd")) {

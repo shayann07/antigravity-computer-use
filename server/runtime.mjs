@@ -51,7 +51,7 @@ const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior acto
 // A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
 export const TIMED_BURST=/:\d/;
 const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
-const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported','frame_options_unsupported']);
+const UNSENT_REFUSALS=new Set(['bad_keys','pointer_outside_window','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported','frame_options_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
  if(matches.length===1)return matches[0];
@@ -1317,8 +1317,11 @@ export class Runtime {
   }
   async release(){
     if(!this.driver?.proc)return {released:false,reason:'no_worker'};
+    // macOS has no hold, so nothing can be held there.
+    if(process.platform==='darwin')return {released:false,reason:'nothing_held'};
     try{const result=(await this.driver.call('release',{},{timeoutMs:3000})).result;this.driver.holding=null;return result;}
     catch(error){
+      if(!['op_timeout','host_timeout','input_outcome_unknown'].includes(error?.code))return {released:false,reason:error?.code||'release_failed'};
       // A worker that cannot answer is replaced; its ledger keys are released
       // by the recovery helper when it exits.
       try{await this.driver.abort();}catch{}

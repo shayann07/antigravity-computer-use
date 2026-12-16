@@ -23,6 +23,8 @@ test('run saves a validated plan and replays it with the window and reason of th
  // A plan that fails validation is not saved.
  await assert.rejects(call(r,'computer_run',{hwnd:7,observation_id:'o1',reason:'Drive',save:'bad',steps:[{kind:'nope'}]}));
  assert.deepEqual(listMacros(dir),[]);
+ await assert.rejects(call(r,'computer_run',{hwnd:7,observation_id:'o1',reason:'Drive',save:'typed',steps:[{kind:'type',text:'secret'}]}),e=>e.code==='bad_arguments'&&/carries text/.test(e.message));
+ assert.deepEqual(listMacros(dir),[],'text is never saved');
  await assert.rejects(call(r,'computer_run',{hwnd:7,observation_id:'o1',reason:'Drive',macro:'lap',steps:[{kind:'key',keys:'w'}]}),e=>e.code==='bad_arguments');
  await assert.rejects(call(r,'computer_run',{hwnd:7,observation_id:'o1',reason:'Drive'}),e=>e.code==='bad_arguments');
  await assert.rejects(call(r,'computer_run',{hwnd:7,observation_id:'o1',reason:'Drive',macro:'lap'}),e=>e.code==='macro_not_found');
@@ -30,4 +32,14 @@ test('run saves a validated plan and replays it with the window and reason of th
  r.action=async(op,args)=>{seen.push({op,args});return {result:{held_ms:100},input_completed:true};};
  const out=await call(r,'computer_run',{hwnd:9,observation_id:'o5',reason:'Replay',macro:'lap'});
  assert.equal(seen.length,1,JSON.stringify(out));assert.equal(seen[0].op,'key');assert.equal(seen[0].args.hwnd,9);assert.equal(seen[0].args.reason,'Replay');assert.equal(seen[0].args.observation_id,'o5');assert.equal(seen[0].args.keys,'w:100');
+});
+
+test('the CLI parses hold, look and a macro replay into tool arguments',async()=>{
+ const {describeCommand}=await import('../scripts/desktop.mjs');const {parseArguments,parseRunArguments}=await import('../scripts/arguments.mjs');
+ const hold=parseArguments(describeCommand('hold').inputSchema,['--hwnd','7','--observation-id','o1','--keys','w+a','--ms','5000','--reason','Drive']);
+ assert.equal(hold.keys,'w+a');assert.equal(hold.ms,5000);assert.equal(hold.hwnd,7);
+ const look=parseArguments(describeCommand('look').inputSchema,['--hwnd','7','--observation-id','o1','--dx','-300','--dy','0','--ms','250','--reason','Steer']);
+ assert.equal(look.dx,-300);assert.equal(look.dy,0);
+ const run=parseRunArguments(describeCommand('run').inputSchema,['--hwnd','7','--observation-id','o1','--macro','lap-start','--reason','Replay'],describeCommand);
+ assert.equal(run.macro,'lap-start');assert.equal(run.steps,undefined);
 });

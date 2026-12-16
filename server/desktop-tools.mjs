@@ -169,7 +169,8 @@ async function callTool(r,name,a){
   }
   }catch(e){throw e.code?e:invalid(e);}
   // Saved once the whole plan validates, before its first input.
-  if(a.save!=null)saveMacro(macroDir,a.save,a.steps);
+  // A saved plan never keeps the user's text on disk.
+  if(a.save!=null){const text=a.steps.findIndex(st=>['type','paste','set_value','clipboard','paste_files'].includes(st.kind));if(text>=0)throw Object.assign(Error(`Step ${text+1} (${a.steps[text].kind}) carries text, which a saved macro does not keep. Save the plan without it. No input was sent.`),{code:'bad_arguments'});saveMacro(macroDir,a.save,a.steps);}
   const completed=[];let last=null;let observation=a.observation_id;
   for(let i=0;i<plan.length;i++){
    const {kind,n,args,framed}=plan[i];
