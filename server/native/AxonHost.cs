@@ -4002,18 +4002,8 @@ namespace Axon
             // burst; a hold on another window is let go first.
             long holdAfterMs = Long(Get(a, "hold_after_ms"), 0);
             if (holdAfterMs > 0 && thenVk != 0) throw new AxonError("bad_arguments", "hold_after_ms and then cannot be combined: then lets every key go. No input was sent.", null);
-            if (holdAfterMs > 0) holdAfterMs = HoldPolicy.Duration(holdAfterMs, Long(Get(a, "session_left_ms"), -1));
-            HashSet<ushort> down;
-            lock (_holdLock)
-            {
-                down = HoldPolicy.Adopt(_hold, window);
-                if (_hold != null)
-                {
-                    if (down.Count > 0) { _hold.Released = "adopted"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null; }
-                    else EndHoldLocked("next_action", true);
-                }
-            }
-            if (down.Count > 0) res["adopted_keys"] = keyNames(down);
+            if (holdAfterMs > 0) holdAfterMs = HoldPolicy.Duration(holdAfterMs, Long(Get(a, "__session_left_ms"), -1));
+            HashSet<ushort> down = new HashSet<ushort>();
             bool keepHeld = false;
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -4055,6 +4045,17 @@ namespace Axon
             };
             try
             {
+                // Adopted inside the try, so its finally owns the keys from here.
+                lock (_holdLock)
+                {
+                    down = HoldPolicy.Adopt(_hold, window);
+                    if (_hold != null)
+                    {
+                        if (down.Count > 0) { _hold.Released = "adopted"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null; }
+                        else EndHoldLocked("next_action", true);
+                    }
+                }
+                if (down.Count > 0) res["adopted_keys"] = keyNames(down);
                 for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
                     foreach (ushort vk in new List<ushort>(down))
@@ -4224,14 +4225,22 @@ namespace Axon
         {
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
+                int ticks = 0;
                 while (true)
                 {
                     System.Threading.Thread.Sleep(15);
                     lock (_holdLock)
                     {
                         if (_hold != h) return;
+                        // The full fence (Stop latch, guard state, watchdog,
+                        // desktop) every 105 ms; the foreground every tick.
                         bool stopped = false;
-                        try { ControlFence.CheckKeyboard(); } catch { stopped = true; }
+                        if (++ticks % 7 == 0)
+                        {
+                            try { ControlFence.Check(); }
+                            catch (AxonError e) { if (e.Code != "control_stopped") { EndHoldLocked("fence_" + e.Code, true); return; } stopped = true; }
+                            catch { EndHoldLocked("fence_unavailable", true); return; }
+                        }
                         bool same = false;
                         try { same = ControlFence.SameKeyboardWindow(h.Window, Native.GetForegroundWindow()); } catch { same = false; }
                         string why = HoldPolicy.Check(h, _holdClock.ElapsedMilliseconds, stopped, same);
@@ -4248,7 +4257,7 @@ namespace Axon
         {
             string spec = Str(Get(a, "keys"));
             HashSet<ushort> keys = HoldPolicy.ParseKeys(spec, VkOf);
-            long ms = HoldPolicy.Duration(Long(Get(a, "ms"), 0), Long(Get(a, "session_left_ms"), -1));
+            long ms = HoldPolicy.Duration(Long(Get(a, "ms"), 0), Long(Get(a, "__session_left_ms"), -1));
             IntPtr window = HwndArg(a);
             if (window == IntPtr.Zero) throw new AxonError("invalid_window", "hold needs the approved window. No input was sent.", null);
             GuardSameWindow(a, window);

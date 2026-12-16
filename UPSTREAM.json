@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "20145af515dd716184f09f32088404f602df1e79a45c17f993c5c8a19485e0ec",
+      "local_sha256": "02b481152fc865ac64dff9e78995a0ba10f152dfc4c6b731f270b92af3645a88",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "ad9ec6cedf2a74792c107e8cdd6ff4c3e6f9b03058325c8cab1fc1aa69cec878",
+      "local_sha256": "cf8a898b31dfb6a19eb2bbfe1764f849a5e016eec398507973976094ee080659",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "814769cf14cabe3c62ab6973063b382859b3bea35778918eaf96605627c9ca4e"
+      "sha256": "abff6062c8b6b1c26e78188f63a62b0838ba1881000a3a8e81b908a230cb0bbf"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "555f41026ab7502abdc44946e574793bb659eb7c2a8456a64f4e083219bd7837"
+      "sha256": "8cb3bbd5abe472a674fab2744900fd261c0758ebac52f2fb90a46174a5f0bd3a"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "a19dd0931d7231185dbb284edd70ac22b505eb0b1143731c13d66824a44ca6b2"
+      "sha256": "ef958b586a1f5e41ea118c22288bb060c4b262bb20c1d5355ebab54b22c2c7fc"
     },
     {
       "path": "scripts/desktop.mjs",

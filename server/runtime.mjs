@@ -870,7 +870,8 @@ export class Runtime {
       // Windows-only for now; macOS would ignore them, so they are refused.
       if((op==='hold'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported','hold and hold_after_ms are not available on macOS yet. No input was sent.');
       // A hold never outlasts the session: native clamps it to what is left.
-      if(op==='hold'||op==='key')payload.session_left_ms=Math.max(0,this.deadline-Date.now());
+      // Not part of the approval fingerprint (leading __).
+      if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
       if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
       // Frame moments go to native as one list; crops are given in the pixels
       // of the last full image of this window, as zoom is, and go as fractions.
@@ -1303,6 +1304,15 @@ export class Runtime {
   }
   // Lets held keys go now. Allowed in any state, also after a Stop: releasing
   // input is never the wrong thing to do.
+  // Backstop for a worker that is alive but wedged: if the hold is still
+  // reported 2 s past its deadline, release it here (which replaces an
+  // unresponsive worker; the recovery helper then lifts its ledger keys).
+  armHoldBackstop(holding){
+    clearTimeout(this.holdBackstop);
+    const epoch=this.driver.epoch,ms=Math.max(0,Number(holding?.ms_left)||0)+2000;
+    this.holdBackstop=setTimeout(()=>{if(this.driver.holding&&this.driver.epoch===epoch)Runtime.prototype.release.call(this).catch(()=>{});},ms);
+    this.holdBackstop.unref?.();
+  }
   async release(){
     if(!this.driver?.proc)return {released:false,reason:'no_worker'};
     try{const result=(await this.driver.call('release',{},{timeoutMs:3000})).result;this.driver.holding=null;return result;}

@@ -89,9 +89,11 @@ export async function call(r,name,a){
  // Keys held between calls: the reply says what is still held, and a hold
  // that ended since the last reply (deadline, Stop, focus) is reported once.
  if(result&&typeof result==='object'&&!Array.isArray(result)&&r?.driver){
-  if(result.holding&&typeof result.holding==='object')r.driver.holding=result.holding;
+  // Actions answer {result:{holding,...}}; release answers at the top level.
+  const native=result.result&&typeof result.result==='object'?result.result:result;
+  if(native.holding&&typeof native.holding==='object'){r.driver.holding=native.holding;r.armHoldBackstop?.(native.holding);}
   const ended=r.driver.holdReleased;if(ended&&name!=='computer_status'){result.hold_released=ended;r.driver.holdReleased=null;}
-  if(OPS[name]&&OPS[name]!=='hold'&&r.driver.holding&&!result.holding&&!(name==='computer_key'&&result.adopted_keys))r.driver.holding=null;
+  if(OPS[name]&&OPS[name]!=='hold'&&r.driver.holding&&!native.holding)r.driver.holding=null;
  }
  return result;
 }

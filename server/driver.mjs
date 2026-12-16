@@ -68,7 +68,7 @@ export class Driver {
   }
 
   _launch() {
-    this.epoch++;
+    this.epoch++; this.holding = null;
     return new Promise((resolve, reject) => {
       let exe;
       try { exe = ensureHost({ log: this.onLog }).exe; }
@@ -242,7 +242,7 @@ export class Driver {
     try{return await attempt;}finally{if(this.aborting===attempt)this.aborting=null;}
   }
   async _abort() {
-    this.epoch++;
+    this.epoch++; this.holding = null;
     const p=this.retiring||this.proc;
     const recover=this.inputMayBeHeld;
     this.proc=null; this.info=null; this.ready=null;
@@ -281,7 +281,7 @@ export class Driver {
   }
   async stop() {
     if (!this.proc) return;
-    this.epoch++;
+    this.epoch++; this.holding = null;
     const p = this.proc;
     try {
       // Ask the host to leave on its own before forcing it.

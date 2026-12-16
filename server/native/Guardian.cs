@@ -132,7 +132,7 @@ namespace Axon {
             if (!a.TryGetValue("__risk",out risk) || Convert.ToString(risk)!="routine") return true;
             if (ControlContract.SensitiveOperation(op)) return true;
             if (ControlContract.AmbiguousOperation(op) && String.IsNullOrWhiteSpace(label)) return true;
-            if(op=="key") {
+            if(op=="key"||op=="hold") {
                 string key=Convert.ToString(a["keys"]).ToLowerInvariant();
                 if(ControlContract.Pattern("sensitive_key_pattern","enter|return|delete|alt\\+|option\\+|win|meta|super|(?:ctrl|cmd|command)\\+(?:(?:shift|alt|option)\\+)*[svx](?![a-z0-9])",key)) return true;
             }
