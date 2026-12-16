@@ -38,6 +38,9 @@ static class BurstReadTests
         MethodInfo half = ocr.GetMethod("Half", Any), clean = ocr.GetMethod("CleanForReading", Any);
         Check((string)half.Invoke(null, new object[] { "N N" }) == "N" && (string)half.Invoke(null, new object[] { "00" }) == "0" && (string)half.Invoke(null, new object[] { "3 km 3 km" }) == "3 km", "a doubled reading is halved");
         Check(half.Invoke(null, new object[] { "4 7" }) == null && half.Invoke(null, new object[] { "" }) == null && half.Invoke(null, new object[] { "123" }) == null, "a reading that is not doubled is not trusted");
+        MethodInfo tidy = ocr.GetMethod("Tidy", Any);
+        Check((string)tidy.Invoke(null, new object[] { "103'" }) == "103" && (string)tidy.Invoke(null, new object[] { "`1:02.5" }) == "1:02.5", "stray quote marks around a number are dropped");
+        Check((string)tidy.Invoke(null, new object[] { "It's 5" }) == "It's 5" && (string)tidy.Invoke(null, new object[] { "'km/h'" }) == "'km/h'" && (string)tidy.Invoke(null, new object[] { "" }) == "", "other text keeps its marks");
         MethodInfo third = ocr.GetMethod("Third", Any), tripled = ocr.GetMethod("Tripled", Any);
         Check((string)third.Invoke(null, new object[] { "222" }) == "2" && (string)third.Invoke(null, new object[] { "NN N" }) == "N" && (string)third.Invoke(null, new object[] { "N | N | N" }) == "N" && (string)third.Invoke(null, new object[] { "ooo" }) == "0", "a tripled reading gives one glyph, a letter o as 0");
         Check(third.Invoke(null, new object[] { "12" }) == null && third.Invoke(null, new object[] { "" }) == null && third.Invoke(null, new object[] { "121" }) == null, "a reading that is not tripled is not trusted");

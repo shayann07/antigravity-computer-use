@@ -42,6 +42,22 @@ namespace Axon
         // under about 20 pixels high.
         internal static string ReadText(Bitmap region, int timeoutMs)
         {
+            return Tidy(ReadAny(region, timeoutMs));
+        }
+
+        // A number with stray quote marks around it ("103'", from glare or a
+        // speck beside the digits) loses the marks; other text is untouched.
+        internal static string Tidy(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            string t = text.Trim('\'', '`', '"', '\u2018', '\u2019', ' ');
+            if (t.Length == 0 || !HasDigit(t)) return text;
+            foreach (char c in t) if (!char.IsDigit(c) && ".,:/- ".IndexOf(c) < 0) return text;
+            return t;
+        }
+
+        static string ReadAny(Bitmap region, int timeoutMs)
+        {
             string first = ReadOnce(region, timeoutMs);
             if (first == null) return null;
             // Words alone (a "km/h" beside a speed whose digits were missed)
@@ -75,14 +91,17 @@ namespace Axon
             // A lone glyph (a "0", a "1", a gear) can still read as nothing.
             // Cut to the ink, set three copies at a steady height and keep one
             // (measured on live speedometer and gear frames).
+            // The engine's success at one size is uneven, so a few sizes are
+            // tried (measured on 138 live frames: 131 at 48 alone).
             foreach (bool bright in new[] { guess.Value, !guess.Value })
                 using (Bitmap clean = CleanForReading(region, bright))
-                using (Bitmap three = Tripled(clean, 48))
-                {
-                    if (three == null) continue;
-                    string one = Third(ReadOnce(three, timeoutMs));
-                    if (Fits(one, needDigit)) return one;
-                }
+                    foreach (int height in new[] { 48, 32, 64 })
+                        using (Bitmap three = Tripled(clean, height))
+                        {
+                            if (three == null) break;
+                            string one = Third(ReadOnce(three, timeoutMs));
+                            if (Fits(one, needDigit)) return one;
+                        }
             return first;
         }
 
@@ -140,7 +159,9 @@ namespace Axon
                 for (int x = 0; x < cw; x++)
                     kept.SetPixel(x, y, keep[label[y * cw + x]] ? Color.Black : Color.White);
             clean = kept;
-            int w = Math.Max(1, (int)Math.Round(ink.Width * (double)inkHeight / ink.Height)), gap = inkHeight / 2, margin = inkHeight / 2;
+            // A narrow glyph (a "1" in a condensed font) is widened to at
+            // least 0.45 of its height, or the engine skips it.
+            int w = Math.Max((int)Math.Round(inkHeight * 0.45), (int)Math.Round(ink.Width * (double)inkHeight / ink.Height)), gap = inkHeight / 2, margin = inkHeight / 2;
             Bitmap result = new Bitmap(3 * w + 2 * gap + 2 * margin, inkHeight + 2 * margin, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(result))
             {
