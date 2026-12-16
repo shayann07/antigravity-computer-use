@@ -55,6 +55,17 @@ static class BurstReadTests
             using (Graphics g = Graphics.FromImage(empty)) g.Clear(Color.White);
             Check(tripled.Invoke(null, new object[] { empty, 48 }) == null, "a picture with no ink is not tripled");
         }
+        // A window's edge inside a region (a hair-thin line, or the two edges
+        // of a corner) is not a glyph and must not read as "1".
+        using (Bitmap edge = new Bitmap(200, 120))
+        {
+            using (Graphics g = Graphics.FromImage(edge)) { g.Clear(Color.White); g.DrawLine(Pens.Black, 180, 10, 180, 100); }
+            Check(tripled.Invoke(null, new object[] { edge, 48 }) == null, "a thin border line is not tripled");
+            using (Graphics g = Graphics.FromImage(edge)) { g.Clear(Color.White); g.DrawLine(Pens.Black, 180, 10, 180, 100); g.DrawLine(Pens.Black, 10, 100, 180, 100); }
+            Check(tripled.Invoke(null, new object[] { edge, 48 }) == null, "a window corner is not tripled");
+            using (Graphics g = Graphics.FromImage(edge)) { g.Clear(Color.White); g.FillRectangle(Brushes.Black, 90, 20, 10, 70); }
+            Check(tripled.Invoke(null, new object[] { edge, 48 }) != null, "a condensed 1 (a seventh as wide as tall) is still tripled");
+        }
         foreach (bool lightText in new[] { true, false })
             using (Bitmap hud = new Bitmap(60, 40))
             {

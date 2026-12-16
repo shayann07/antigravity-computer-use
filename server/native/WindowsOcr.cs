@@ -130,30 +130,43 @@ namespace Axon
                     on[y * cw + x] = clean.GetPixel(x, y).R < 128;
             int[] label = new int[cw * ch];
             List<Rectangle> shapes = new List<Rectangle>();
+            List<int> inkCount = new List<int>();
             Stack<int> todo = new Stack<int>();
             for (int start = 0; start < on.Length; start++)
             {
                 if (!on[start] || label[start] != 0) continue;
-                int id = shapes.Count + 1, x0 = cw, y0 = ch, x1 = -1, y1 = -1;
+                int id = shapes.Count + 1, x0 = cw, y0 = ch, x1 = -1, y1 = -1, count = 0;
                 label[start] = id; todo.Push(start);
                 while (todo.Count > 0)
                 {
-                    int p = todo.Pop(), px = p % cw, py = p / cw;
+                    int p = todo.Pop(), px = p % cw, py = p / cw; count++;
                     if (px < x0) x0 = px; if (py < y0) y0 = py; if (px > x1) x1 = px; if (py > y1) y1 = py;
                     if (px > 0 && on[p - 1] && label[p - 1] == 0) { label[p - 1] = id; todo.Push(p - 1); }
                     if (px < cw - 1 && on[p + 1] && label[p + 1] == 0) { label[p + 1] = id; todo.Push(p + 1); }
                     if (py > 0 && on[p - cw] && label[p - cw] == 0) { label[p - cw] = id; todo.Push(p - cw); }
                     if (py < ch - 1 && on[p + cw] && label[p + cw] == 0) { label[p + cw] = id; todo.Push(p + cw); }
                 }
-                shapes.Add(Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1));
+                shapes.Add(Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1)); inkCount.Add(count);
             }
-            if (shapes.Count == 0) return null;
+            // Window borders and frames are not glyphs: a hair-thin line, or a
+            // bounding box that is almost all empty (an L of two edges), would
+            // be set three times and read as "1". Glyphs, even a condensed "1",
+            // are thicker than a twelfth of their height and fill more of their box.
+            for (int i = 0; i < shapes.Count; i++)
+            {
+                Rectangle r = shapes[i];
+                bool line = r.Width * 12 < r.Height || r.Height * 12 < r.Width;
+                bool hollow = r.Width * r.Height >= 400 && inkCount[i] * 12 < r.Width * r.Height;
+                if (line || hollow) shapes[i] = Rectangle.Empty;
+            }
+            if (!shapes.Exists(r => !r.IsEmpty)) return null;
             int tallest = 0;
             foreach (Rectangle r in shapes) tallest = Math.Max(tallest, r.Height);
             bool[] keep = new bool[shapes.Count + 1];
             Rectangle ink = Rectangle.Empty;
             for (int i = 0; i < shapes.Count; i++)
-                if (shapes[i].Height * 2 >= tallest) { keep[i + 1] = true; ink = ink.IsEmpty ? shapes[i] : Rectangle.Union(ink, shapes[i]); }
+                if (!shapes[i].IsEmpty && shapes[i].Height * 2 >= tallest) { keep[i + 1] = true; ink = ink.IsEmpty ? shapes[i] : Rectangle.Union(ink, shapes[i]); }
+            if (ink.IsEmpty) return null;
             Bitmap kept = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
             for (int y = 0; y < ch; y++)
                 for (int x = 0; x < cw; x++)
