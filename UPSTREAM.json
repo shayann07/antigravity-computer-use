@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "affbfbe3dfdea758b715a3bfd71a58c18ac1ae930e863b0596f29b8edce47033",
+      "local_sha256": "8e665d418920ddcd3014233f1020372d645e714dde038a919284effa6f4216ed",
       "modified": true
     },
     {
