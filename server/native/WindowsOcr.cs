@@ -67,7 +67,55 @@ namespace Axon
                         if (one != null) return one;
                     }
                 }
+            // A lone glyph (a "0", a "1", a gear) can still read as nothing.
+            // Cut to the ink, set three copies at a steady height and keep one
+            // (measured on live speedometer and gear frames).
+            foreach (bool bright in new[] { guess.Value, !guess.Value })
+                using (Bitmap clean = CleanForReading(region, bright))
+                using (Bitmap three = Tripled(clean, 48))
+                {
+                    if (three == null) continue;
+                    string one = Third(ReadOnce(three, timeoutMs));
+                    if (one != null) return one;
+                }
             return first;
+        }
+
+        // Three copies of the ink of a black-on-white picture, each scaled to
+        // inkHeight, with gaps and a margin. Null when there is no ink.
+        internal static Bitmap Tripled(Bitmap clean, int inkHeight)
+        {
+            int x0 = clean.Width, y0 = clean.Height, x1 = -1, y1 = -1;
+            for (int y = 0; y < clean.Height; y++)
+                for (int x = 0; x < clean.Width; x++)
+                    if (clean.GetPixel(x, y).R < 128)
+                    { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+            if (x1 < 0) return null;
+            Rectangle ink = Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1);
+            int w = Math.Max(1, (int)Math.Round(ink.Width * (double)inkHeight / ink.Height)), gap = inkHeight / 2, margin = inkHeight / 2;
+            Bitmap result = new Bitmap(3 * w + 2 * gap + 2 * margin, inkHeight + 2 * margin, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(result))
+            {
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                for (int i = 0; i < 3; i++)
+                    g.DrawImage(clean, new Rectangle(margin + i * (w + gap), margin, w, inkHeight), ink, GraphicsUnit.Pixel);
+            }
+            return result;
+        }
+
+        // A read of three copies of one glyph gives that glyph; anything else
+        // is not trusted and gives null. A lone letter o reads as the digit 0,
+        // the likelier meaning on a readout.
+        internal static string Third(string triple)
+        {
+            if (string.IsNullOrEmpty(triple)) return null;
+            string t = triple.Replace("|", "").Replace(" ", "");
+            if (t.Length == 0 || t.Length % 3 != 0) return null;
+            int n = t.Length / 3;
+            string one = t.Substring(0, n);
+            if (t.Substring(n, n) != one || t.Substring(2 * n) != one) return null;
+            return one == "o" || one == "O" ? "0" : one;
         }
 
         // "N N" or "NN" read from a doubled picture gives "N"; anything else

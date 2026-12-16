@@ -38,6 +38,20 @@ static class BurstReadTests
         MethodInfo half = ocr.GetMethod("Half", Any), clean = ocr.GetMethod("CleanForReading", Any);
         Check((string)half.Invoke(null, new object[] { "N N" }) == "N" && (string)half.Invoke(null, new object[] { "00" }) == "0" && (string)half.Invoke(null, new object[] { "3 km 3 km" }) == "3 km", "a doubled reading is halved");
         Check(half.Invoke(null, new object[] { "4 7" }) == null && half.Invoke(null, new object[] { "" }) == null && half.Invoke(null, new object[] { "123" }) == null, "a reading that is not doubled is not trusted");
+        MethodInfo third = ocr.GetMethod("Third", Any), tripled = ocr.GetMethod("Tripled", Any);
+        Check((string)third.Invoke(null, new object[] { "222" }) == "2" && (string)third.Invoke(null, new object[] { "NN N" }) == "N" && (string)third.Invoke(null, new object[] { "N | N | N" }) == "N" && (string)third.Invoke(null, new object[] { "ooo" }) == "0", "a tripled reading gives one glyph, a letter o as 0");
+        Check(third.Invoke(null, new object[] { "12" }) == null && third.Invoke(null, new object[] { "" }) == null && third.Invoke(null, new object[] { "121" }) == null, "a reading that is not tripled is not trusted");
+        using (Bitmap glyph = new Bitmap(60, 40))
+        {
+            using (Graphics g = Graphics.FromImage(glyph)) { g.Clear(Color.White); g.FillRectangle(Brushes.Black, 20, 10, 10, 20); }
+            using (Bitmap t = (Bitmap)tripled.Invoke(null, new object[] { glyph, 48 }))
+                Check(t.Width == 3 * 24 + 2 * 24 + 2 * 24 && t.Height == 48 + 2 * 24 && t.GetPixel(24 + 12, 48).R < 64 && t.GetPixel(24 + 2 * 48 + 12, 48).R < 64 && t.GetPixel(24 + 24 + 12, 48).R > 192, "a lone glyph is cut to its ink and set three times");
+        }
+        using (Bitmap empty = new Bitmap(30, 30))
+        {
+            using (Graphics g = Graphics.FromImage(empty)) g.Clear(Color.White);
+            Check(tripled.Invoke(null, new object[] { empty, 48 }) == null, "a picture with no ink is not tripled");
+        }
         foreach (bool lightText in new[] { true, false })
             using (Bitmap hud = new Bitmap(60, 40))
             {
