@@ -4047,6 +4047,15 @@ namespace Axon
                 listener = new AudioListener(audioPid, clock);
                 listener.Start(500);
             }
+            // Optional video: the runtime names the file, under its own data folder.
+            BurstVideo video = null; bool filmed = false;
+            string recordPath = Str(Get(a, "__record_path"));
+            if (!string.IsNullOrEmpty(recordPath))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record needs the approved window. No input was sent.", null);
+                video = new BurstVideo(window, recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
+                video.Start(1500);
+            }
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
             long scheduled = 0;
@@ -4149,6 +4158,7 @@ namespace Axon
                 // so no capture thread outlives the burst.
                 if (recorder != null) shots = recorder.Stop();
                 if (listener != null) heard = listener.Stop();
+                if (video != null) filmed = video.Stop();
                 if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
             }
             // A Stop between key events leaves a known partial burst once every
@@ -4186,6 +4196,7 @@ namespace Axon
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
             }
             if (listener != null) AudioReport(res, listener, heard);
+            if (video != null) VideoReport(res, video, filmed, recordPath);
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
@@ -4220,6 +4231,20 @@ namespace Axon
 
         // Audio figures every 250 ms, plus a spectrogram and a WAV, both
         // saved by the service like a sheet and returned as paths.
+        static void VideoReport(Dictionary<string, object> res, BurstVideo video, bool filmed, string path)
+        {
+            if (!filmed) { res["record_unavailable"] = "No video was written: " + (video.Error ?? "no frame was captured") + "."; return; }
+            Dictionary<string, object> record = new Dictionary<string, object>();
+            double seconds = Math.Max(0, video.LastMs - video.FirstMs) / 1000.0;
+            record["path"] = path;
+            record["seconds"] = Math.Round(seconds, 2);
+            record["frames"] = video.Frames;
+            record["fps"] = seconds > 0 ? Math.Round((video.Frames - 1) / seconds, 1) : 0.0;
+            record["width"] = video.Width; record["height"] = video.Height;
+            record["started_ms"] = video.FirstMs;
+            res["record"] = record;
+        }
+
         static void AudioReport(Dictionary<string, object> res, AudioListener listener, float[] heard)
         {
             if (listener.Error != null || heard == null) { res["audio_unavailable"] = "No audio was captured: " + (listener.Error ?? "capture did not start") + "."; return; }
