@@ -35,6 +35,19 @@ static class BurstReadTests
             using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.Black); g.DrawString("128 km/h", new Font("Segoe UI", 22, FontStyle.Bold), Brushes.White, 4, 8); }
             Check(Convert.ToString(readText.Invoke(null, new object[] { b, 3000 })) == "128 km/h", "a drawn readout reads as its text");
         }
+        MethodInfo half = ocr.GetMethod("Half", Any), clean = ocr.GetMethod("CleanForReading", Any);
+        Check((string)half.Invoke(null, new object[] { "N N" }) == "N" && (string)half.Invoke(null, new object[] { "00" }) == "0" && (string)half.Invoke(null, new object[] { "3 km 3 km" }) == "3 km", "a doubled reading is halved");
+        Check(half.Invoke(null, new object[] { "4 7" }) == null && half.Invoke(null, new object[] { "" }) == null && half.Invoke(null, new object[] { "123" }) == null, "a reading that is not doubled is not trusted");
+        foreach (bool lightText in new[] { true, false })
+            using (Bitmap hud = new Bitmap(60, 40))
+            {
+                using (Graphics g = Graphics.FromImage(hud)) { g.Clear(lightText ? Color.Black : Color.White); g.FillRectangle(lightText ? Brushes.White : Brushes.Black, 20, 10, 10, 20); }
+                using (Bitmap c = (Bitmap)clean.Invoke(null, new object[] { hud, lightText }))
+                {
+                    int m = Math.Max(8, 40 / 4);
+                    Check(c.Width == 90 + 2 * m && c.GetPixel(m + 37, m + 20).R < 64 && c.GetPixel(2, 2).R > 192, "a " + (lightText ? "light-on-dark" : "dark-on-light") + " readout becomes widened black text on white");
+                }
+            }
         using (Bitmap blank = new Bitmap(120, 40))
         {
             using (Graphics g = Graphics.FromImage(blank)) g.Clear(Color.DimGray);

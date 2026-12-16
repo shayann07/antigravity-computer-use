@@ -42,6 +42,114 @@ namespace Axon
         // under about 20 pixels high.
         internal static string ReadText(Bitmap region, int timeoutMs)
         {
+            string first = ReadOnce(region, timeoutMs);
+            if (first != "") return first;
+            // Game readouts in tall, condensed display fonts often read as
+            // nothing. A clean black-on-white copy, widened by half and with a
+            // margin, reads them (measured on live speedometer frames).
+            // Which side is text is a guess (a bright road behind white digits
+            // fools it), so the likelier side goes first and the other next.
+            bool? guess = TextIsBright(region);
+            if (guess == null) return first;
+            foreach (bool bright in new[] { guess.Value, !guess.Value })
+                using (Bitmap clean = CleanForReading(region, bright))
+                {
+                    string again = ReadOnce(clean, timeoutMs);
+                    if (!string.IsNullOrEmpty(again)) return again;
+                    if (again == null) return first;
+                    // The engine skips a lone short word (a gear, a "0"):
+                    // shown twice side by side, it reads both; keep one.
+                    using (Bitmap twice = new Bitmap(clean.Width * 2, clean.Height, PixelFormat.Format32bppArgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(twice)) { g.Clear(Color.White); g.DrawImage(clean, 0, 0); g.DrawImage(clean, clean.Width, 0); }
+                        string pair = ReadOnce(twice, timeoutMs);
+                        string one = Half(pair);
+                        if (one != null) return one;
+                    }
+                }
+            return first;
+        }
+
+        // "N N" or "NN" read from a doubled picture gives "N"; anything else
+        // is not trusted and gives null.
+        internal static string Half(string pair)
+        {
+            if (string.IsNullOrEmpty(pair)) return null;
+            string t = pair.Replace(" | ", " ").Trim();
+            string[] words = t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 2 && words[0] == words[1]) return words[0];
+            if (words.Length == 1 && t.Length % 2 == 0 && t.Substring(0, t.Length / 2) == t.Substring(t.Length / 2)) return t.Substring(0, t.Length / 2);
+            if (words.Length >= 2 && words.Length % 2 == 0)
+            {
+                int n = words.Length / 2; bool same = true;
+                for (int i = 0; i < n; i++) if (words[i] != words[i + n]) same = false;
+                if (same) return string.Join(" ", words, 0, n);
+            }
+            return null;
+        }
+
+        static byte[] Luminance(Bitmap region, out int lo, out int hi)
+        {
+            int w = region.Width, h = region.Height;
+            byte[] lum = new byte[w * h];
+            using (Bitmap copy = region.Clone(new Rectangle(0, 0, w, h), PixelFormat.Format32bppArgb))
+            {
+                BitmapData d = copy.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    byte[] px = new byte[d.Stride * h];
+                    System.Runtime.InteropServices.Marshal.Copy(d.Scan0, px, 0, px.Length);
+                    for (int y = 0; y < h; y++)
+                        for (int x = 0; x < w; x++)
+                        {
+                            int i = y * d.Stride + x * 4;
+                            lum[y * w + x] = (byte)((px[i + 2] * 30 + px[i + 1] * 59 + px[i] * 11) / 100);
+                        }
+                }
+                finally { copy.UnlockBits(d); }
+            }
+            lo = 255; hi = 0;
+            foreach (byte l in lum) { if (l < lo) lo = l; if (l > hi) hi = l; }
+            return lum;
+        }
+
+        // Text is usually the minority side of the midpoint between the
+        // darkest and brightest pixel. Null when the region is flat.
+        static bool? TextIsBright(Bitmap region)
+        {
+            int lo, hi; byte[] lum = Luminance(region, out lo, out hi);
+            if (hi - lo < 40) return null;
+            int mid = (lo + hi) / 2, bright = 0;
+            foreach (byte l in lum) if (l > mid) bright++;
+            return bright * 2 < lum.Length;
+        }
+
+        // The region as black text on white, widened by half, with a margin.
+        internal static Bitmap CleanForReading(Bitmap region, bool textBright)
+        {
+            int w = region.Width, h = region.Height, lo, hi;
+            byte[] lum = Luminance(region, out lo, out hi);
+            // Text is drawn near its extreme; a busy background (road, sky)
+            // spreads across the middle, so cut close to the text's end.
+            int cut = textBright ? hi - (hi - lo) / 5 : lo + (hi - lo) / 5;
+            int margin = Math.Max(8, h / 4), sw = (int)Math.Round(w * 1.5);
+            Bitmap ink = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    ink.SetPixel(x, y, (textBright ? lum[y * w + x] >= cut : lum[y * w + x] <= cut) ? Color.Black : Color.White);
+            Bitmap result = new Bitmap(sw + 2 * margin, h + 2 * margin, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(result))
+            {
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(ink, new Rectangle(margin, margin, sw, h));
+            }
+            ink.Dispose();
+            return result;
+        }
+
+        static string ReadOnce(Bitmap region, int timeoutMs)
+        {
 #if WINRT_OCR
             if (region == null || region.Width < 1 || region.Height < 1) return null;
             double scale = Math.Min(4.0, Math.Max(1.0, 80.0 / region.Height));
