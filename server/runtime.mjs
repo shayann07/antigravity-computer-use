@@ -21,7 +21,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','hold','look','reflex','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','look','reflex','record_human','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -235,9 +235,39 @@ export function observedIndex(elements,selector){
 // outcome mid-word. Give it time in proportion to its length; the desktop
 // client's own 100 s deadline still bounds the whole request.
 export function actionDeadline(op,payload){
-  if(op==='reflex')return {timeoutMs:Math.max(0,Number(payload?.ms)||0)+10000};
+  if(op==='reflex'||op==='record_human')return {timeoutMs:Math.max(0,Number(payload?.ms)||10000)+15000};
   if(op!=='type'||typeof payload?.text!=='string')return undefined;
   return {timeoutMs:30000+payload.text.length*120};
+}
+
+// The approval card in plain words: what will happen, where, and why. The
+// person reads this, so it names the effect, never the raw request.
+export function approvalText(op,args={},w=null,label=''){
+  const app=w?.path?String(w.path).split(/[\\/]/).pop().replace(/\.(exe|app)$/i,''):'';
+  const where=app?` in ${app}`:'';
+  const short=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t;};
+  const control=label?` “${short(label,60)}”`:'';
+  const secs=Math.round(Math.min(15000,Math.max(1000,Number(args.ms)||10000))/1000);
+  const lines={
+    record_human:[`Record the keys you press${where} for up to ${secs} seconds, so the agent can repeat them.`,
+      'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
+      'After you allow it, play. Press Esc to stop early.'],
+    launch:[`Open ${short(args.app)}.`],
+    open:[`Open ${short(args.path)}${where}.`],
+    close_window:[`Close ${app||'this window'}.`],
+    paste:[`Paste text${where}${control}:`,`“${short(args.text)}”`],
+    paste_files:[`Paste ${Array.isArray(args.paths)?args.paths.length:'some'} file(s)${where}.`],
+    clipboard:[args.text!=null?'Put text on your clipboard:':'Read what is on your clipboard.',...(args.text!=null?[`“${short(args.text)}”`]:[])],
+    file_dialog:[`${args.action==='save'?'Save as':'Open'} ${short(args.path)}${where}.`],
+    key:[`Press ${short(args.keys,60)}${where}.`],
+    hold:[`Hold ${short(args.keys,60)}${where}.`],
+    click:[`Click${control||' here'}${where}.`],
+    drag:[`Drag${control}${where}.`],
+    type:[`Type${where}${control}:`,`“${short(args.text)}”`],
+    set_value:[`Fill${control||' a field'}${where} with:`,`“${short(args.text)}”`]
+  }[op]||[`${op.replace(/_/g,' ')}${control}${where}.`];
+  const why=short(args.reason,200);
+  return [...lines,'',why?`Why: ${why}`:'No reason was given. Deny if you are unsure.','','Only you can allow this.'].join('\r\n');
 }
 
 export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
@@ -865,6 +895,7 @@ export class Runtime {
     // approval fingerprint and the worker all see the same payload.
     // Chosen frame moments, crops, HUD insets and more than 8 frames are
     // Windows-only for now; macOS would ignore them, so they are refused.
+    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(15000,Math.max(1000,Math.floor(Number(payload.ms)||10000)));payload.idle_end_ms=Math.min(5000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));}
     if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
@@ -917,7 +948,7 @@ export class Runtime {
     if(preview.sensitive){
       const filenameClipboard=op==='file_dialog'&&args.entry_method==='clipboard'?'\r\nFilename entry explicitly uses the local clipboard temporarily and restores preservable formats.\r\n':'';
       const answer=await this.guardian.prompt({kind:'action',hwnd:w?.hwnd,host_pid:this.driver.info?.pid,action_op:op,args:payload,label:preview.label||'',
-        message:`Approve ONE sensitive operation?\r\n\r\n${args.reason||'No effect explanation supplied — deny if unclear.'}\r\n${filenameClipboard}\r\nApplication: ${w?.path||'Clipboard / desktop'}\r\nControl: ${preview.label||'(pixel/keyboard operation)'}\r\n\r\n${JSON.stringify({operation:op,args},null,2)}\r\n\r\nCheck the actual target. Never let an agent approve this dialog. Deny if the result is unclear.`});
+        message:approvalText(op,args,w,preview.label)+(filenameClipboard?'\r\nThe file name goes in through your clipboard for a moment; it is put back afterwards.':'')});
       if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Sensitive operation approval timed out.':'Human denied the sensitive operation.');payload.__permit=answer.permit;
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
@@ -1011,14 +1042,6 @@ export class Runtime {
     return [x/size.width,y/size.height,width/size.width,height/size.height];
   }
   // Read-only: polls a coarse luminance grid until a region visibly changes.
-  async recordHuman(args){
-    if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');
-    const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
-    const handle=Number(args.hwnd);
-    const ms=Math.min(15000,Math.max(1000,Math.floor(Number(args.ms)||10000))),idle=Math.min(5000,Math.max(500,Math.floor(Number(args.idle_end_ms)||2000)));
-    const r=(await this.driver.call('record_human',{...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started,ms,idle_end_ms:idle},{timeoutMs:ms+15000})).result;
-    return {hwnd:handle,...r};
-  }
   async watch(args){
     const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
     const handle=Number(args.hwnd),generation=this.generation;

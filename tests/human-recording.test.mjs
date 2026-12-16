@@ -15,10 +15,3 @@ test('a recording\'s keys never reach the receipts file',async()=>{
  assert.ok(text.includes('computer_record_human'));
  for(const leak of ['hunter','h+u','space:100','record a jump'])assert.ok(!text.includes(leak),'receipt leaked '+leak);
 });
-test('record_human is refused on macOS before anything is recorded',async()=>{
- const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:'darwin'});
- try{const {Runtime}=await import('../server/runtime.mjs');let granted=false;
-  await assert.rejects(Runtime.prototype.recordHuman.call({grant:async()=>{granted=true;}},{hwnd:1,reason:'x'}),e=>e.code==='frame_options_unsupported');
-  assert.equal(granted,false);
- }finally{Object.defineProperty(process,'platform',real);}
-});

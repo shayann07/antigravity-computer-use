@@ -1026,7 +1026,7 @@ func macContractTest() throws {
         throw AxonError("contract_test_failed", "Access prompt placement differs.")
     }
     let shortCard = MacPromptCardView(message: "Allow this application for this session?\n\nCalculator", fallback: "x")
-    let longCard = MacPromptCardView(message: "Approve ONE sensitive operation?\n\n" + String(repeating: "A long request line that wraps.\n", count: 80), fallback: "x")
+    let longCard = MacPromptCardView(message: "Type in TextEdit:\n\n" + String(repeating: "A long request line that wraps.\n", count: 80), fallback: "x")
     let untitled = MacPromptCardView(message: String(repeating: "no newline ", count: 20), fallback: "Allow one sensitive action?")
     // App rows (card:1): only the enforced tiers have a row, the heading names
     // the host, and long details scroll under the row instead of growing the card.

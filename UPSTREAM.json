@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "686aefcb7eb97074b1dac1185056c304f883b742967f2339221b2ca15997349e",
+      "local_sha256": "405b3c19f920bd796ba5c810f3c72d12c1c05bbfc7cba5751feeeb4fa5b4ae67",
       "modified": true
     },
     {
@@ -78,7 +78,7 @@
     {
       "path": "server/native/Presence.cs",
       "upstream_sha256": "b8af4f75a36a1045c8eef0f8af52dd4142c4efb87797c094b913a3da8715fece",
-      "local_sha256": "984ff708d1644c1ea2059bedcce7dd299af432b6765617950dd9946181067c37",
+      "local_sha256": "13fb7369613ff69d0c8c1f52ceb5632b18d0733cbfa8bef703b42238cad7f134",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "5c6625e82c1a22905dd4b9bc57829b8d5d04057086d88da0cda1bf70d9944b3f"
+      "sha256": "b36674735db783e9d39e8f595451c4415297d8175c96e65e63a0d82131d1cdcb"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "d4efaeb9b7bdf8bfd1862040204d6235444d54e93258f4b2c5002b26ee59fc78"
+      "sha256": "5908884edaee0c949bd6e98110f5d185e0fd4dcaf6bf095be9ae7bef94f38f25"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "7eb89616b7d18f91bfad84a4277995b3287a1ae5ae6c51f99ba0d484b98de23b"
+      "sha256": "5a40297b7ec08960e94d8afe6d4a85dec14232af64484e7a0daaf26cec489c5d"
     },
     {
       "path": "server/native/Glow.cs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "01cd5f5575605c3603b72399b1c2f25d4679770b530e4220e7844b1ff543b412"
+      "sha256": "549582a6d6b07a3fa0781aca74b8985fb2dac6ab2e2ac1680f70e444f4b8231e"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -564,7 +564,7 @@
     },
     {
       "path": "server/control-contract.json",
-      "sha256": "4b56fe5054959286b25895a5b8e93b73a0ddff563eaebbcda5ea77d2b092002a"
+      "sha256": "152f0261da132dc05749838a7afdb1607b51643073660a0b644b4502476d2a92"
     },
     {
       "path": "server/macos-build.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "7798d466e0b254cce65731cce1c6448ea3e014d38971e7693d37c95bb8ca9be7"
+      "sha256": "0bb65a012db4c65ff6c22aebfff83aff6d0624cd9e6d5b9a5cc857e00e5fdfdf"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",

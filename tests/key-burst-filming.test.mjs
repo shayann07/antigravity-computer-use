@@ -9,10 +9,11 @@ function stub({throwOnKey=false}={}){
  const r={generation:1,deadline:Date.now()+600000,remaining:10,token:'t',frames:new Map([['o1',{at:Date.now(),atMono:performance.now(),hwnd:7,key:'k',snapshot:'s1',image:null,workerEpoch:1,elements:[]}]]),
   async grant(){return w;},async app(){return w;},check(){},recordDispatch(){},stamp(){return {};},
   async observe(args){observed.push(args);return {metadata:{observation_id:'o2'}};},
-  guardian:{send(m){events.push(m.op);},async request(m){events.push(m.op);return {allowed:true};}},
+  guardian:{send(m){events.push(m.op);},async request(m){events.push(m.op);return {allowed:true};},async prompt(m){events.push('prompt:'+m.action_op);return {allowed:r.approve!==false,decision:r.approve===false?'deny':'allow',permit:'p'};}},
   sessions:{async withInput(_op,_meta,fn){return fn();}},
   driver:{epoch:1,info:{pid:99},async start(){},async call(op,payload){r.lastPayload=payload;
-   if(op==='authorize')return {result:{sensitive:false}};
+   if(op==='authorize'){r.authorized=payload;return {result:{sensitive:payload.action_op==='record_human'}};}
+   if(op==='record_human'){events.push('record_human');return {result:{keys:'w:500',segments:1,total_ms:500,ended:'idle'}};}
    if(op==='key'){events.push('key');if(throwOnKey)throw Object.assign(Error('worker died'),{code:'input_outcome_unknown'});return {result:{held_ms:100}};}
    throw Error('unexpected op '+op);
   }}};
@@ -147,4 +148,45 @@ test('pacing needs a timed burst and goes to native as asked',{skip:process.plat
  assert(!chord.events.includes('key'));
  const s=await withKey(stub());await key(s.r,{keys:'w:900',pacing:true});
  assert.equal(s.r.lastPayload.pacing,true);
+});
+
+const record=(r,extra)=>Runtime.prototype.action.call(r,'record_human',{hwnd:7,observation_id:'o1',risk:'routine',reason:'Learn the jump',...extra});
+
+test('every recording waits for the person on the local card; a denial records nothing',{skip:process.platform==='darwin'},async()=>{
+ let s=await withKey(stub());await record(s.r,{ms:4000});
+ assert(s.events.indexOf('prompt:record_human')>=0&&s.events.indexOf('prompt:record_human')<s.events.indexOf('record_human'),JSON.stringify(s.events));
+ s=await withKey(stub());s.r.approve=false;
+ await assert.rejects(record(s.r,{}),e=>e.code==='permission_denied');
+ assert(!s.events.includes('record_human'),'nothing recorded after a denial');
+});
+
+test('a recording is held to 1 to 15 seconds and 0.5 to 5 seconds of idle',{skip:process.platform==='darwin'},async()=>{
+ for(const [args,ms,idle] of [[{ms:999999,idle_end_ms:1},15000,500],[{ms:10,idle_end_ms:99999},1000,5000],[{},10000,2000]]){
+  const s=await withKey(stub());await record(s.r,args);
+  assert.equal(s.r.lastPayload.ms,ms,JSON.stringify(args));assert.equal(s.r.lastPayload.idle_end_ms,idle,JSON.stringify(args));
+ }
+});
+
+test('macOS refuses record_human before anything is approved or recorded',async()=>{
+ const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:'darwin'});
+ try{const s=await withKey(stub());
+  await assert.rejects(record(s.r,{}),e=>e.code==='frame_options_unsupported');
+  assert(!s.events.includes('record_human')&&!s.events.some(e=>String(e).startsWith('prompt:')),JSON.stringify(s.events));
+ }finally{Object.defineProperty(process,'platform',real);}
+});
+
+test('the approval card says what will happen in plain words, never the raw request',async()=>{
+ const {approvalText}=await import('../server/runtime.mjs');
+ const w={path:'C:\\Windows\\notepad.exe'};
+ const rec=approvalText('record_human',{hwnd:7,observation_id:'o1',ms:8000,reason:'Learn the jump'},w);
+ assert.match(rec,/Record the keys you press in notepad for up to 8 seconds/);
+ assert.match(rec,/nothing is saved/);assert.match(rec,/Why: Learn the jump/);
+ for(const [op,args] of [['record_human',{hwnd:7,observation_id:'o1'}],['file_dialog',{hwnd:7,path:'C:\\a.txt',action:'save'}],['launch',{app:'calc.exe'}],['paste',{hwnd:7,text:'x'.repeat(500)}],['mystery_op',{hwnd:7}]]){
+  const t=approvalText(op,args,w,'Save');
+  assert(!/[{}]|"hwnd"|observation_id|operation/.test(t),op+': '+t);
+  assert(t.split('\r\n').every(l=>l.length<=220),op+' has an overlong line');
+  assert.match(t,/No reason was given|Why:/);
+ }
+ assert.match(approvalText('file_dialog',{path:'C:\\a.txt',action:'save'},w),/^Save as C:\\a\.txt in notepad\./);
+ assert.match(approvalText('launch',{app:'calc.exe',reason:'Open the calculator'}),/^Open calc\.exe\./);
 });

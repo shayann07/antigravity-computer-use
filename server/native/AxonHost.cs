@@ -4459,6 +4459,11 @@ namespace Axon
             IntPtr window = HwndArg(a);
             if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record_human needs the approved window.", null);
             GuardSameWindow(a, window);
+            // The approval card has just closed; bring the window forward even
+            // when it already looks in front, so its own focus is restored.
+            Native.ForceForeground(window);
+            System.Threading.Thread.Sleep(120);
+            RequireForeground(window, a, new Dictionary<string, object>());
             long limit = Math.Max(1000, Math.Min(HumanRecording.MaxMs, Long(Get(a, "ms"), 10000)));
             long idleEnd = Math.Max(500, Math.Min(5000, Long(Get(a, "idle_end_ms"), 2000)));
             // Our own virtual pad is never recorded as the person's.
@@ -4484,20 +4489,29 @@ namespace Axon
             };
             if (passwordFocused()) throw new AxonError("password_field", "A password box has the focus; nothing was recorded.", "Recording keys is not allowed while a password box has the focus.");
             long lastPasswordCheck = 0;
+            long lastGuardCheck = 0, nextRefocus = 0;
+            int ignoredKeys = 0;
             bool password = false;
             Overlay.Status("recording your keys in this window");
+            // The worker runs without the presence hook (the guardian owns it),
+            // so a recording installs it for its own duration only.
+            bool ownHook = !Presence.Running;
+            if (ownHook) Presence.Start();
             Presence.HumanSink = sink;
             try
             {
+                if (!Presence.HooksOk) throw new AxonError("record_unavailable", "Windows did not allow the keyboard hook; nothing was recorded.", null);
                 while (clock.ElapsedMilliseconds < limit)
                 {
-                    ControlFence.CheckKeyboard();
+                    // Stop and Esc end it through the guard; a focus change ends it
+                    // below as focus_lost rather than as an error.
+                    if (clock.ElapsedMilliseconds - lastGuardCheck >= 100) { lastGuardCheck = clock.ElapsedMilliseconds; ControlFence.Check(); }
                     bool front = ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow());
                     long[] e;
                     while (sink.TryDequeue(out e))
                     {
                         long at = (long)((e[0] - t0) * tickMs);
-                        if (!front) continue;
+                        if (!front) { if (e[2] == 1) ignoredKeys++; continue; }
                         if (e[2] == 1) heldNow.Add(e[1]); else heldNow.Remove(e[1]);
                         keys.Add(new HumanKeyEvent(at, (ushort)e[1], e[2] == 1));
                         lastChange = at;
@@ -4519,6 +4533,10 @@ namespace Axon
                         lastPasswordCheck = clock.ElapsedMilliseconds;
                         if (front && passwordFocused()) { password = true; ended = "password_field"; break; }
                     }
+                    // Something can take the foreground just after the card closes;
+                    // in the first second, before the person has pressed anything,
+                    // the window is brought back.
+                    if (!front && lastChange < 0 && clock.ElapsedMilliseconds < 1500 && clock.ElapsedMilliseconds >= nextRefocus) { Native.ForceForeground(window); nextRefocus = clock.ElapsedMilliseconds + 300; }
                     if (!front && lastChange >= 0) { focusLost = true; ended = "focus_lost"; break; }
                     bool padIdle = string.IsNullOrEmpty(lastPad);
                     if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
@@ -4528,6 +4546,7 @@ namespace Axon
             finally
             {
                 Presence.HumanSink = null;
+                if (ownHook) Presence.Stop();
                 Overlay.Status("");
             }
             long end = clock.ElapsedMilliseconds;
@@ -4544,6 +4563,8 @@ namespace Axon
             if (r.DroppedKeys.Count > 0) res["dropped_keys"] = new List<object>(r.DroppedKeys);
             if (!padOk) res["controller_recorded"] = false;
             if (focusLost) res["focus_lost"] = true;
+            // How many presses went to another window: a count only, never which keys.
+            if (ignoredKeys > 0) res["ignored_keys"] = ignoredKeys;
             return res;
         }
 
@@ -6109,7 +6130,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "record_human": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

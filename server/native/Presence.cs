@@ -27,6 +27,7 @@ namespace Axon
     internal static class Presence
     {
         internal static volatile System.Collections.Concurrent.ConcurrentQueue<long[]> HumanSink;
+        internal static bool Running { get { return _started; } }
         delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", SetLastError = true)]

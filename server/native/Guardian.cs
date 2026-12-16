@@ -1344,6 +1344,7 @@ namespace Axon {
             readonly TextBox body=new TextBox();readonly PromptButton allow,deny;readonly Font face;readonly float rule;
             Shade shade;
             internal bool Unmarked;   // the bench's trial stays visible to screenshots
+            internal int SecondsLeft=-1;   // shown as a countdown when set
             int Px(float logical) {return (int)Math.Round(logical*zoom);}
             // bar: the control bar's bounds when it is on screen, or empty.
             // forApp: the app this asks for, drawn as a row under the heading; the
@@ -1416,7 +1417,7 @@ namespace Axon {
             float NoteWidth {get {return (allow.Left+Px(DesktopVisuals.PromptRing))/zoom-DesktopVisuals.PromptPad-12;}}
             protected override void OnPaint(PaintEventArgs e) {
                 e.Graphics.Clear(BackColor);e.Graphics.ScaleTransform(zoom,zoom);
-                DesktopVisuals.PromptFace(e.Graphics,Width/zoom,title,rule,NoteWidth,contrast,app);
+                DesktopVisuals.PromptFace(e.Graphics,Width/zoom,title,rule,NoteWidth,contrast,app,SecondsLeft);
             }
             protected override void OnLoad(EventArgs e) {base.OnLoad(e);shade=new Shade();shade.Lay(Bounds,zoom,contrast);}
             protected override void OnShown(EventArgs e) {
@@ -1457,7 +1458,7 @@ namespace Axon {
                             f.Clear(BackColor);
                             TextRenderer.DrawText(f,body.Text,face,body.Bounds,body.ForeColor,BackColor,TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix);
                             f.ScaleTransform(zoom,zoom);
-                            DesktopVisuals.PromptFace(f,Width/zoom,title,rule,NoteWidth,contrast,app);
+                            DesktopVisuals.PromptFace(f,Width/zoom,title,rule,NoteWidth,contrast,app,SecondsLeft);
                             foreach(PromptButton button in new PromptButton[]{allow,deny}) {
                                 int which=button==allow?1:2;
                                 DesktopVisuals.PromptButton(f,new RectangleF((button.Left+ring)/zoom,(button.Top+ring)/zoom,DesktopVisuals.PromptButtonWidth,DesktopVisuals.PromptButtonHeight),button.Text,button==allow,hover==which,press==which,focus==which,contrast);
@@ -1703,7 +1704,7 @@ namespace Axon {
             if(op=="dismiss_controls") {if(state=="active"||state=="paused")Emergency("dismiss");DismissControls();Emit(new {id=id,state=state,controls_visible=BarShown});return;}
             if(op=="activity" && state=="active") {
                 string action=Convert.ToString(m["action"]);bool feedback=m.ContainsKey("click_feedback")&&Convert.ToBoolean(m["click_feedback"]);
-                switch(action) {case "move":activity="Moving";break;case "click":activity="Clicking";break;case "drag":activity="Dragging";break;case "scroll":activity="Scrolling";break;case "type":case "set_value":case "key":activity="Typing";break;case "observe":activity="Reading the screen";break;default:activity="Working";break;}
+                switch(action) {case "move":activity="Moving";break;case "click":activity="Clicking";break;case "drag":activity="Dragging";break;case "scroll":activity="Scrolling";break;case "type":case "set_value":case "key":activity="Typing";break;case "observe":activity="Reading the screen";break;case "record_human":activity="Recording your keys";break;default:activity="Working";break;}
                 activityAt=DateTime.UtcNow;
                 // A point belongs only to the message that carries it: a later
                 // action without one goes back to following the pointer.
@@ -1820,7 +1821,10 @@ namespace Axon {
             // Already approved in this conversation: restored without a prompt.
             bool known=kind=="app"&&handle!=null&&executable!=null&&m.ContainsKey("remembered")&&Convert.ToBoolean(m["remembered"])
                 &&Approvals().Allows(handle,executable,m.ContainsKey("tier")?Convert.ToString(m["tier"]):"full",ApprovalMemory.Now());
-            bool allowed=hostManaged||known; bool timedOut=false;
+            // Consent to record a person's own keys is theirs alone: a host's
+            // review cannot give it, so that card shows in every mode.
+            bool personOnly=kind=="action"&&m.ContainsKey("action_op")&&Convert.ToString(m["action_op"])=="record_human";
+            bool allowed=(hostManaged&&!personOnly)||known; bool timedOut=false;
             if(!allowed) {
             prompting=true; Overlay.HideAll();
             // An app request that carries card:1 is shown as a row: the name
@@ -1838,11 +1842,18 @@ namespace Axon {
                     }
                 } catch {row=null;heading=null;request=Convert.ToString(m["message"]);}
             }
-            using (Form dialog = new AccessPrompt(request,visualScale,SystemInformation.HighContrast,BarShown?Bounds:Rectangle.Empty,row,heading)) {
+            using (AccessPrompt dialog = new AccessPrompt(request,visualScale,SystemInformation.HighContrast,BarShown?Bounds:Rectangle.Empty,row,heading)) {
                 activePrompt=dialog;
                 dialog.Text="Computer Use — local permission"; dialog.TopMost=true;
-                System.Windows.Forms.Timer expiry=new System.Windows.Forms.Timer(); expiry.Interval=90000;
-                expiry.Tick += delegate { timedOut=true; dialog.DialogResult=DialogResult.No; dialog.Close(); }; expiry.Start();
+                // No answer is a Deny; the card counts the seconds down.
+                DateTime denyAt=DateTime.UtcNow.AddSeconds(DesktopVisuals.PromptSeconds);
+                dialog.SecondsLeft=DesktopVisuals.PromptSeconds;
+                System.Windows.Forms.Timer expiry=new System.Windows.Forms.Timer(); expiry.Interval=250;
+                expiry.Tick += delegate {
+                    int left=(int)Math.Ceiling((denyAt-DateTime.UtcNow).TotalSeconds);
+                    if(left<=0) { expiry.Stop(); timedOut=true; dialog.DialogResult=DialogResult.No; dialog.Close(); return; }
+                    if(left!=dialog.SecondsLeft) { dialog.SecondsLeft=left; dialog.Invalidate(); }
+                }; expiry.Start();
                 dialog.Shown += delegate { Mark(dialog); };
                 allowed = dialog.ShowDialog(this) == DialogResult.Yes;
                 expiry.Dispose();
