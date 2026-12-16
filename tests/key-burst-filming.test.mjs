@@ -53,7 +53,7 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
  }finally{Object.defineProperty(process,'platform',real);}
 });
 
-test('crop and hud go to native as fractions of the last full image; at goes as one list; at alone films',async()=>{
+test('crop and hud go to native as fractions of the last full image; at goes as one list; at alone films',{skip:process.platform==='darwin'},async()=>{
  const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
  await key(s.r,{keys:'w:1500',at:[500,1000],crop:[700,394,700,394],hud:'0,0,140,79'});
  const p=s.r.lastPayload;
@@ -64,7 +64,7 @@ test('crop and hud go to native as fractions of the last full image; at goes as 
  assert(s.events.includes('capture')&&s.events.includes('capture_end'),'frames chosen with at hide the controls from capture');
 });
 
-test('a crop outside the last image or without one is refused before any key',async()=>{
+test('a crop outside the last image or without one is refused before any key',{skip:process.platform==='darwin'},async()=>{
  const none=await withKey(stub());
  await assert.rejects(key(none.r,{keys:'w:1500',frames:2,crop:[0,0,100,100]}),e=>e.code==='no_image'&&/crop/.test(e.message)&&/No input was sent/.test(e.message));
  const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
