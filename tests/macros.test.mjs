@@ -42,4 +42,6 @@ test('the CLI parses hold, look and a macro replay into tool arguments',async()=
  assert.equal(look.dx,-300);assert.equal(look.dy,0);
  const run=parseRunArguments(describeCommand('run').inputSchema,['--hwnd','7','--observation-id','o1','--macro','lap-start','--reason','Replay'],describeCommand);
  assert.equal(run.macro,'lap-start');assert.equal(run.steps,undefined);
+ const reflex=parseArguments(describeCommand('reflex').inputSchema,['--hwnd','7','--observation-id','o1','--ms','1000','--reason','Lane','--rules','region 600,500,200,60 mean_x < 0.45 -> tap a 80;region 600,500,200,60 mean_x > 0.55 -> tap d 80']);
+ assert.deepEqual(reflex.rules,['region 600,500,200,60 mean_x < 0.45 -> tap a 80','region 600,500,200,60 mean_x > 0.55 -> tap d 80']);
 });

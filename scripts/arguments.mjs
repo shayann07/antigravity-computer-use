@@ -47,7 +47,7 @@ export function parseArguments(schema,words,{read=readText,defaultImage=false}={
    if(type.type==='integer'||type.type==='number'){value=Number(raw);if(!Number.isFinite(value))bad('--'+flag+' must be numeric.');}
    else if(type.type==='array'){
     if(raw.startsWith('['))value=JSON.parse(raw);
-    else {const parts=raw.split(',');if(parts.some(v=>!v.trim()))bad('--'+flag+' has an empty array item.');value=parts.map(v=>type.items?.type==='integer'?Number(v):v);}
+    else {const parts=raw.split(type['x-separator']||',');if(parts.some(v=>!v.trim()))bad('--'+flag+' has an empty array item.');value=parts.map(v=>type.items?.type==='integer'?Number(v):v);}
    }
    else if(type.type==='object')value=JSON.parse(raw);
    else value=raw;

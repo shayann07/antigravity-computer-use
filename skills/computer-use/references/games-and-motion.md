@@ -34,5 +34,5 @@ Each image you open costs a model turn, so get the most from each one.
 - Reflexes (Windows): `reflex --rules "region 600,500,200,60 mean_x < 0.45 -> tap a 80"
   --hold w --ms 10000` reacts locally about 15 times a second with no model round trip.
   Metrics: `mean` brightness, `mean_x` the bright centre left to right, `changed` share.
-  Values run 0 to 1; regions are in your last full image's pixels. The reply gives
+  Values run 0 to 1; regions are in your last full image's pixels; separate rules with `;`. The reply gives
   `achieved_hz`, how each rule fired and why it ended; every key is lifted at the end.

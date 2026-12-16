@@ -151,8 +151,11 @@ namespace Axon {
                             }
                         }
                     }
-                    long next = (long)ticks * period - (now() - start);
-                    if (next > 0) sleep((int)Math.Min(next, ms - (now() - start) + 1));
+                    // Sleep to the next tick, or to the earliest tap's end if
+                    // sooner, so a tap lasts its ms rather than whole ticks.
+                    long elapsed = now() - start, next = (long)ticks * period - elapsed;
+                    foreach (ReflexRule r in rules) if (r.Tap && r.Down) next = Math.Min(next, r.UpAt - elapsed);
+                    if (next > 0) sleep((int)Math.Min(next, ms - elapsed + 1));
                 }
             } finally {
                 foreach (ushort vk in down) { try { keyUp(vk); } catch { } }

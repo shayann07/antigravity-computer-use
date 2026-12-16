@@ -132,9 +132,16 @@ namespace Axon {
             if (!a.TryGetValue("__risk",out risk) || Convert.ToString(risk)!="routine") return true;
             if (ControlContract.SensitiveOperation(op)) return true;
             if (ControlContract.AmbiguousOperation(op) && String.IsNullOrWhiteSpace(label)) return true;
-            if(op=="key"||op=="hold") {
-                // A burst's first and then taps are keys too: Enter there needs the card.
-                string key=Convert.ToString(a["keys"]).ToLowerInvariant();
+            if(op=="key"||op=="hold"||op=="reflex") {
+                // A burst's first and then taps are keys too: Enter there needs the
+                // card. A reflex presses its hold keys and every rule's key.
+                string key=a.ContainsKey("keys")?Convert.ToString(a["keys"]).ToLowerInvariant():"";
+                if(op=="reflex") {
+                    if(a.ContainsKey("hold")&&a["hold"]!=null) key+=","+Convert.ToString(a["hold"]).ToLowerInvariant();
+                    object[] rules=a.ContainsKey("rules")?a["rules"] as object[]:null;
+                    if(rules==null&&a.ContainsKey("rules")&&a["rules"] is System.Collections.ArrayList)rules=((System.Collections.ArrayList)a["rules"]).ToArray();
+                    if(rules!=null)foreach(object r in rules){Dictionary<string,object> d=r as Dictionary<string,object>;if(d!=null&&d.ContainsKey("key"))key+=","+Convert.ToString(d["key"]).ToLowerInvariant();}
+                }
                 foreach(string extra in new[]{"first","then"}) if(a.ContainsKey(extra)&&a[extra]!=null) key+=","+Convert.ToString(a[extra]).ToLowerInvariant();
                 if(ControlContract.Pattern("sensitive_key_pattern","enter|return|delete|alt\\+|option\\+|win|meta|super|(?:ctrl|cmd|command)\\+(?:(?:shift|alt|option)\\+)*[svx](?![a-z0-9])",key)) return true;
             }

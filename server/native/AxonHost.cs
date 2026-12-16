@@ -4349,12 +4349,12 @@ namespace Axon
             RequireForeground(window, a, res);
             // Held keys on this window stay down as base keys; their names are known.
             HashSet<ushort> adopted = _holds.Adopt(window);
-            HashSet<ushort> lifted = new HashSet<ushort>();
-            foreach (ushort vk in adopted) if (!baseKeys.Contains(vk)) { lifted.Add(vk); }
-            foreach (ushort vk in lifted) { try { Native.KeyUp(vk); } catch { } }
+            baseKeys.UnionWith(adopted);
+            HashSet<ushort> pending = new HashSet<ushort>(adopted);
             ReflexRunner runner = new ReflexRunner(
                 delegate { return FrameSheet.Capture(window, 320); },
-                delegate(ushort vk) { if (adopted.Contains(vk) && !lifted.Contains(vk)) { adopted.Remove(vk); return; } Native.KeyDown(vk); },
+                // Adopted keys are already down: the runner takes them over unpressed.
+                delegate(ushort vk) { if (pending.Remove(vk)) return; Native.KeyDown(vk); },
                 delegate(ushort vk) { Native.KeyUp(vk); },
                 delegate { try { ControlFence.Check(); return null; } catch (AxonError e) { return e.Code; } },
                 delegate { return ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()); },
@@ -4364,6 +4364,12 @@ namespace Axon
             try
             {
                 foreach (KeyValuePair<string, object> kv in runner.Run(rules, baseKeys, ms, hz)) res[kv.Key] = kv.Value;
+            }
+            catch
+            {
+                // Adopted keys the runner never took over are still ours to lift.
+                foreach (ushort vk in pending) { try { Native.KeyUp(vk); } catch { } }
+                throw;
             }
             finally { if (fineTimer) Native.timeEndPeriod(1); }
             return res;

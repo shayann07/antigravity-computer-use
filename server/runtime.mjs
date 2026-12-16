@@ -859,6 +859,32 @@ export class Runtime {
     // Pixel risk classification must see the app beneath our HUD, rather than
     // accidentally classifying one of our own buttons. The native click still
     // independently verifies the actual topmost target before sending input.
+    // Arguments take their final shape before approval, so the card, the
+    // approval fingerprint and the worker all see the same payload.
+    // Chosen frame moments, crops, HUD insets and more than 8 frames are
+    // Windows-only for now; macOS would ignore them, so they are refused.
+    if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+    // A hold never outlasts the session: native clamps it to what is left.
+    // Not part of the approval fingerprint (leading __).
+    if(op==='reflex'){
+      const rules=(Array.isArray(payload.rules)?payload.rules:[payload.rules]).map(parseReflexRule);
+      for(const rule of rules){try{rule.region=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rule.region);}catch(error){if(error.code==='no_image')throw error;throw Object.assign(new Error('A reflex region must lie inside the last full image of this window. No input was sent.'),{code:'bad_arguments'});}}
+      payload.rules=rules;
+      if(Date.now()+Number(payload.ms||0)>=this.deadline)fail('session_limit','Too little session time is left for this reflex run. No input was sent.');
+      payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
+    }
+    if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
+    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    // Frame moments go to native as one list; crops are given in the pixels
+    // of the last full image of this window, as zoom is, and go as fractions.
+    if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
+    for(const name of ['crop','hud'])if(op==='key'&&payload[name]!=null){
+      const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
+      if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
+      try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
+      catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
+      delete payload[name];
+    }
     await avoidHud();
     const preview=(await this.driver.call('authorize',{action_op:op,action_args:payload})).result;
     if(preview.sensitive){
@@ -875,30 +901,6 @@ export class Runtime {
       // Recheck after a sensitive prompt or a wait for the shared input lease.
       await avoidHud();
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
-      // Chosen frame moments, crops, HUD insets and more than 8 frames are
-      // Windows-only for now; macOS would ignore them, so they are refused.
-      if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
-      // A hold never outlasts the session: native clamps it to what is left.
-      // Not part of the approval fingerprint (leading __).
-      if(op==='reflex'){
-        const rules=(Array.isArray(payload.rules)?payload.rules:[payload.rules]).map(parseReflexRule);
-        for(const rule of rules){try{rule.region=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rule.region);}catch(error){if(error.code==='no_image')throw error;throw Object.assign(new Error('A reflex region must lie inside the last full image of this window. No input was sent.'),{code:'bad_arguments'});}}
-        payload.rules=rules;
-        if(Date.now()+Number(payload.ms||0)>=this.deadline)fail('session_limit','Too little session time is left for this reflex run. No input was sent.');
-        payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
-      }
-      if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
-      if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
-      // Frame moments go to native as one list; crops are given in the pixels
-      // of the last full image of this window, as zoom is, and go as fractions.
-      if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
-      for(const name of ['crop','hud'])if(op==='key'&&payload[name]!=null){
-        const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
-        if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
-        try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
-        catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
-        delete payload[name];
-      }
       if(op==='key'&&typeof payload.keys==='string'&&Date.now()+keyBurstBudgetMs(payload.keys)>=this.deadline)fail('session_limit','Too little session time is left to finish this key burst before control ends. No input was sent. End and obtain a new human grant.');
       if(op==='drag'&&Date.now()+dragBudgetMs(payload)>=this.deadline)fail('session_limit','Too little session time is left to finish this drag before control ends. No input was sent. End and obtain a new human grant.');
       // macOS window handles are the worker's own, so the guardian gets app pids there.
