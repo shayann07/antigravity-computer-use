@@ -708,6 +708,7 @@ namespace Axon
                 case "key": return OpKey(a);
                 case "hold": return OpHold(a);
                 case "look": return OpLook(a);
+                case "record_human": return OpRecordHuman(a);
                 case "reflex": return OpReflex(a);
                 case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
@@ -4444,6 +4445,108 @@ namespace Axon
         // Turns a game's camera: dx, dy relative mickeys spread over ms. A hold
         // stays down through it (steering while driving). Stops when the window
         // loses the keyboard twice in a row, as a burst does, or on Stop.
+        // record_human: the person plays a moment in the approved window while
+        // their own keys (and a real controller, if one is in use) are recorded
+        // as a timed burst the agent can replay. Sends no input. The banner says
+        // a recording is running; it ends at its time limit, after the person
+        // stops for a moment, when the window loses focus, or on Esc or Stop.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct XInputState { public uint Packet; public ushort Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
+        [System.Runtime.InteropServices.DllImport("xinput1_4.dll")]
+        static extern int XInputGetState(int index, out XInputState state);
+        static object OpRecordHuman(Dictionary<string, object> a)
+        {
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record_human needs the approved window.", null);
+            GuardSameWindow(a, window);
+            long limit = Math.Max(1000, Math.Min(HumanRecording.MaxMs, Long(Get(a, "ms"), 10000)));
+            long idleEnd = Math.Max(500, Math.Min(5000, Long(Get(a, "idle_end_ms"), 2000)));
+            // Our own virtual pad is never recorded as the person's.
+            bool padOk = _pad == null;
+            var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
+            var keys = new List<HumanKeyEvent>();
+            var pad = new List<HumanPadSample>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            string ended = "time", lastPad = null;
+            long lastChange = -1;
+            var heldNow = new HashSet<long>();
+            bool focusLost = false;
+            // A password box in focus is never recorded: checked before the
+            // first key and about four times a second; finding one discards
+            // everything recorded so far.
+            Func<bool> passwordFocused = delegate
+            {
+                bool pw = false;
+                Quick(delegate { AutomationElement f = AutomationElement.FocusedElement; pw = f != null && f.Current.IsPassword; }, 150);
+                return pw;
+            };
+            if (passwordFocused()) throw new AxonError("password_field", "A password box has the focus; nothing was recorded.", "Recording keys is not allowed while a password box has the focus.");
+            long lastPasswordCheck = 0;
+            bool password = false;
+            Overlay.Status("recording your keys in this window");
+            Presence.HumanSink = sink;
+            try
+            {
+                while (clock.ElapsedMilliseconds < limit)
+                {
+                    ControlFence.CheckKeyboard();
+                    bool front = ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow());
+                    long[] e;
+                    while (sink.TryDequeue(out e))
+                    {
+                        long at = (long)((e[0] - t0) * tickMs);
+                        if (!front) continue;
+                        if (e[2] == 1) heldNow.Add(e[1]); else heldNow.Remove(e[1]);
+                        keys.Add(new HumanKeyEvent(at, (ushort)e[1], e[2] == 1));
+                        lastChange = at;
+                    }
+                    if (padOk)
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            XInputState x;
+                            if (XInputGetState(i, out x) != 0) continue;
+                            var smp = new HumanPadSample { AtMs = clock.ElapsedMilliseconds, Buttons = x.Buttons, LT = x.LT, RT = x.RT, LX = x.LX, LY = x.LY, RX = x.RX, RY = x.RY };
+                            string tok = HumanRecording.PadTokens(smp);
+                            if (front && tok != lastPad) { pad.Add(smp); if (lastPad != null || tok.Length > 0) lastChange = smp.AtMs; lastPad = tok; }
+                            break;
+                        }
+                    }
+                    if (clock.ElapsedMilliseconds - lastPasswordCheck >= 250)
+                    {
+                        lastPasswordCheck = clock.ElapsedMilliseconds;
+                        if (front && passwordFocused()) { password = true; ended = "password_field"; break; }
+                    }
+                    if (!front && lastChange >= 0) { focusLost = true; ended = "focus_lost"; break; }
+                    bool padIdle = string.IsNullOrEmpty(lastPad);
+                    if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
+                    System.Threading.Thread.Sleep(8);
+                }
+            }
+            finally
+            {
+                Presence.HumanSink = null;
+                Overlay.Status("");
+            }
+            long end = clock.ElapsedMilliseconds;
+            if (ended == "idle") end = lastChange;
+            if (password) { keys.Clear(); pad.Clear(); }
+            HumanRecordingResult r = HumanRecording.Build(keys, pad, end);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["keys"] = r.Spec;
+            res["segments"] = r.Segments;
+            res["total_ms"] = r.TotalMs;
+            res["ended"] = ended;
+            res["empty"] = r.Segments == 0;
+            if (r.Truncated) res["truncated"] = true;
+            if (r.DroppedKeys.Count > 0) res["dropped_keys"] = new List<object>(r.DroppedKeys);
+            if (!padOk) res["controller_recorded"] = false;
+            if (focusLost) res["focus_lost"] = true;
+            return res;
+        }
+
         static object OpLook(Dictionary<string, object> a)
         {
             List<int[]> steps = LookPolicy.Steps(Int(Get(a, "dx"), 0), Int(Get(a, "dy"), 0), Int(Get(a, "ms"), 0));

@@ -58,3 +58,10 @@ Each image you open costs a model turn, so get the most from each one.
   raise that prompt yourself. `gamepad_notice` in a `ready` reply means a driver update shipped:
   pass its message on once. Online games with anti-cheat may block or flag virtual
   controllers: use the pad there only if the person says so. On macOS `pad.` is refused.
+- Learning from the person (Windows): `record_human --hwnd H --ms 10000` records the person
+  playing a moment in the approved window and returns `keys`, a timed burst you replay with
+  `key --keys "<keys>"` (with `pad.` controls if they used a controller). Ask first and tell
+  them to start; the banner shows the recording. Only their own keys in that window count,
+  never your input, never Esc, Win, Alt or Ctrl (`dropped_keys`), and nothing is saved to disk.
+  It ends at `ms`, after `idle_end_ms` without a change (`ended: idle`), on focus loss or Esc.
+  A focused password box refuses or discards the recording (`password_field`). Up to 15 s.

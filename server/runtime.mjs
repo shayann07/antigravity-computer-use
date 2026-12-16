@@ -1011,6 +1011,14 @@ export class Runtime {
     return [x/size.width,y/size.height,width/size.width,height/size.height];
   }
   // Read-only: polls a coarse luminance grid until a region visibly changes.
+  async recordHuman(args){
+    if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');
+    const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
+    const handle=Number(args.hwnd);
+    const ms=Math.min(15000,Math.max(1000,Math.floor(Number(args.ms)||10000))),idle=Math.min(5000,Math.max(500,Math.floor(Number(args.idle_end_ms)||2000)));
+    const r=(await this.driver.call('record_human',{...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started,ms,idle_end_ms:idle},{timeoutMs:ms+15000})).result;
+    return {hwnd:handle,...r};
+  }
   async watch(args){
     const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
     const handle=Number(args.hwnd),generation=this.generation;

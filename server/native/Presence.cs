@@ -26,6 +26,7 @@ namespace Axon
 {
     internal static class Presence
     {
+        internal static volatile System.Collections.Concurrent.ConcurrentQueue<long[]> HumanSink;
         delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -244,6 +245,10 @@ namespace Axon
                     uint km = (uint)wParam;
                     bool keyDown = km == 0x0100 || km == 0x0104;   // WM_KEYDOWN, WM_SYSKEYDOWN
                     bool keyUp = km == 0x0101 || km == 0x0105;     // WM_KEYUP, WM_SYSKEYUP
+                    // record_human: the person's own keys, queued with their time
+                    // only while a recording is running. Synthetic keys never get here.
+                    var sink = HumanSink;
+                    if (sink != null && (keyDown || keyUp)) sink.Enqueue(new long[] { System.Diagnostics.Stopwatch.GetTimestamp(), vk, keyDown ? 1 : 0 });
                     if (vk == 0x1B && keyDown && OnPanic != null)
                     {
                         try { OnPanic(); } catch { }

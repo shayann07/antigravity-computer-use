@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "e3073506dcd48cc1b06d04c30c5a5a9d14d823605f65a928bf932dd67d1bab8b",
+      "local_sha256": "3c0ca7132574d570bd3b568f8e7feac5f64eac2bea5e4f350556c5fa176c2572",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "cd62b915e52fbae94edf96bed221db36f7ad110d79dc2b7ddc1f73dfc5493ff7",
+      "local_sha256": "686aefcb7eb97074b1dac1185056c304f883b742967f2339221b2ca15997349e",
       "modified": true
     },
     {
@@ -78,7 +78,7 @@
     {
       "path": "server/native/Presence.cs",
       "upstream_sha256": "b8af4f75a36a1045c8eef0f8af52dd4142c4efb87797c094b913a3da8715fece",
-      "local_sha256": "fafc5468f12ff7a777120f50121dadbb0fc812d4f97f83eec8964480dfd0cb90",
+      "local_sha256": "984ff708d1644c1ea2059bedcce7dd299af432b6765617950dd9946181067c37",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "7e5b9e11e398e9f9fb95a3393c7f93d31a5dac76aac6ab67375eb77946c7a240"
+      "sha256": "5c6625e82c1a22905dd4b9bc57829b8d5d04057086d88da0cda1bf70d9944b3f"
     },
     {
       "path": "server/mcp.mjs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "c037ee708500b1da304387b5217ae9153b334b312d2fd8de2b968267b4be2f7b"
+      "sha256": "01cd5f5575605c3603b72399b1c2f25d4679770b530e4220e7844b1ff543b412"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "05880f9196b03a4234b3f8633b9c863b1b264a1a7586e353c65c0c8ef7181acd"
+      "sha256": "18f4100cabda6b9a571afe8c97d10a2a70360a70fa82aae93632ca969ac1eca6"
     },
     {
       "path": "tests/install.test.mjs",
@@ -836,7 +836,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "64dde1fdba6d027ccec96324edcf1edf2691e59b60b1b6f98e54c998f1049900"
+      "sha256": "b5c3a5a21a3d973a319ff3cef5dc772d57f3aa63dc507ec0ea71725dc16c1c4b"
     },
     {
       "path": "docs/RELEASE.md",
