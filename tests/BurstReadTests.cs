@@ -35,6 +35,33 @@ static class BurstReadTests
             using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.Black); g.DrawString("128 km/h", new Font("Segoe UI", 22, FontStyle.Bold), Brushes.White, 4, 8); }
             Check(Convert.ToString(readText.Invoke(null, new object[] { b, 3000 })) == "128 km/h", "a drawn readout reads as its text");
         }
+        MethodInfo half = ocr.GetMethod("Half", Any), clean = ocr.GetMethod("CleanForReading", Any);
+        Check((string)half.Invoke(null, new object[] { "N N" }) == "N" && (string)half.Invoke(null, new object[] { "00" }) == "0" && (string)half.Invoke(null, new object[] { "3 km 3 km" }) == "3 km", "a doubled reading is halved");
+        Check(half.Invoke(null, new object[] { "4 7" }) == null && half.Invoke(null, new object[] { "" }) == null && half.Invoke(null, new object[] { "123" }) == null, "a reading that is not doubled is not trusted");
+        MethodInfo third = ocr.GetMethod("Third", Any), tripled = ocr.GetMethod("Tripled", Any);
+        Check((string)third.Invoke(null, new object[] { "222" }) == "2" && (string)third.Invoke(null, new object[] { "NN N" }) == "N" && (string)third.Invoke(null, new object[] { "N | N | N" }) == "N" && (string)third.Invoke(null, new object[] { "ooo" }) == "0", "a tripled reading gives one glyph, a letter o as 0");
+        Check(third.Invoke(null, new object[] { "12" }) == null && third.Invoke(null, new object[] { "" }) == null && third.Invoke(null, new object[] { "121" }) == null, "a reading that is not tripled is not trusted");
+        using (Bitmap glyph = new Bitmap(60, 40))
+        {
+            using (Graphics g = Graphics.FromImage(glyph)) { g.Clear(Color.White); g.FillRectangle(Brushes.Black, 20, 10, 10, 20); g.FillRectangle(Brushes.Black, 52, 34, 3, 3); }
+            using (Bitmap t = (Bitmap)tripled.Invoke(null, new object[] { glyph, 48 }))
+                Check(t.Width == 3 * 24 + 2 * 24 + 2 * 24 && t.Height == 48 + 2 * 24 && t.GetPixel(24 + 12, 48).R < 64 && t.GetPixel(24 + 2 * 48 + 12, 48).R < 64 && t.GetPixel(24 + 24 + 12, 48).R > 192, "a lone glyph is cut to its ink, ignoring a speck, and set three times");
+        }
+        using (Bitmap empty = new Bitmap(30, 30))
+        {
+            using (Graphics g = Graphics.FromImage(empty)) g.Clear(Color.White);
+            Check(tripled.Invoke(null, new object[] { empty, 48 }) == null, "a picture with no ink is not tripled");
+        }
+        foreach (bool lightText in new[] { true, false })
+            using (Bitmap hud = new Bitmap(60, 40))
+            {
+                using (Graphics g = Graphics.FromImage(hud)) { g.Clear(lightText ? Color.Black : Color.White); g.FillRectangle(lightText ? Brushes.White : Brushes.Black, 20, 10, 10, 20); }
+                using (Bitmap c = (Bitmap)clean.Invoke(null, new object[] { hud, lightText }))
+                {
+                    int m = Math.Max(8, 40 / 4);
+                    Check(c.Width == 90 + 2 * m && c.GetPixel(m + 37, m + 20).R < 64 && c.GetPixel(2, 2).R > 192, "a " + (lightText ? "light-on-dark" : "dark-on-light") + " readout becomes widened black text on white");
+                }
+            }
         using (Bitmap blank = new Bitmap(120, 40))
         {
             using (Graphics g = Graphics.FromImage(blank)) g.Clear(Color.DimGray);
@@ -74,10 +101,9 @@ static class BurstReadTests
         ((IList)readList).Add(new double[] { 0, 0.12, 0.5, 0.3 });
         ((IList)readList).Add(new double[] { 0.5, 0.6, 0.5, 0.4 });
         object recorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 3, 900L, 480, clock, null, null, null, readList }, null);
-        recorderType.GetMethod("Start", Any).Invoke(recorder, null);
+        recorderType.GetMethod("Start", Any, null, Type.EmptyTypes, null).Invoke(recorder, null);
         while (clock.ElapsedMilliseconds < 1100) { Application.DoEvents(); Thread.Sleep(10); }
         IList frames = (IList)recorderType.GetMethod("Stop", Any).Invoke(recorder, null);
-        form.Close();
 
         Check(frames.Count == 3, "three frames captured with reading on (" + frames.Count + ")");
         long[] due = { 300, 600, 860 };
@@ -96,6 +122,25 @@ static class BurstReadTests
             Check(read[1] == "", "the empty region reads empty (got '" + read[1] + "')");
         }
         Check(!(bool)recorderType.GetProperty("ReadUnavailable", Any).GetValue(recorder, null), "OCR was available throughout");
+        // Keys go down after listening and video start: frame moments count
+        // from the first key, not from when the burst clock started.
+        var late = System.Diagnostics.Stopwatch.StartNew();
+        Thread.Sleep(800);
+        long keysFrom = late.ElapsedMilliseconds;
+        object offsetRecorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 2, 600L, 320, late }, null);
+        recorderType.GetMethod("Start", Any, null, new[] { typeof(long) }, null).Invoke(offsetRecorder, new object[] { keysFrom });
+        Thread.Sleep(3000); // ample: a loaded test machine captures slowly
+        IList offsetFrames = (IList)recorderType.GetMethod("Stop", Any).Invoke(offsetRecorder, null);
+        // A loaded machine can lose the last frame (see the timing check
+        // above); the offset shows on whichever frames were taken.
+        Check(offsetFrames.Count >= 1, "offset frames taken (" + offsetFrames.Count + ")");
+        long[] dueAfterKeys = { 300, 560 };
+        for (int i = 0; i < offsetFrames.Count && i < 2; i++)
+        {
+            long at = (long)frameType.GetField("AtMs", Any).GetValue(offsetFrames[i]);
+            Check(at >= dueAfterKeys[i] && at < dueAfterKeys[i] + 200, "frame " + (i + 1) + " counts from the first key (" + at + " ms, due " + dueAfterKeys[i] + "; the clock had run 800 ms)");
+        }
+        form.Close();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         return failures == 0 ? 0 : 1;
     }

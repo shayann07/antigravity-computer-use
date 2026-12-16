@@ -25,7 +25,7 @@ export function compact(result,dir){
   if(value.metadata){value.metadata={...value.metadata};delete value.metadata.elements;delete value.metadata.image;}
   const stepHolders=[value.batch,value].filter(h=>h&&Array.isArray(h.completed)&&h.completed.some(step=>step?.image?.data));
   const burst=Array.isArray(result.images)&&result.images.some(image=>image?.data);
-  if(result.image?.data||result.sheet?.data||result.audio_spectrogram?.data||result.audio_wav?.data||stepHolders.length||burst){
+  if(result.image?.data||result.sheet?.data||result.audio_spectrogram?.data||result.audio_wav?.data||result.record?.path||stepHolders.length||burst){
    try {
     const folder=path.join(dir,'observations');fs.mkdirSync(folder,{recursive:true});
     const save=(name,image)=>{
@@ -38,6 +38,8 @@ export function compact(result,dir){
     // Burst audio: a spectrogram picture and a WAV, kept like any picture.
     if(result.audio_spectrogram?.data)value.audio_spectrogram={...save(stem+'-audio',result.audio_spectrogram),view_only:true};
     if(result.audio_wav?.data){const file=path.join(folder,stem+'-audio.wav');fs.writeFileSync(file,Buffer.from(result.audio_wav.data,'base64'),{mode:0o600});value.audio_wav={path:file,kept:IMAGE_RETENTION};}
+    // A burst video is already on disk; it is kept and pruned like a picture.
+    if(result.record?.path)value.record={...result.record,kept:IMAGE_RETENTION};
     if(burst){const id=randomUUID();value.images=result.images.map((image,i)=>image?.data?{...save(`burst-${id}-${i}`,image),at_ms:image.at_ms}:image);}
     // images:"all" step pictures get their own files next to the final one (#53).
     for(const holder of stepHolders){

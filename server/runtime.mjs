@@ -797,7 +797,7 @@ export class Runtime {
       }
       if(op==='fit_window'||op==='resize_window'||op==='window_state')this.frames.clear();
     }
-    const generation=this.generation;let observed=null;
+    const generation=this.generation;let observed=null,checking=true;
     const payload={...args,...this.stamp(),mode:'take',__risk:args.risk==='routine'?'routine':'sensitive'};
     let hudRegion;
     delete payload.risk;delete payload.reason;delete payload.observation_id;delete payload.observe;
@@ -874,7 +874,7 @@ export class Runtime {
       payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
-    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, record, pacing, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
     // Frame moments go to native as one list; crops are given in the pixels
     // of the last full image of this window, as zoom is, and go as fractions.
     if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
@@ -885,7 +885,17 @@ export class Runtime {
       catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
       delete payload[name];
     }
+    if(op==='key'&&payload.pacing!=null&&payload.pacing!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','pacing needs a timed burst such as w:2000. No input was sent.');
     if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
+    // The video path is chosen here, never by the caller: native writes the
+    // file straight into the observation folder, where old files are pruned.
+    delete payload.__record_path;
+    if(op==='key'&&payload.record!=null&&payload.record!==false){
+      if(!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','record needs a timed burst such as w:2000. No input was sent.');
+      const folder=path.join(dataDir(),'observations');fs.mkdirSync(folder,{recursive:true});
+      payload.__record_path=path.join(folder,`burst-${randomUUID()}.mp4`);
+    }
+    else if(op==='key'&&(payload.record_fps!=null||payload.record_width!=null))fail('bad_arguments','record_fps and record_width need record. No input was sent.');
     // Regions to read as text: groups of four numbers, up to four regions.
     if(op==='key'&&payload.read!=null){
       const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
@@ -897,6 +907,8 @@ export class Runtime {
       }
       payload.read_fractions=regions;delete payload.read;
     }
+    // Argument checks end here; a bad_arguments refusal before this point sent nothing.
+    checking=false;
     await avoidHud();
     const preview=(await this.driver.call('authorize',{action_op:op,action_args:payload})).result;
     if(preview.sensitive){
@@ -939,7 +951,7 @@ export class Runtime {
       return result;
     });
     }catch(error){
-      if(observed&&NO_INPUT_REFUSALS.has(error?.code)&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
+      if(observed&&(NO_INPUT_REFUSALS.has(error?.code)||checking&&error?.code==='bad_arguments')&&generation===this.generation&&observed.workerEpoch===this.driver.epoch)this.frames.set(args.observation_id,observed);
       throw error;
     }
     try {
@@ -951,7 +963,7 @@ export class Runtime {
       // A contact sheet is view-only; it travels beside the result, never as a frame.
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
       // Burst audio files travel beside the result too; the service saves them.
-      const heard={};for(const k of ['audio_spectrogram','audio_wav'])if(result&&typeof result==='object'&&result[k]){heard[k]=result[k];delete result[k];}
+      const heard={};for(const k of ['audio_spectrogram','audio_wav','record'])if(result&&typeof result==='object'&&result[k]){heard[k]=result[k];delete result[k];}
       // A timed key burst already spent its own time on screen; settle only
       // for ordinary actions unless the caller asks.
       const settle=op==='move'||op==='look'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;

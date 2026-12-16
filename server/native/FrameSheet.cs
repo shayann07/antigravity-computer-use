@@ -99,12 +99,21 @@ namespace Axon
         // covering-window pixels are never substituted.
         internal static Bitmap Capture(IntPtr h, int maxWidth)
         {
+            using (Bitmap full = CaptureFull(h))
+                return full == null ? null : Scale(full, maxWidth);
+        }
+
+        // The same picture at the window's own size, for callers that scale
+        // it themselves (a video frame scales once, straight into its canvas).
+        internal static Bitmap CaptureFull(IntPtr h)
+        {
             Native.RECT wr;
             if (h == IntPtr.Zero || !Native.GetWindowRect(h, out wr)) return null;
             Native.RECT vr = Native.VisibleFrame(h, wr);
             int w = vr.Right - vr.Left, ht = vr.Bottom - vr.Top;
             if (w <= 0 || ht <= 0) return null;
-            using (Bitmap full = new Bitmap(w, ht, PixelFormat.Format24bppRgb))
+            Bitmap full = new Bitmap(w, ht, PixelFormat.Format24bppRgb);
+            try
             {
                 bool ok = false;
                 if (Native.IsUnobscured(h, vr))
@@ -124,9 +133,10 @@ namespace Axon
                         finally { g.ReleaseHdc(hdc); }
                     }
                 }
-                if (!ok) return null;
-                return Scale(full, maxWidth);
+                if (!ok) { full.Dispose(); return null; }
+                return full;
             }
+            catch { full.Dispose(); throw; }
         }
 
         internal static Bitmap Scale(Bitmap src, int maxWidth)
@@ -336,8 +346,14 @@ namespace Axon
             return i == count - 1 ? Math.Max(0, totalMs - 40) : totalMs * (i + 1) / count;
         }
 
-        internal void Start()
+        internal void Start() { Start(0); }
+
+        // Frame moments count from the first key, which goes down offsetMs
+        // after the burst clock started (listening and video start first).
+        long offset;
+        internal void Start(long offsetMs)
         {
+            offset = offsetMs;
             thread = new Thread(Run);
             thread.IsBackground = true;
             thread.Start();
@@ -350,10 +366,10 @@ namespace Axon
             int captureWidth = crop != null || hud != null || read != null ? Math.Max(width, 1600) : width;
             for (int i = 0; i < count && !stopping; i++)
             {
-                long due = Due(i, count, totalMs, at);
+                long due = Due(i, count, totalMs, at) + offset;
                 while (!stopping && clock.ElapsedMilliseconds < due) Thread.Sleep(5);
                 if (stopping) break;
-                long taken = clock.ElapsedMilliseconds;
+                long taken = clock.ElapsedMilliseconds - offset;
                 Bitmap b = null;
                 SheetFrame frame = new SheetFrame { AtMs = taken, Label = "t=" + taken.ToString(CultureInfo.InvariantCulture) + " ms" };
                 try
