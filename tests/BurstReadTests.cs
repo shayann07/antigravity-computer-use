@@ -1,0 +1,102 @@
+// Loads the built host and checks burst reading end to end: a real window
+// shows a speed readout, the burst recorder captures it and reads the region
+// on every frame. Also the region refusals and a blank region.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+
+static class BurstReadTests
+{
+    static int failures;
+    static void Check(bool ok, string what) { if (!ok) { failures++; Console.WriteLine("FAIL " + what); } else Console.WriteLine("ok   " + what); }
+    const BindingFlags Any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        // The host runs DPI-aware; without this, window rectangles and screen
+        // pixels disagree on a scaled display and the capture misses the window.
+        SetProcessDPIAware();
+        Assembly host = Assembly.LoadFrom(args[0]);
+        Type ocr = host.GetType("Axon.WindowsOcr", true), request = host.GetType("Axon.FrameRequest", true), recorderType = host.GetType("Axon.BurstRecorder", true), frameType = host.GetType("Axon.SheetFrame", true);
+        MethodInfo readText = ocr.GetMethod("ReadText", Any), regions = request.GetMethod("ParseRegions", Any);
+
+        using (Bitmap b = new Bitmap(220, 60))
+        {
+            using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.Black); g.DrawString("128 km/h", new Font("Segoe UI", 22, FontStyle.Bold), Brushes.White, 4, 8); }
+            Check(Convert.ToString(readText.Invoke(null, new object[] { b, 3000 })) == "128 km/h", "a drawn readout reads as its text");
+        }
+        using (Bitmap blank = new Bitmap(120, 40))
+        {
+            using (Graphics g = Graphics.FromImage(blank)) g.Clear(Color.DimGray);
+            Check(Convert.ToString(readText.Invoke(null, new object[] { blank, 3000 })) == "", "a blank region reads as empty, not null");
+        }
+
+        Func<object, string> refusal = value => { try { regions.Invoke(null, new object[] { value, "read" }); return null; } catch (TargetInvocationException e) { return e.InnerException.Message; } };
+        Check(regions.Invoke(null, new object[] { null, "read" }) == null, "no regions is no reading");
+        Check(refusal(new ArrayList()) != null, "an empty region list is refused");
+        ArrayList five = new ArrayList(); for (int i = 0; i < 5; i++) five.Add(new ArrayList { 0, 0, 0.1, 0.1 });
+        Check(refusal(five) != null && refusal(five).Contains("1 to 4"), "five regions are refused");
+        Check(refusal(new ArrayList { new ArrayList { 0.9, 0, 0.2, 0.1 } }) != null, "a region outside the window is refused");
+        Check(refusal(new ArrayList { null }) != null, "a missing region is refused");
+        var two = (IList)regions.Invoke(null, new object[] { new ArrayList { new ArrayList { 0, 0, 0.5, 0.5 }, new ArrayList { 0.5, 0.5, 0.5, 0.5 } }, "read" });
+        Check(two.Count == 2, "two regions parse");
+
+        // A real window with a speed readout in its top-left quarter.
+        Form form = new Form { Text = "AGCU read test", Width = 640, Height = 400, StartPosition = FormStartPosition.Manual, Left = 80, Top = 80, BackColor = Color.Black, TopMost = true };
+        Label speed = new Label { Text = "88 km/h", ForeColor = Color.White, BackColor = Color.Black, Font = new Font("Segoe UI", 28, FontStyle.Bold), AutoSize = true, Left = 20, Top = 20 };
+        form.Controls.Add(speed);
+        // Started hidden by the test runner, the first Show is hidden too.
+        form.Show(); Application.DoEvents();
+        Type native = host.GetType("Axon.Native", true);
+        MethodInfo unobscured = native.GetMethod("IsUnobscured", Any);
+        RECT fr; GetWindowRect(form.Handle, out fr);
+        object nativeRect = Activator.CreateInstance(native.GetNestedType("RECT", Any));
+        foreach (string n in new[] { "Left", "Top", "Right", "Bottom" }) nativeRect.GetType().GetField(n, Any).SetValue(nativeRect, typeof(RECT).GetField(n).GetValue(fr));
+        ShowWindow(form.Handle, 0); Application.DoEvents();
+        Check(!(bool)unobscured.Invoke(null, new object[] { form.Handle, nativeRect }), "a hidden window is never copied from the screen");
+        ShowWindow(form.Handle, 6); Application.DoEvents(); Thread.Sleep(200);
+        Check(!(bool)unobscured.Invoke(null, new object[] { form.Handle, nativeRect }), "a minimised window is never copied from the screen");
+        ShowWindow(form.Handle, 9); ShowWindow(form.Handle, 5); form.Activate();
+        Application.DoEvents(); Thread.Sleep(400); Application.DoEvents();
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var readList = Activator.CreateInstance(typeof(List<>).MakeGenericType(typeof(double[])));
+        ((IList)readList).Add(new double[] { 0, 0.12, 0.5, 0.3 });
+        ((IList)readList).Add(new double[] { 0.5, 0.6, 0.5, 0.4 });
+        object recorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 3, 900L, 480, clock, null, null, null, readList }, null);
+        recorderType.GetMethod("Start", Any).Invoke(recorder, null);
+        while (clock.ElapsedMilliseconds < 1100) { Application.DoEvents(); Thread.Sleep(10); }
+        IList frames = (IList)recorderType.GetMethod("Stop", Any).Invoke(recorder, null);
+        form.Close();
+
+        Check(frames.Count == 3, "three frames captured with reading on (" + frames.Count + ")");
+        long[] due = { 300, 600, 860 };
+        for (int i = 0; i < frames.Count && i < due.Length; i++)
+        {
+            long at = (long)frameType.GetField("AtMs", Any).GetValue(frames[i]);
+            // Reading happens after the burst, so it never makes a frame late.
+            Check(at >= due[i] && at < due[i] + 150, "frame " + (i + 1) + " taken on time (" + at + " ms, due " + due[i] + ")");
+        }
+        foreach (object f in frames)
+        {
+            string[] read = (string[])frameType.GetField("Read", Any).GetValue(f);
+            Check(read != null && read.Length == 2, "each frame has one value per region");
+            if (read == null || read.Length != 2) continue;
+            Check(read[0] == "88 km/h", "the readout region reads 88 km/h (got '" + read[0] + "')");
+            Check(read[1] == "", "the empty region reads empty (got '" + read[1] + "')");
+        }
+        Check(!(bool)recorderType.GetProperty("ReadUnavailable", Any).GetValue(recorder, null), "OCR was available throughout");
+        Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+}

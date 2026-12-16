@@ -11,7 +11,7 @@ function stub({throwOnKey=false}={}){
   async observe(args){observed.push(args);return {metadata:{observation_id:'o2'}};},
   guardian:{send(m){events.push(m.op);},async request(m){events.push(m.op);return {allowed:true};}},
   sessions:{async withInput(_op,_meta,fn){return fn();}},
-  driver:{epoch:1,info:{pid:99},async start(){},async call(op){
+  driver:{epoch:1,info:{pid:99},async start(){},async call(op,payload){r.lastPayload=payload;
    if(op==='authorize')return {result:{sensitive:false}};
    if(op==='key'){events.push('key');if(throwOnKey)throw Object.assign(Error('worker died'),{code:'input_outcome_unknown'});return {result:{held_ms:100}};}
    throw Error('unexpected op '+op);
@@ -39,4 +39,74 @@ test('a filmed burst hides local controls around the keys, even when the driver 
  await assert.rejects(key(s.r,{keys:'w:100',frames:3}),e=>e.code==='input_outcome_unknown');
  assert(s.events.includes('capture')&&s.events.indexOf('capture_end')>s.events.indexOf('key'),JSON.stringify(s.events));
  s=await withKey(stub());await key(s.r,{keys:'w:100'});assert(!s.events.includes('capture'),'no frames, no hiding');
+});
+
+test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames before any key is sent',async()=>{
+ const real=Object.getOwnPropertyDescriptor(process,'platform');
+ Object.defineProperty(process,'platform',{value:'darwin'});
+ try{
+  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{frames:9}]){
+   const s=await withKey(stub());
+   await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
+   assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
+  }
+ }finally{Object.defineProperty(process,'platform',real);}
+});
+
+test('crop and hud go to native as fractions of the last full image; at goes as one list; at alone films',{skip:process.platform==='darwin'},async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',at:[500,1000],crop:[700,394,700,394],hud:'0,0,140,79'});
+ const p=s.r.lastPayload;
+ assert.equal(p.at,'500,1000');
+ assert.deepEqual(p.crop_fractions,[0.5,0.5,0.5,0.5]);
+ assert.deepEqual(p.hud_fractions,[0,0,0.1,0.10025380710659898]);
+ assert.equal(p.crop,undefined);assert.equal(p.hud,undefined);
+ assert(s.events.includes('capture')&&s.events.includes('capture_end'),'frames chosen with at hide the controls from capture');
+});
+
+test('a crop outside the last image or without one is refused before any key',{skip:process.platform==='darwin'},async()=>{
+ const none=await withKey(stub());
+ await assert.rejects(key(none.r,{keys:'w:1500',frames:2,crop:[0,0,100,100]}),e=>e.code==='no_image'&&/crop/.test(e.message)&&/No input was sent/.test(e.message));
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await assert.rejects(key(s.r,{keys:'w:1500',frames:2,crop:[1300,0,200,100]}),e=>e.code==='bad_arguments'&&/crop/.test(e.message));
+ for(const t of [none,s])assert(!t.events.includes('key'));
+});
+
+test('read regions go to native as fractions, four numbers each, up to four regions',{skip:process.platform==='darwin'},async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',frames:3,read:[700,394,700,394,0,0,140,79]});
+ const p=s.r.lastPayload;
+ assert.deepEqual(p.read_fractions,[[0.5,0.5,0.5,0.5],[0,0,0.1,0.10025380710659898]]);
+ assert.equal(p.read,undefined);
+ const csv=await withKey(stub());csv.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(csv.r,{keys:'w:1500',frames:3,read:'700,394,700,394'});
+ assert.deepEqual(csv.r.lastPayload.read_fractions,[[0.5,0.5,0.5,0.5]]);
+ for(const read of [[0,0,10],[0,0,10,10,5],Array(20).fill(1),[1300,0,200,100]]){
+  const t=await withKey(stub());t.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+  await assert.rejects(key(t.r,{keys:'w:1500',frames:3,read}),e=>e.code==='bad_arguments'&&/read/.test(e.message)&&/No input was sent/.test(e.message),JSON.stringify(read));
+  assert(!t.events.includes('key'));
+ }
+ const none=await withKey(stub());
+ await assert.rejects(key(none.r,{keys:'w:1500',frames:2,read:[0,0,100,100]}),e=>e.code==='no_image'&&/read/.test(e.message));
+});
+
+test('listen needs a timed burst, and its files travel beside the result, saved as paths',{skip:process.platform==='darwin'},async()=>{
+ const chord=await withKey(stub());
+ await assert.rejects(key(chord.r,{keys:'enter',listen:true}),e=>e.code==='bad_arguments'&&/timed burst/.test(e.message));
+ assert(!chord.events.includes('key'));
+ const s=await withKey(stub());const call=s.r.driver.call;
+ s.r.driver.call=async(op,payload)=>op==='key'?{result:{held_ms:900,audio:{window_ms:250,windows:[{at_ms:0,rms_db:-20,peak_db:-14,hz:440}]},audio_spectrogram:{data:Buffer.from('jpg').toString('base64'),mime:'image/jpeg',width:10,height:256},audio_wav:{data:Buffer.from('RIFF').toString('base64'),mime:'audio/wav'}}}:call(op,payload);
+ const out=await key(s.r,{keys:'w:900',listen:true});
+ assert.equal(out.result.audio.windows[0].hz,440);
+ assert.equal(out.result.audio_spectrogram,undefined);assert.equal(out.result.audio_wav,undefined);
+ assert.equal(out.audio_spectrogram.width,10);assert(out.audio_wav.data);
+ const {compact}=await import('../server/desktop-service.mjs');const fs=await import('node:fs');const path=await import('node:path');const {testDirectory}=await import('./paths.mjs');
+ const dir=testDirectory('audio-compact');fs.rmSync(dir,{recursive:true,force:true});fs.mkdirSync(dir,{recursive:true});
+ const saved=compact(out,dir);
+ assert.equal(fs.readFileSync(saved.audio_wav.path,'utf8'),'RIFF');assert.match(saved.audio_wav.path,/-audio\.wav$/);
+ assert.equal(fs.readFileSync(saved.audio_spectrogram.path,'utf8'),'jpg');assert.equal(saved.audio_spectrogram.view_only,true);
+ assert(!JSON.stringify(saved).includes(Buffer.from('RIFF').toString('base64')),'no audio bytes in the reply');
+ const {content}=await import('../server/desktop-tools.mjs');
+ const blocks=content(out);assert.equal(blocks.length,1,'audio is never an inline image');
+ assert(!blocks[0].text.includes(out.audio_wav.data));
 });

@@ -20,7 +20,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','look','reflex','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -50,8 +50,16 @@ const PRIOR_STOP_REASONS=['Prior Stop context is missing or differs','Prior acto
 // worker's own pre-send checks; the observation they cite stays usable.
 // A key burst with timed segments ("w:400,none:200"), as opposed to a chord.
 export const TIMED_BURST=/:\d/;
+// A reflex rule as text: "region X,Y,W,H METRIC OP VALUE -> tap KEY MS" or
+// "... -> hold KEY". The region is in the pixels of the last full image.
+const REFLEX_RULE=/^\s*region\s+(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s+(mean_x|mean|changed)\s*([<>])\s*([\d.]+)\s*->\s*(tap|hold)\s+([a-z0-9]+)(?:\s+(\d+))?\s*$/i;
+export function parseReflexRule(text){
+ const m=REFLEX_RULE.exec(String(text));
+ if(!m)throw Object.assign(new Error(`Rule "${String(text).slice(0,80)}" is not "region X,Y,W,H mean|mean_x|changed <|> VALUE -> tap KEY MS" or "-> hold KEY". No input was sent.`),{code:'bad_arguments'});
+ return {region:[+m[1],+m[2],+m[3],+m[4]],metric:m[5].toLowerCase(),op:m[6],value:+m[7],action:m[8].toLowerCase(),key:m[9].toLowerCase(),...(m[10]?{ms:+m[10]}:{})};
+}
 const NO_INPUT_REFUSALS=new Set(['obscured','hud_target_obscured','text_limit','bad_text']);
-const UNSENT_REFUSALS=new Set(['bad_keys','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported']);
+const UNSENT_REFUSALS=new Set(['bad_keys','pointer_outside_window','target_not_observed','ambiguous_observed_target','bad_selector','bad_observed_target','no_image','bad_point','bad_points','points_unsupported','frame_options_unsupported']);
 const NO_IMAGE='This frame has no screenshot, so a pixel target cannot be placed. No input was sent. Observe with --image (or add --image to the action that produced this frame), view the image, then use its observation_id.';
 export function mainWindow(matches){
  if(matches.length===1)return matches[0];
@@ -225,6 +233,7 @@ export function observedIndex(elements,selector){
 // outcome mid-word. Give it time in proportion to its length; the desktop
 // client's own 100 s deadline still bounds the whole request.
 export function actionDeadline(op,payload){
+  if(op==='reflex')return {timeoutMs:Math.max(0,Number(payload?.ms)||0)+10000};
   if(op!=='type'||typeof payload?.text!=='string')return undefined;
   return {timeoutMs:30000+payload.text.length*120};
 }
@@ -850,6 +859,44 @@ export class Runtime {
     // Pixel risk classification must see the app beneath our HUD, rather than
     // accidentally classifying one of our own buttons. The native click still
     // independently verifies the actual topmost target before sending input.
+    // Arguments take their final shape before approval, so the card, the
+    // approval fingerprint and the worker all see the same payload.
+    // Chosen frame moments, crops, HUD insets and more than 8 frames are
+    // Windows-only for now; macOS would ignore them, so they are refused.
+    if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+    // A hold never outlasts the session: native clamps it to what is left.
+    // Not part of the approval fingerprint (leading __).
+    if(op==='reflex'){
+      const rules=(Array.isArray(payload.rules)?payload.rules:[payload.rules]).map(parseReflexRule);
+      for(const rule of rules){try{rule.region=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rule.region);}catch(error){if(error.code==='no_image')throw error;throw Object.assign(new Error('A reflex region must lie inside the last full image of this window. No input was sent.'),{code:'bad_arguments'});}}
+      payload.rules=rules;
+      if(Date.now()+Number(payload.ms||0)>=this.deadline)fail('session_limit','Too little session time is left for this reflex run. No input was sent.');
+      payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
+    }
+    if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
+    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    // Frame moments go to native as one list; crops are given in the pixels
+    // of the last full image of this window, as zoom is, and go as fractions.
+    if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
+    for(const name of ['crop','hud'])if(op==='key'&&payload[name]!=null){
+      const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
+      if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
+      try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
+      catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
+      delete payload[name];
+    }
+    if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
+    // Regions to read as text: groups of four numbers, up to four regions.
+    if(op==='key'&&payload.read!=null){
+      const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
+      if(!flat.length||flat.length%4||flat.length>16)fail('bad_arguments','read is x,y,width,height for each region (up to 4 regions, 16 numbers) in the pixels of your last full image of this window. No input was sent.');
+      const regions=[];
+      for(let i=0;i<flat.length;i+=4){
+        try{regions.push(Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),flat.slice(i,i+4)));}
+        catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,'read').replace('No picture was taken.','No input was sent.'));throw error;}
+      }
+      payload.read_fractions=regions;delete payload.read;
+    }
     await avoidHud();
     const preview=(await this.driver.call('authorize',{action_op:op,action_args:payload})).result;
     if(preview.sensitive){
@@ -879,7 +926,7 @@ export class Runtime {
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
       // from capture, exactly as burst does, and always show them again.
-      const filming=op==='key'&&Number(payload.frames)>0&&TIMED_BURST.test(String(payload.keys));
+      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}
@@ -903,12 +950,14 @@ export class Runtime {
       if(op==='window_state'&&result?.state==='minimized'){this.windowFailures?.delete(Number(w.hwnd));return {result,input_completed:true,verification_required:result.matched!==true,next_action:'restore_before_observing',timing_ms:{before_input:Math.round((tInput??performance.now())-t0)}};}
       // A contact sheet is view-only; it travels beside the result, never as a frame.
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
+      // Burst audio files travel beside the result too; the service saves them.
+      const heard={};for(const k of ['audio_spectrogram','audio_wav'])if(result&&typeof result==='object'&&result[k]){heard[k]=result[k];delete result[k];}
       // A timed key burst already spent its own time on screen; settle only
       // for ordinary actions unless the caller asks.
-      const settle=op==='move'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
+      const settle=op==='move'||op==='look'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
       const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
       const tEnd=performance.now();
-      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
+      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),...heard,timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
     }
     catch(error){return {result,input_completed:true,verification_required:true,observe_before_continuing:true,verification_error:{code:error.code||'observation_failed',message:error.message,...(error.hint?{hint:error.hint}:{})}};}
   }
@@ -1085,6 +1134,8 @@ export class Runtime {
     }while(true);
   }
   async finish(options={}){
+    // Held keys are let go before the task ends, so its cleanup proof holds.
+    if(this.driver?.holding){try{await Runtime.prototype.release.call(this);}catch{}}
     if(this.finishing)return this.finishing;
     const taskWindows=[...(this.taskWindows||[])].filter(Number.isSafeInteger);this.taskWindows=null;
     this.generation++;this.frames.clear();this.grants.clear();this.token='';this.sessionExpired=false;
@@ -1262,7 +1313,7 @@ export class Runtime {
         // Packaged Windows launchers often exit after handing off. Waiting the
         // entire discovery budget cannot produce a window of an exited PID.
         let alive=true;try{process.kill(result.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-        if(!alive)return {...result,input_completed:true,observe_pending:true,launcher_exited:true,observation_hint:'The starter process exited, possibly after handing off. Discover apps and observe the intended window; do not relaunch.'};
+        if(!alive)return {...result,input_completed:true,observe_pending:true,launcher_exited:true,observation_hint:'The starter process exited, possibly after handing off. Discover apps, focus the intended window so it comes to the front (a game started this way often opens behind), then observe it; do not relaunch.'};
         await new Promise(resolve=>setTimeout(resolve,200));
       }while(performance.now()<until);
       this.check();
@@ -1281,6 +1332,32 @@ export class Runtime {
       if(key!==last){last=key;since=performance.now();}
       else if(performance.now()-since>=FOCUS_SETTLE_MS)return;
       await new Promise(resolve=>setTimeout(resolve,100));
+    }
+  }
+  // Lets held keys go now. Allowed in any state, also after a Stop: releasing
+  // input is never the wrong thing to do.
+  // Backstop for a worker that is alive but wedged: if the hold is still
+  // reported 2 s past its deadline, release it here (which replaces an
+  // unresponsive worker; the recovery helper then lifts its ledger keys).
+  armHoldBackstop(holding){
+    clearTimeout(this.holdBackstop);
+    const epoch=this.driver.epoch,ms=Math.max(0,Number(holding?.ms_left)||0)+2000;
+    // A call in flight (an adopting burst, say) owns the keys: check again later.
+    const fire=()=>{if(!this.driver.holding||this.driver.epoch!==epoch)return;if(this.callsInFlight>0){this.holdBackstop=setTimeout(fire,1000);this.holdBackstop.unref?.();return;}Runtime.prototype.release.call(this).catch(()=>{});};
+    this.holdBackstop=setTimeout(fire,ms);
+    this.holdBackstop.unref?.();
+  }
+  async release(){
+    if(!this.driver?.proc)return {released:false,reason:'no_worker'};
+    // macOS has no hold, so nothing can be held there.
+    if(process.platform==='darwin')return {released:false,reason:'nothing_held'};
+    try{const result=(await this.driver.call('release',{},{timeoutMs:3000})).result;this.driver.holding=null;return result;}
+    catch(error){
+      if(!['op_timeout','host_timeout','input_outcome_unknown'].includes(error?.code))return {released:false,reason:error?.code||'release_failed'};
+      // A worker that cannot answer is replaced; its ledger keys are released
+      // by the recovery helper when it exits.
+      try{await this.driver.abort();}catch{}
+      return {released:false,reason:'worker_unresponsive',worker_replaced:true};
     }
   }
   async stop(){
@@ -1355,7 +1432,7 @@ export class Runtime {
     }
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
-  status(){return {...Runtime.prototype.taskInfo.call(this),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
+  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:{...this.driver.holding,...(this.driver.holding.until?{ms_left:Math.max(0,this.driver.holding.until-Date.now())}:{})}}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
     // A Stop still being confirmed decides first: stop() marks the state
     // stopped before its acknowledgement arrives, and a failure there changes

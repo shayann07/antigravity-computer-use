@@ -3,6 +3,14 @@
 Each image you open costs a model turn, so get the most from each one.
 
 - **Contact sheets.** `key --keys "w:3000,w+a:1500" --frames 4` holds the keys and returns `sheet.path`: one labelled picture of the window at evenly spaced moments while the keys were down (the last just before release). `burst` also returns one sheet. View the sheet, not each frame. Sheets are view-only: never take pixel coordinates from them.
+- **Choosing the frames (Windows).** `--frames` takes up to 16. `--at 500,2000,3500` takes the frames at those moments of the burst instead of evenly spaced (rising, in ms, at most 16; it sets the frame count).
+  `--crop X,Y,W,H` shows only that part of the window in each frame (for example the road), and `--hud X,Y,W,H` adds a small inset of another part (for example the speedometer) in each frame's bottom-right corner. Both take x,y,width,height in the pixels of your last full image of the window, as `--zoom` does.
+  `--read X,Y,W,H` reads the text in that part on every frame (speed, gear, lap time) and returns it in `frame_figures` as `read`, one value per region; give up to 4 regions as groups of four numbers.
+  With `--read` the reply is numbers only, much cheaper than a picture; add `--sheet true` to get the picture too. An empty value means nothing readable was there; `read_unavailable` means Windows OCR was missing or too slow.
+  `--listen true` hears the approved app during a timed burst, and only that app: `audio` gives `rms_db`, `peak_db` and the dominant pitch `hz` every 250 ms (engine pitch rises with revs), and `audio_spectrogram` and `audio_wav` are file paths you can open. `audio_unavailable` says why nothing was heard; `silent: true` means the app made no sound.
+  On macOS these options are refused for now; `--frames` up to 8 works there.
+- **Figures without viewing.** A filmed burst also returns `frame_figures`: for each frame its `at_ms` (when it was really taken), `brightness` (0 to 1) and `changed` (the share of the picture that moved since the previous frame, 0 to 1). A `changed` near 0 while you held the throttle means nothing moved: the game is paused, a menu is open, or the car is stuck.
+  Read these before deciding to open the sheet.
 - **Burst length.** A timed burst holds keys for up to 15 seconds in total (32 segments, each up to 9,999 ms; for a longer hold repeat the key in the next segment, as in `w:9999,w:5001`, and it stays down). Esc, Win, Alt and Ctrl cannot be held. Every key is released at the end, on Stop or Esc, and when the window loses focus. On macOS Shift, Option, Cmd, Fn and Caps Lock cannot be held either.
 - **Smaller pictures.** `--max-width 320` (100 to 1400) shrinks the picture from `snapshot` and the one returned after an action. Smaller pictures are cheaper to view; text may become unreadable.
 - **Zoom.** `snapshot --image --zoom X,Y,W,H` returns a closer picture of that region, given in the pixels of your last full image of the same window. It is view-only: pixel clicks need a full-window observation.
@@ -10,5 +18,24 @@ Each image you open costs a model turn, so get the most from each one.
 - **Text in a game.** Many web games draw their speed, gear or score as page text. Find the group that holds the readout in the tree once (for example a region named "Live driving instruments"), then `snapshot --query "<that name>"` returns all its values without an image. A query for a label alone (such as `km/h`) returns only that label, not the number beside it.
 - **Time limits.** An observation is single-use and expires after `observation_expires_in_ms` (at most 90 s). The control session lasts 10 minutes; `session_ms_left` shows what is left. When it ends you get `session_limit`: run `end`, then `ready`, and observe again. A refusal that sent nothing, such as `obscured`, leaves the observation usable.
 - **Speed.** Actions report `timing_ms` (before, during and after input). A timed burst skips the settle wait before its follow-up observation.
-- **Pausing.** A plain `key --keys esc` reaches the app (for example to open a game's pause menu) and does not stop the skill; only the human's physical Esc stops it. Esc cannot be held inside a timed burst.
+- **Pausing.** A plain `key --keys esc` reaches the app (for example to open a game's pause menu) and does not stop the skill; only the human's physical Esc stops it. Esc cannot be held inside a timed burst. To pause the game while you read a sheet, add `--then esc` to the burst: Esc is tapped once right after the burst ends (only if it ran to its end in the same window).
+  `--first esc` taps it just before the burst starts, to unpause. Both take one key; Win, Alt and Ctrl are refused.
+- **Letting go.** `none:0` as a segment releases every key at that point. An interrupted burst (Stop, Esc or focus lost) lists the keys it let go in `released_keys`.
 - **Plan short loops.** Decide a few seconds of driving at a time, then look once. Use the game's own pause or cruise features when you need to think for longer.
+- Holding between calls (Windows): `hold --keys w --ms 8000` keeps the car driving
+  while you read a sheet. It ends on its deadline, `release`, any other action, Stop,
+  Esc, focus loss or `end`; the next reply carries `hold_released` with the reason
+  (`stopped` also covers a paused or expired session).
+  A timed burst on the same window adopts held keys without lifting them, and
+  `--hold-after-ms 3000` lets a burst end holding its last keys.
+- Looking around (Windows): `look --dx 300 --dy 0 --ms 250` turns a game camera by
+  relative mouse units in smooth 8 ms steps; a hold stays down through it, so you can
+  steer while driving. The reply's `moved` says how far it got if focus was lost.
+- Macros: `run --save lap-start --steps ...` keeps a plan that validated, by name;
+  `run --macro lap-start` replays it on the window and frame you give, with every
+  step checked and approved again. Names are lowercase letters, digits and dashes.
+- Reflexes (Windows): `reflex --rules "region 600,500,200,60 mean_x < 0.45 -> tap a 80"
+  --hold w --ms 10000` reacts locally about 15 times a second with no model round trip.
+  Metrics: `mean` brightness, `mean_x` the bright centre left to right, `changed` share.
+  Values run 0 to 1; regions are in your last full image's pixels; separate rules with `;`. The reply gives
+  `achieved_hz`, how each rule fired and why it ended; every key is lifted at the end.
