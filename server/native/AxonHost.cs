@@ -70,13 +70,24 @@ namespace Axon
         [DllImport("user32.dll")] internal static extern bool IsHungAppWindow(IntPtr h);
         // A window whose thread is not pumping messages. Every UI Automation
         // call into it would block until it recovers, so callers skip it.
+        // Windows' own hung flag is only a hint: a packaged game that kept
+        // rendering and taking input was flagged as hung after a few idle
+        // seconds (#202). A flagged window counts as hung only when it also
+        // leaves a plain WM_NULL unanswered for HungConfirmMs.
+        internal const uint HungConfirmMs = 500;
         internal static bool WindowHung(IntPtr h)
         {
             if (h == IntPtr.Zero || !IsWindow(h)) return false;
-            if (IsHungAppWindow(h)) return true;
             IntPtr res;
-            // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window.
-            if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
+            if (!IsHungAppWindow(h))
+            {
+                // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window.
+                if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
+                return IsWindow(h);
+            }
+            // Flagged: a second opinion without SMTO_ABORTIFHUNG waits for the
+            // window's thread to take the message.
+            if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0000, HungConfirmMs, out res) != IntPtr.Zero) return false;
             return IsWindow(h);
         }
         internal delegate bool EnumChildProc(IntPtr h, IntPtr lparam);
@@ -4330,7 +4341,7 @@ namespace Axon
             if (h == IntPtr.Zero || Native.GetAncestor(h, 2) != h) throw new AxonError("invalid_window", "Choose a top-level application window from apps.", null);
             string want = Str(Get(a, "state"));
             if (want != "minimize" && want != "maximize" && want != "restore") throw new AxonError("bad_arguments", "state must be minimize, maximize or restore.", null);
-            if (Native.IsHungAppWindow(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
+            if (Native.WindowHung(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
             uint style = unchecked((uint)Native.GetWindowLongW(h, -16));
             // Only a window the user could not maximise either is refused:
             // neither a maximise box (WS_MAXIMIZEBOX) nor a sizing border (WS_THICKFRAME).
