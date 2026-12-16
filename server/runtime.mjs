@@ -874,7 +874,7 @@ export class Runtime {
       payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
-    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
     // Frame moments go to native as one list; crops are given in the pixels
     // of the last full image of this window, as zoom is, and go as fractions.
     if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
@@ -885,6 +885,7 @@ export class Runtime {
       catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
       delete payload[name];
     }
+    if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
     // Regions to read as text: groups of four numbers, up to four regions.
     if(op==='key'&&payload.read!=null){
       const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
@@ -949,12 +950,14 @@ export class Runtime {
       if(op==='window_state'&&result?.state==='minimized'){this.windowFailures?.delete(Number(w.hwnd));return {result,input_completed:true,verification_required:result.matched!==true,next_action:'restore_before_observing',timing_ms:{before_input:Math.round((tInput??performance.now())-t0)}};}
       // A contact sheet is view-only; it travels beside the result, never as a frame.
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
+      // Burst audio files travel beside the result too; the service saves them.
+      const heard={};for(const k of ['audio_spectrogram','audio_wav'])if(result&&typeof result==='object'&&result[k]){heard[k]=result[k];delete result[k];}
       // A timed key burst already spent its own time on screen; settle only
       // for ordinary actions unless the caller asks.
       const settle=op==='move'||op==='look'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
       const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
       const tEnd=performance.now();
-      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
+      return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),...heard,timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};
     }
     catch(error){return {result,input_completed:true,verification_required:true,observe_before_continuing:true,verification_error:{code:error.code||'observation_failed',message:error.message,...(error.hint?{hint:error.hint}:{})}};}
   }

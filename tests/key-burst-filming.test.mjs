@@ -45,7 +45,7 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{frames:9}]){
+  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{frames:9}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
@@ -88,4 +88,26 @@ test('read regions go to native as fractions, four numbers each, up to four regi
  }
  const none=await withKey(stub());
  await assert.rejects(key(none.r,{keys:'w:1500',frames:2,read:[0,0,100,100]}),e=>e.code==='no_image'&&/read/.test(e.message));
+});
+
+test('listen needs a timed burst, and its files travel beside the result, saved as paths',async()=>{
+ const chord=await withKey(stub());
+ await assert.rejects(key(chord.r,{keys:'enter',listen:true}),e=>e.code==='bad_arguments'&&/timed burst/.test(e.message));
+ assert(!chord.events.includes('key'));
+ if(process.platform==='darwin')return;
+ const s=await withKey(stub());const call=s.r.driver.call;
+ s.r.driver.call=async(op,payload)=>op==='key'?{result:{held_ms:900,audio:{window_ms:250,windows:[{at_ms:0,rms_db:-20,peak_db:-14,hz:440}]},audio_spectrogram:{data:Buffer.from('jpg').toString('base64'),mime:'image/jpeg',width:10,height:256},audio_wav:{data:Buffer.from('RIFF').toString('base64'),mime:'audio/wav'}}}:call(op,payload);
+ const out=await key(s.r,{keys:'w:900',listen:true});
+ assert.equal(out.result.audio.windows[0].hz,440);
+ assert.equal(out.result.audio_spectrogram,undefined);assert.equal(out.result.audio_wav,undefined);
+ assert.equal(out.audio_spectrogram.width,10);assert(out.audio_wav.data);
+ const {compact}=await import('../server/desktop-service.mjs');const fs=await import('node:fs');const path=await import('node:path');const {testDirectory}=await import('./paths.mjs');
+ const dir=testDirectory('audio-compact');fs.rmSync(dir,{recursive:true,force:true});fs.mkdirSync(dir,{recursive:true});
+ const saved=compact(out,dir);
+ assert.equal(fs.readFileSync(saved.audio_wav.path,'utf8'),'RIFF');assert.match(saved.audio_wav.path,/-audio\.wav$/);
+ assert.equal(fs.readFileSync(saved.audio_spectrogram.path,'utf8'),'jpg');assert.equal(saved.audio_spectrogram.view_only,true);
+ assert(!JSON.stringify(saved).includes(Buffer.from('RIFF').toString('base64')),'no audio bytes in the reply');
+ const {content}=await import('../server/desktop-tools.mjs');
+ const blocks=content(out);assert.equal(blocks.length,1,'audio is never an inline image');
+ assert(!blocks[0].text.includes(out.audio_wav.data));
 });

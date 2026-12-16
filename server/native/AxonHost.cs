@@ -4038,6 +4038,15 @@ namespace Axon
             bool wantSheet = Bool(Get(a, "sheet"), readF == null);
             BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF, readF) : null;
             List<SheetFrame> shots = null; bool finished = false;
+            // Optional hearing: the approved window's own process tree only.
+            AudioListener listener = null; float[] heard = null;
+            if (Bool(Get(a, "listen"), false))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "listen needs the approved window. No input was sent.", null);
+                uint audioPid; Native.GetWindowThreadProcessId(window, out audioPid);
+                listener = new AudioListener(audioPid, clock);
+                listener.Start(500);
+            }
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
             long scheduled = 0;
@@ -4139,6 +4148,7 @@ namespace Axon
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
                 if (recorder != null) shots = recorder.Stop();
+                if (listener != null) heard = listener.Stop();
                 if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
             }
             // A Stop between key events leaves a known partial burst once every
@@ -4175,6 +4185,7 @@ namespace Axon
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
             }
+            if (listener != null) AudioReport(res, listener, heard);
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
@@ -4206,6 +4217,39 @@ namespace Axon
                 ev["event"] = "hold_released";
                 WriteLine(ev);
             });
+
+        // Audio figures every 250 ms, plus a spectrogram and a WAV, both
+        // saved by the service like a sheet and returned as paths.
+        static void AudioReport(Dictionary<string, object> res, AudioListener listener, float[] heard)
+        {
+            if (listener.Error != null || heard == null) { res["audio_unavailable"] = "No audio was captured: " + (listener.Error ?? "capture did not start") + "."; return; }
+            Dictionary<string, object> audio = new Dictionary<string, object>();
+            audio["window_ms"] = 250;
+            audio["seconds"] = Math.Round(heard.Length / (double)AudioListener.Rate, 2);
+            audio["windows"] = AudioFigures.Windows(heard, AudioListener.Rate, 250, Math.Max(0, listener.StartedMs));
+            double sum = 0, peak = 0;
+            foreach (float v in heard) { sum += v * v; if (Math.Abs(v) > peak) peak = Math.Abs(v); }
+            audio["rms_db"] = heard.Length == 0 ? AudioFigures.FloorDb : AudioFigures.Db(Math.Sqrt(sum / heard.Length));
+            audio["peak_db"] = AudioFigures.Db(peak);
+            audio["silent"] = peak < 0.0005;
+            res["audio"] = audio;
+            if (heard.Length < AudioListener.Rate / 10) return;
+            try
+            {
+                using (Bitmap spectrum = AudioFigures.Spectrogram(heard, AudioListener.Rate))
+                {
+                    Dictionary<string, object> picture = new Dictionary<string, object>();
+                    picture["data"] = Convert.ToBase64String(FrameSheet.Jpeg(spectrum, 80));
+                    picture["mime"] = "image/jpeg"; picture["width"] = spectrum.Width; picture["height"] = spectrum.Height;
+                    res["audio_spectrogram"] = picture;
+                }
+                Dictionary<string, object> wav = new Dictionary<string, object>();
+                wav["data"] = Convert.ToBase64String(AudioFigures.Wav(heard, AudioListener.Rate));
+                wav["mime"] = "audio/wav";
+                res["audio_wav"] = wav;
+            }
+            catch (Exception e) { res["audio_files_error"] = e.Message; }
+        }
 
         static Dictionary<string, object> HoldReport(HoldState h)
         {
