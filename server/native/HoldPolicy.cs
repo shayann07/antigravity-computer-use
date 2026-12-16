@@ -63,3 +63,73 @@ namespace Axon {
         }
     }
 }
+
+namespace Axon {
+    // The running hold: one at a time, ended exactly once, with its keys
+    // lifted and the end reported. Key-up, the fence, the foreground, the clock
+    // and the report are passed in, so tests drive every path without input.
+    internal sealed class HoldRunner {
+        readonly object gate = new object();
+        readonly Func<long> now;
+        readonly Action<ushort> keyUp;
+        readonly Func<string> fence;              // null, "control_stopped" or another code
+        readonly Func<IntPtr, bool> sameWindow;
+        readonly Action<HoldState> reported;
+        HoldState current, last;
+        internal HoldRunner(Func<long> now, Action<ushort> keyUp, Func<string> fence, Func<IntPtr, bool> sameWindow, Action<HoldState> reported) {
+            this.now = now; this.keyUp = keyUp; this.fence = fence; this.sameWindow = sameWindow; this.reported = reported;
+        }
+        internal object Gate { get { return gate; } }
+        internal HoldState Current { get { lock (gate) return current; } }
+        internal HoldState Last { get { lock (gate) return last; } }
+        internal long Now { get { return now(); } }
+
+        internal HoldState Begin(HashSet<ushort> keys, IntPtr window, long ms) {
+            lock (gate) {
+                HoldState h = new HoldState(keys, window, now(), now() + ms);
+                current = h;
+                return h;
+            }
+        }
+        // Ends the current hold once: lifts its keys unless told they are
+        // already owned elsewhere, and reports it.
+        internal void End(string why, bool liftKeys) {
+            lock (gate) {
+                HoldState h = current;
+                if (h == null || h.Released != null) return;
+                if (liftKeys) foreach (ushort vk in h.Keys) { try { keyUp(vk); } catch { } }
+                h.Released = why; h.ReleasedMs = now();
+                last = h; current = null;
+                if (why != "adopted" && why != "replaced") { try { reported(h); } catch { } }
+            }
+        }
+        // A burst on the window takes the held keys without lifting them; a
+        // hold on another window is let go.
+        internal HashSet<ushort> Adopt(IntPtr window) {
+            lock (gate) {
+                HashSet<ushort> kept = HoldPolicy.Adopt(current, window);
+                if (current != null) End(kept.Count > 0 ? "adopted" : "next_action", kept.Count == 0);
+                return kept;
+            }
+        }
+        // One tick. The full fence runs when checkFence is set. False once
+        // the hold has ended.
+        internal bool Tick(HoldState h, bool checkFence) {
+            lock (gate) {
+                if (current != h) return false;
+                bool stopped = false;
+                if (checkFence) {
+                    string code;
+                    try { code = fence(); } catch { code = "unavailable"; }
+                    if (code == "control_stopped") stopped = true;
+                    else if (code != null) { End("fence_" + code, true); return false; }
+                }
+                bool same;
+                try { same = sameWindow(h.Window); } catch { same = false; }
+                string why = HoldPolicy.Check(h, now(), stopped, same);
+                if (why != null) { End(why, true); return false; }
+                return true;
+            }
+        }
+    }
+}

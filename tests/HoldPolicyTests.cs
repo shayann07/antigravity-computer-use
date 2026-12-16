@@ -11,6 +11,34 @@ internal static class HoldPolicyTests {
         try { a(); } catch (Axon.AxonError e) { if (e.Code == code) return; throw new Exception(what + ": wrong code " + e.Code); }
         throw new Exception("accepted " + what);
     }
+    // The runner with a fake clock, fence and foreground: every way a hold
+    // ends lifts its keys once and reports once; adoption lifts nothing.
+    static void Runner() {
+        long clock = 0; string fence = null; bool front = true;
+        var ups = new List<ushort>(); var reports = new List<string>();
+        Func<Axon.HoldRunner> make = () => new Axon.HoldRunner(() => clock, vk => ups.Add(vk), () => fence, w => front, h => reports.Add(h.Released));
+        var keys = new HashSet<ushort> { 0x57, 0x41 }; var win = new IntPtr(7);
+        Action<string, Action<Axon.HoldRunner, Axon.HoldState>, string> path = (name, act, want) => {
+            clock = 0; fence = null; front = true; ups.Clear(); reports.Clear();
+            var r = make(); var h = r.Begin(new HashSet<ushort>(keys), win, 1000);
+            act(r, h);
+            if (r.Current != null) throw new Exception(name + ": still held");
+            if (want == "adopted") { if (ups.Count != 0 || reports.Count != 0) throw new Exception("adoption lifted or reported"); }
+            else if (ups.Count != 2 || reports.Count != 1 || reports[0] != want) throw new Exception(name + ": ups " + ups.Count + " reports " + string.Join(",", reports));
+            if (r.Last.Released != want) throw new Exception(name + ": reason " + r.Last.Released);
+            r.End("again", true); if (ups.Count != (want == "adopted" ? 0 : 2)) throw new Exception(name + ": ended twice");
+        };
+        path("deadline", (r, h) => { if (!r.Tick(h, false)) throw new Exception("ended early"); clock = 1000; if (r.Tick(h, false)) throw new Exception("past deadline"); }, "deadline");
+        path("stop", (r, h) => { fence = "control_stopped"; if (!r.Tick(h, false)) throw new Exception("fence read off its tick"); r.Tick(h, true); }, "stopped");
+        path("desktop", (r, h) => { fence = "desktop_context_unavailable"; r.Tick(h, true); }, "fence_desktop_context_unavailable");
+        path("focus", (r, h) => { front = false; if (!r.Tick(h, false)) throw new Exception("one miss ended it"); r.Tick(h, false); }, "focus_lost");
+        path("release", (r, h) => r.End("release", true), "release");
+        path("next", (r, h) => { if (r.Adopt(new IntPtr(8)).Count != 0) throw new Exception("other window adopted"); }, "next_action");
+        path("adopt", (r, h) => { if (r.Adopt(win).Count != 2) throw new Exception("same window not adopted"); }, "adopted");
+        clock = 0; fence = null; front = true;
+        var rr = make(); var old = rr.Begin(new HashSet<ushort>(keys), win, 1000);
+        rr.Adopt(win); if (rr.Tick(old, true)) throw new Exception("an adopted hold kept ticking");
+    }
     static Axon.HoldState Fresh(long until) { return new Axon.HoldState(new HashSet<ushort> { 0x57 }, new IntPtr(7), 0, until); }
     static int Main() { try {
         var keys = Axon.HoldPolicy.ParseKeys("w+a", Vk);
@@ -43,6 +71,7 @@ internal static class HoldPolicyTests {
         if (Axon.HoldPolicy.Adopt(null, new IntPtr(7)).Count != 0) throw new Exception("no hold adopts");
         held.Released = "deadline";
         if (Axon.HoldPolicy.Adopt(held, new IntPtr(7)).Count != 0) throw new Exception("ended hold adopts");
-        Console.WriteLine("PASS hold keys, duration, release reasons and adoption"); return 0;
+        Runner();
+        Console.WriteLine("PASS hold keys, duration, release reasons, adoption and the runner"); return 0;
     } catch (Exception e) { Console.Error.WriteLine(e); return 1; } }
 }

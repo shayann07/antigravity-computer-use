@@ -4046,15 +4046,7 @@ namespace Axon
             try
             {
                 // Adopted inside the try, so its finally owns the keys from here.
-                lock (_holdLock)
-                {
-                    down = HoldPolicy.Adopt(_hold, window);
-                    if (_hold != null)
-                    {
-                        if (down.Count > 0) { _hold.Released = "adopted"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null; }
-                        else EndHoldLocked("next_action", true);
-                    }
-                }
+                down = _holds.Adopt(window);
                 if (down.Count > 0) res["adopted_keys"] = keyNames(down);
                 for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
@@ -4113,11 +4105,10 @@ namespace Axon
                 keepHeld = holdAfterMs > 0 && finished && !focusLost && down.Count > 0;
                 if (keepHeld)
                 {
-                    lock (_holdLock)
+                    lock (_holds.Gate)
                     {
                         foreach (KeyValuePair<ushort, string> n in names) _holdNames[n.Key] = n.Value;
-                        HoldState h = new HoldState(new HashSet<ushort>(down), window, _holdClock.ElapsedMilliseconds, _holdClock.ElapsedMilliseconds + holdAfterMs);
-                        _hold = h;
+                        HoldState h = _holds.Begin(new HashSet<ushort>(down), window, holdAfterMs);
                         StartHoldThread(h);
                         res["holding"] = HoldReport(h);
                     }
@@ -4179,74 +4170,45 @@ namespace Axon
         // them go on its deadline, on Stop or the human's Esc, when the window
         // loses the keyboard, on release, on any other action, and on shutdown.
         // A timed burst on the same window adopts the keys without lifting them.
-        static readonly object _holdLock = new object();
-        static HoldState _hold, _lastHold;
         static readonly System.Diagnostics.Stopwatch _holdClock = System.Diagnostics.Stopwatch.StartNew();
         static Dictionary<ushort, string> _holdNames = new Dictionary<ushort, string>();
-
-        static List<object> HoldKeyNames(HoldState h)
-        {
-            List<object> list = new List<object>();
-            foreach (ushort vk in h.Keys) list.Add(_holdNames.ContainsKey(vk) ? _holdNames[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
-            return list;
-        }
-
-        static Dictionary<string, object> HoldReport(HoldState h)
-        {
-            Dictionary<string, object> r = new Dictionary<string, object>();
-            r["keys"] = HoldKeyNames(h);
-            r["hwnd"] = Hwnd(h.Window);
-            if (h.Released == null) { r["held_ms"] = _holdClock.ElapsedMilliseconds - h.StartedMs; r["ms_left"] = Math.Max(0, h.UntilMs - _holdClock.ElapsedMilliseconds); }
-            else { r["released"] = h.Released; r["held_ms"] = h.ReleasedMs - h.StartedMs; }
-            return r;
-        }
-
-        // Lets the held keys go. Caller holds _holdLock. Releasing skips the
-        // fence by design, as a burst's release does.
-        static void EndHoldLocked(string why, bool liftKeys)
-        {
-            HoldState h = _hold;
-            if (h == null || h.Released != null) return;
-            if (liftKeys) foreach (ushort vk in h.Keys) { try { Native.KeyUp(vk); } catch { } }
-            h.Released = why; h.ReleasedMs = _holdClock.ElapsedMilliseconds;
-            _lastHold = h; _hold = null;
-            try
+        static readonly HoldRunner _holds = new HoldRunner(
+            delegate { return _holdClock.ElapsedMilliseconds; },
+            // Releasing skips the fence by design, as a burst's release does.
+            delegate(ushort vk) { Native.KeyUp(vk); },
+            delegate { try { ControlFence.Check(); return null; } catch (AxonError e) { return e.Code; } },
+            delegate(IntPtr w) { return ControlFence.SameKeyboardWindow(w, Native.GetForegroundWindow()); },
+            delegate(HoldState h)
             {
                 Dictionary<string, object> ev = HoldReport(h);
                 ev["event"] = "hold_released";
                 WriteLine(ev);
-            }
-            catch { }
+            });
+
+        static Dictionary<string, object> HoldReport(HoldState h)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            List<object> keys = new List<object>();
+            foreach (ushort vk in h.Keys) keys.Add(_holdNames.ContainsKey(vk) ? _holdNames[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
+            r["keys"] = keys;
+            r["hwnd"] = Hwnd(h.Window);
+            long now = _holds.Now;
+            if (h.Released == null) { r["held_ms"] = now - h.StartedMs; r["ms_left"] = Math.Max(0, h.UntilMs - now); }
+            else { r["released"] = h.Released; r["held_ms"] = h.ReleasedMs - h.StartedMs; }
+            return r;
         }
 
-        static void EndHold(string why) { lock (_holdLock) EndHoldLocked(why, true); }
+        static void EndHold(string why) { _holds.End(why, true); }
 
+        // Ticks every 15 ms; the full fence (Stop latch, guard state, watchdog,
+        // desktop) every 105 ms.
         static void StartHoldThread(HoldState h)
         {
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
                 int ticks = 0;
-                while (true)
-                {
-                    System.Threading.Thread.Sleep(15);
-                    lock (_holdLock)
-                    {
-                        if (_hold != h) return;
-                        // The full fence (Stop latch, guard state, watchdog,
-                        // desktop) every 105 ms; the foreground every tick.
-                        bool stopped = false;
-                        if (++ticks % 7 == 0)
-                        {
-                            try { ControlFence.Check(); }
-                            catch (AxonError e) { if (e.Code != "control_stopped") { EndHoldLocked("fence_" + e.Code, true); return; } stopped = true; }
-                            catch { EndHoldLocked("fence_unavailable", true); return; }
-                        }
-                        bool same = false;
-                        try { same = ControlFence.SameKeyboardWindow(h.Window, Native.GetForegroundWindow()); } catch { same = false; }
-                        string why = HoldPolicy.Check(h, _holdClock.ElapsedMilliseconds, stopped, same);
-                        if (why != null) { EndHoldLocked(why, true); return; }
-                    }
-                }
+                do System.Threading.Thread.Sleep(15);
+                while (_holds.Tick(h, ++ticks % 7 == 0));
             });
             t.IsBackground = true;
             t.Start();
@@ -4263,18 +4225,19 @@ namespace Axon
             GuardSameWindow(a, window);
             Dictionary<string, object> res = new Dictionary<string, object>();
             RequireForeground(window, a, res);
-            lock (_holdLock)
+            lock (_holds.Gate)
             {
-                // A new hold on the same window keeps keys both holds share down.
-                HashSet<ushort> kept = HoldPolicy.Adopt(_hold, window);
-                if (_hold != null)
+                // Keys both holds share on the same window stay down.
+                HashSet<ushort> kept = HoldPolicy.Adopt(_holds.Current, window);
+                kept.IntersectWith(keys);
+                HoldState old = _holds.Current;
+                if (old != null)
                 {
-                    foreach (ushort vk in _hold.Keys) if (!keys.Contains(vk) || !kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
-                    _hold.Released = "replaced"; _hold.ReleasedMs = _holdClock.ElapsedMilliseconds; _lastHold = _hold; _hold = null;
+                    foreach (ushort vk in old.Keys) if (!kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
+                    _holds.End("replaced", false);
                 }
                 foreach (string part in spec.Split('+')) { string k = part.Trim(); if (k.Length > 0) _holdNames[VkOf(k)] = k.ToLowerInvariant(); }
-                HoldState h = new HoldState(keys, window, _holdClock.ElapsedMilliseconds, _holdClock.ElapsedMilliseconds + ms);
-                HashSet<ushort> pressed = new HashSet<ushort>();
+                HashSet<ushort> pressed = new HashSet<ushort>(kept);
                 try
                 {
                     foreach (ushort vk in keys) if (!kept.Contains(vk)) { Native.KeyDown(vk); pressed.Add(vk); }
@@ -4282,10 +4245,10 @@ namespace Axon
                 catch
                 {
                     // A Stop or a refused send: nothing stays held.
-                    foreach (ushort vk in keys) if (pressed.Contains(vk) || kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
+                    foreach (ushort vk in pressed) { try { Native.KeyUp(vk); } catch { } }
                     throw;
                 }
-                _hold = h;
+                HoldState h = _holds.Begin(keys, window, ms);
                 StartHoldThread(h);
                 res["holding"] = HoldReport(h);
             }
@@ -4296,23 +4259,12 @@ namespace Axon
         static object OpRelease(Dictionary<string, object> a)
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
-            lock (_holdLock)
+            lock (_holds.Gate)
             {
-                if (_hold != null) { EndHoldLocked("release", true); res["released"] = HoldReport(_lastHold); }
-                else { res["released"] = false; if (_lastHold != null) res["last_hold"] = HoldReport(_lastHold); }
+                if (_holds.Current != null) { _holds.End("release", true); res["released"] = HoldReport(_holds.Last); }
+                else { res["released"] = false; if (_holds.Last != null) res["last_hold"] = HoldReport(_holds.Last); }
             }
             return res;
-        }
-
-        // The current or last hold, for status.
-        static object HoldStatus()
-        {
-            lock (_holdLock)
-            {
-                if (_hold != null) return HoldReport(_hold);
-                if (_lastHold != null) return HoldReport(_lastHold);
-                return null;
-            }
         }
 
         // A single key for first/then: any key a burst may hold, and Esc.

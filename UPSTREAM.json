@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "cf8a898b31dfb6a19eb2bbfe1764f849a5e016eec398507973976094ee080659",
+      "local_sha256": "28f8b58f87c6156ef3bc7a59f189c06a0b6629f2ad00b86c9e16536f4da66d75",
       "modified": true
     },
     {
