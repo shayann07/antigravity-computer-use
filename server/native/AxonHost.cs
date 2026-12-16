@@ -3956,11 +3956,37 @@ namespace Axon
         static object OpKeyBurst(Dictionary<string, object> a, string spec)
         {
             List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
+            // The caller's own key names, so an interrupted burst can say which keys it let go.
+            Dictionary<ushort, string> names = new Dictionary<ushort, string>();
+            foreach (string seg in spec.Replace(" ", "").Split(','))
+                foreach (string part in seg.Substring(0, seg.LastIndexOf(':')).Split('+'))
+                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
+            Func<HashSet<ushort>, List<object>> keyNames = delegate(HashSet<ushort> keys)
+            {
+                List<object> list = new List<object>();
+                foreach (ushort vk in keys) list.Add(names.ContainsKey(vk) ? names[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
+                return list;
+            };
+            List<object> heldAtInterrupt = null;
+            // One key tapped before the burst and one after it, such as a game's
+            // pause key: Esc cannot be held inside a burst, but it can be tapped
+            // here. Synthetic keys never count as the human's Esc.
+            ushort firstVk = BurstTapKey(Str(Get(a, "first")), "first"), thenVk = BurstTapKey(Str(Get(a, "then")), "then");
             Dictionary<string, object> res = new Dictionary<string, object>();
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
             RequireForeground(window, a, res);
 
+            // The opening tap comes before the burst's clock starts, so segment
+            // and frame timing are unchanged.
+            if (firstVk != 0)
+            {
+                ControlFence.CheckKeyboard();
+                try { Native.KeyDown(firstVk); System.Threading.Thread.Sleep(60); }
+                finally { Native.KeyUp(firstVk); }
+                System.Threading.Thread.Sleep(40);
+                res["first_sent"] = Str(Get(a, "first")).ToLowerInvariant();
+            }
             HashSet<ushort> down = new HashSet<ushort>();
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -4045,6 +4071,7 @@ namespace Axon
             }
             finally
             {
+                if (!finished || focusLost) heldAtInterrupt = keyNames(down);
                 // Releasing skips the fence by design: a Stop must never leave a key down.
                 foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
@@ -4065,7 +4092,20 @@ namespace Axon
                 details["held_ms"] = clock.ElapsedMilliseconds;
                 details["interrupted"] = "stopped";
                 details["keys_released"] = true;
+                details["released_keys"] = heldAtInterrupt ?? new List<object>();
                 throw new AxonError(stopped.Code, stopped.Message, stopped.Hint) { Details = details };
+            }
+            // The closing tap goes only after a burst that ran to its end, every
+            // key released, and still in the same window.
+            if (thenVk != 0 && finished && !focusLost && released)
+            {
+                ControlFence.CheckKeyboard();
+                if (window == IntPtr.Zero || ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()))
+                {
+                    Native.KeyDown(thenVk); System.Threading.Thread.Sleep(60); Native.KeyUp(thenVk);
+                    res["then_sent"] = Str(Get(a, "then")).ToLowerInvariant();
+                }
+                else res["then_sent"] = false;
             }
             if (shots != null)
             {
@@ -4089,8 +4129,20 @@ namespace Axon
             res["held_ms"] = clock.ElapsedMilliseconds;
             // Keys were sent before focus left, so this is a partial result, not a
             // refusal: the agent observes and decides, it never replays the burst.
-            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; }
+            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; res["released_keys"] = heldAtInterrupt ?? new List<object>(); }
             return res;
+        }
+
+        // A single key for first/then: any key a burst may hold, and Esc.
+        static ushort BurstTapKey(string key, string name)
+        {
+            if (string.IsNullOrEmpty(key)) return 0;
+            string k = key.Trim();
+            if (k.IndexOf('+') >= 0 || k.IndexOf(',') >= 0 || k.IndexOf(':') >= 0)
+                throw new AxonError("bad_keys", name + " takes one key, such as esc or p. No input was sent.", "Fix the burst and send it again; nothing was pressed.");
+            ushort vk = VkOf(k);
+            if (vk != 0x1B) KeyBurstPolicy.Parse(k + ":1", VkOf);
+            return vk;
         }
 
         static object OpKey(Dictionary<string, object> a)

@@ -1265,7 +1265,7 @@ export class Runtime {
         // Packaged Windows launchers often exit after handing off. Waiting the
         // entire discovery budget cannot produce a window of an exited PID.
         let alive=true;try{process.kill(result.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-        if(!alive)return {...result,input_completed:true,observe_pending:true,launcher_exited:true,observation_hint:'The starter process exited, possibly after handing off. Discover apps and observe the intended window; do not relaunch.'};
+        if(!alive)return {...result,input_completed:true,observe_pending:true,launcher_exited:true,observation_hint:'The starter process exited, possibly after handing off. Discover apps, focus the intended window so it comes to the front (a game started this way often opens behind), then observe it; do not relaunch.'};
         await new Promise(resolve=>setTimeout(resolve,200));
       }while(performance.now()<until);
       this.check();

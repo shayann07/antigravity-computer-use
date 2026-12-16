@@ -71,6 +71,11 @@ class FrameOptionsTests {
             var sheet = (Dictionary<string, object>)Call("FrameSheet", "Compose", list, 70);
             if ((int)sheet["cells"] != 16 || (int)sheet["columns"] != 4) throw new Exception("16-cell sheet: " + sheet["cells"] + " cells, " + sheet["columns"] + " columns");
             if ((int)host.GetType("Axon.FrameSheet", true).GetField("MaxFrames", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) != 16) throw new Exception("MaxFrames");
+            // first/then take one key: Esc and ordinary keys, never a chord, a burst or a modifier.
+            if ((ushort)Call("Program", "BurstTapKey", "esc", "then") != 0x1B || (ushort)Call("Program", "BurstTapKey", "p", "first") != 0x50) throw new Exception("tap key");
+            if ((ushort)Call("Program", "BurstTapKey", "", "then") != 0) throw new Exception("empty tap key");
+            foreach (string bad in new[] { "ctrl", "alt", "win", "w+a", "w:100", "esc,p" })
+                Refuses(() => Call("Program", "BurstTapKey", bad, "then"), "tap key " + bad);
             Console.WriteLine("frame options checks passed; no input APIs used");
             return 0;
         } catch (Exception e) { Console.WriteLine("FAIL: " + e); return 1; }
