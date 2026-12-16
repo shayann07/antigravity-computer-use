@@ -72,6 +72,10 @@ namespace Axon
             // fools it), so the likelier side goes first and the other next.
             bool? guess = TextIsBright(region);
             if (guess == null) return first;
+            // The fallbacks below read harder and can turn a window's edge or
+            // frame into "1". A region with no glyph-shaped ink on either side
+            // (only lines, or nothing) keeps the plain read.
+            if (!HasGlyph(region, guess.Value) && !HasGlyph(region, !guess.Value)) return first;
             foreach (bool bright in new[] { guess.Value, !guess.Value })
                 using (Bitmap clean = CleanForReading(region, bright))
                 {
@@ -103,6 +107,13 @@ namespace Axon
                             if (Fits(one, needDigit)) return one;
                         }
             return first;
+        }
+
+        static bool HasGlyph(Bitmap region, bool bright)
+        {
+            using (Bitmap clean = CleanForReading(region, bright))
+            using (Bitmap three = Tripled(clean, 48))
+                return three != null;
         }
 
         static bool HasDigit(string s)
