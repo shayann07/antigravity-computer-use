@@ -319,6 +319,17 @@ namespace Axon
             Inject(new INPUT[] { MouseInput(f, 0) });
         }
 
+        // Relative motion: what a game's camera reads. Moves hold nothing, so
+        // the input ledger has nothing to record.
+        internal static void MouseRelative(int dx, int dy)
+        {
+            ControlFence.Check();
+            Presence.NoteSelfInput();
+            INPUT i = MouseInput(0x0001 /* MOUSEEVENTF_MOVE */, 0);
+            i.u.mi.dx = dx; i.u.mi.dy = dy;
+            Inject(new INPUT[] { i });
+        }
+
         internal static void MouseWheel(int delta, bool horizontal)
         {
             ControlFence.Check();
@@ -630,7 +641,7 @@ namespace Axon
                     _busy = IsActingOp(op);
                     // Any other action ends a hold first; a timed burst on the
                     // same window adopts the held keys instead (OpKeyBurst).
-                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
+                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && op != "look" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
                     // Which window the user had in front before this action,
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
@@ -691,6 +702,7 @@ namespace Axon
                 case "set_value": return OpSetValue(a);
                 case "key": return OpKey(a);
                 case "hold": return OpHold(a);
+                case "look": return OpLook(a);
                 case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
                 case "focus": return OpFocus(a);
@@ -4255,6 +4267,49 @@ namespace Axon
             return res;
         }
 
+        // Turns a game's camera: dx, dy relative mickeys spread over ms. A hold
+        // stays down through it (steering while driving). Stops when the window
+        // loses the keyboard twice in a row, as a burst does, or on Stop.
+        static object OpLook(Dictionary<string, object> a)
+        {
+            List<int[]> steps = LookPolicy.Steps(Int(Get(a, "dx"), 0), Int(Get(a, "dy"), 0), Int(Get(a, "ms"), 0));
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "look needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int sentX = 0, sentY = 0, done = 0, misses = 0;
+            bool fineTimer = Native.timeBeginPeriod(1) == 0;
+            try
+            {
+                foreach (int[] step in steps)
+                {
+                    if (!ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow())) { if (++misses >= 2) { res["focus_lost"] = true; break; } }
+                    else misses = 0;
+                    Native.MouseRelative(step[0], step[1]);
+                    sentX += step[0]; sentY += step[1]; done++;
+                    long due = (long)done * LookPolicy.StepMs - clock.ElapsedMilliseconds;
+                    if (done < steps.Count && due > 0) System.Threading.Thread.Sleep((int)due);
+                }
+            }
+            catch (AxonError e)
+            {
+                if (e.Details == null) e.Details = new Dictionary<string, object>();
+                e.Details["moved"] = new object[] { sentX, sentY };
+                e.Details["steps_sent"] = done;
+                throw;
+            }
+            finally { if (fineTimer) Native.timeEndPeriod(1); }
+            res["moved"] = new object[] { sentX, sentY };
+            res["steps"] = steps.Count;
+            res["steps_sent"] = done;
+            res["ms"] = clock.ElapsedMilliseconds;
+            HoldState h = _holds.Current;
+            if (h != null) res["holding"] = HoldReport(h);
+            return res;
+        }
+
         // Lets held keys go now. Works after a Stop: releasing is never refused.
         static object OpRelease(Dictionary<string, object> a)
         {
@@ -5713,7 +5768,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

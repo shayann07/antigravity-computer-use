@@ -20,7 +20,7 @@ import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,cle
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 
-const input=new Set(['move','click','type','set_value','key','hold','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
+const input=new Set(['move','click','type','set_value','key','hold','look','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
 // Post-launch observation settles on the app's main window (#72).
 const LAUNCH_SETTLE_MS=1200,LAUNCH_SETTLE_LIMIT_MS=5000,SMALL_WINDOW=[480,320];
@@ -868,7 +868,7 @@ export class Runtime {
       if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired while positioning local controls. No app input was sent.');
       // Chosen frame moments, crops, HUD insets and more than 8 frames are
       // Windows-only for now; macOS would ignore them, so they are refused.
-      if((op==='hold'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported','hold and hold_after_ms are not available on macOS yet. No input was sent.');
+      if((op==='hold'||op==='look'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
       // A hold never outlasts the session: native clamps it to what is left.
       // Not part of the approval fingerprint (leading __).
       if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
@@ -922,7 +922,7 @@ export class Runtime {
       let sheet;if(result&&typeof result==='object'&&result.sheet){sheet=result.sheet;delete result.sheet;}
       // A timed key burst already spent its own time on screen; settle only
       // for ordinary actions unless the caller asks.
-      const settle=op==='move'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
+      const settle=op==='move'||op==='look'||(op==='key'&&TIMED_BURST.test(String(args.keys)))?0:180;
       const view=w?await observeAfterInput(this,{hwnd:w.hwnd,settle_ms:settle,...args.observe}):{};
       const tEnd=performance.now();
       return {result,input_completed:true,verification_required:true,...view,...(sheet?{sheet}:{}),timing_ms:{before_input:Math.round((tInput??tEnd)-t0),input:Math.round((tInputEnd??tEnd)-(tInput??tEnd)),after_input:Math.round(tEnd-(tInputEnd??tEnd))}};

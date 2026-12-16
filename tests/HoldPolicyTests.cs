@@ -72,6 +72,14 @@ internal static class HoldPolicyTests {
         held.Released = "deadline";
         if (Axon.HoldPolicy.Adopt(held, new IntPtr(7)).Count != 0) throw new Exception("ended hold adopts");
         Runner();
+        foreach (var c in new[] { new[] { 7, -3, 100 }, new[] { 1000, 0, 2000 }, new[] { -5, 5, 0 }, new[] { 3, 1, 37 } }) {
+            var st = Axon.LookPolicy.Steps(c[0], c[1], c[2]); int x = 0, y = 0; foreach (var p in st) { x += p[0]; y += p[1]; }
+            if (x != c[0] || y != c[1]) throw new Exception("look steps do not add up for " + c[0] + "," + c[1]);
+            if (st.Count != Math.Max(1, c[2] / Axon.LookPolicy.StepMs)) throw new Exception("look step count " + st.Count);
+        }
+        Refuses(() => Axon.LookPolicy.Steps(0, 0, 100), "bad_arguments", "look by nothing");
+        Refuses(() => Axon.LookPolicy.Steps(10001, 0, 100), "bad_arguments", "look too far");
+        Refuses(() => Axon.LookPolicy.Steps(5, 0, 2001), "bad_arguments", "look too slow");
         Console.WriteLine("PASS hold keys, duration, release reasons, adoption and the runner"); return 0;
     } catch (Exception e) { Console.Error.WriteLine(e); return 1; } }
 }

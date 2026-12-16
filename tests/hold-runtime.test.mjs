@@ -18,6 +18,7 @@ function stub(){
    if(op==='authorize')return {result:{sensitive:false}};
    if(op==='hold')return {result:{holding:{keys:['w'],hwnd:7,held_ms:0,ms_left:5000}}};
    if(op==='release')return {result:{released:{keys:['w'],released:'release',held_ms:900}}};
+   if(op==='look')return {result:{moved:[40,0],steps:12,steps_sent:12,holding:{keys:['w'],hwnd:7,held_ms:300,ms_left:4700}}};
    if(op==='key')return {result:{held_ms:100,adopted_keys:['w']}};
    throw Error('unexpected op '+op);
   }}});
@@ -77,4 +78,12 @@ test('the backstop waits for a call in flight and releases a hold left past its 
  assert(!sent.some(s=>s.op==='release'||s==='abort'),'no release while a burst owns the keys');
  r.callsInFlight=0;t.mock.timers.tick(1000);await new Promise(setImmediate);
  assert(sent.some(s=>s.op==='release'),'released once the call ended');
+});
+
+test('looking around keeps a hold down; a click ends it',{skip:process.platform==='darwin'},async()=>{
+ const {r,sent}=stub();
+ await call(r,'computer_hold',args({keys:'w'}));clearTimeout(r.holdBackstop);
+ const out=await call(r,'computer_look',args({observation_id:'o2',dx:40,dy:0,ms:100}));clearTimeout(r.holdBackstop);
+ assert.deepEqual(out.result.moved,[40,0]);assert.deepEqual(r.driver.holding.keys,['w'],'still held after look');
+ assert.equal(sent.find(s=>s.op==='look').payload.dx,40);
 });
