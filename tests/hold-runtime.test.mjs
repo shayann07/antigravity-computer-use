@@ -67,3 +67,14 @@ test('hold_after_ms needs a timed burst; macOS refuses hold',async()=>{
  await assert.rejects(call(r,'computer_key',args({keys:'w',hold_after_ms:1000})),e=>e.code==='bad_arguments');
  assert(!sent.some(s=>s.op==='key'),'nothing was sent');
 });
+
+test('the backstop waits for a call in flight and releases a hold left past its deadline',{skip:process.platform==='darwin'},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const {r,sent}=stub();
+ r.driver.holding={keys:['w'],ms_left:3000};r.callsInFlight=1;
+ Runtime.prototype.armHoldBackstop.call(r,r.driver.holding);
+ t.mock.timers.tick(5000);await Promise.resolve();
+ assert(!sent.some(s=>s.op==='release'||s==='abort'),'no release while a burst owns the keys');
+ r.callsInFlight=0;t.mock.timers.tick(1000);await new Promise(setImmediate);
+ assert(sent.some(s=>s.op==='release'),'released once the call ended');
+});

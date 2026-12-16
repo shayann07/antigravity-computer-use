@@ -630,7 +630,7 @@ namespace Axon
                     _busy = IsActingOp(op);
                     // Any other action ends a hold first; a timed burst on the
                     // same window adopts the held keys instead (OpKeyBurst).
-                    if (_busy && op != "hold" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
+                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
                     // Which window the user had in front before this action,
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);

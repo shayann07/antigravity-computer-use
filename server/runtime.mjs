@@ -1310,7 +1310,9 @@ export class Runtime {
   armHoldBackstop(holding){
     clearTimeout(this.holdBackstop);
     const epoch=this.driver.epoch,ms=Math.max(0,Number(holding?.ms_left)||0)+2000;
-    this.holdBackstop=setTimeout(()=>{if(this.driver.holding&&this.driver.epoch===epoch)Runtime.prototype.release.call(this).catch(()=>{});},ms);
+    // A call in flight (an adopting burst, say) owns the keys: check again later.
+    const fire=()=>{if(!this.driver.holding||this.driver.epoch!==epoch)return;if(this.callsInFlight>0){this.holdBackstop=setTimeout(fire,1000);this.holdBackstop.unref?.();return;}Runtime.prototype.release.call(this).catch(()=>{});};
+    this.holdBackstop=setTimeout(fire,ms);
     this.holdBackstop.unref?.();
   }
   async release(){
@@ -1395,7 +1397,7 @@ export class Runtime {
     }
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
-  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:this.driver.holding}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
+  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:{...this.driver.holding,...(this.driver.holding.until?{ms_left:Math.max(0,this.driver.holding.until-Date.now())}:{})}}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
     // A Stop still being confirmed decides first: stop() marks the state
     // stopped before its acknowledgement arrives, and a failure there changes

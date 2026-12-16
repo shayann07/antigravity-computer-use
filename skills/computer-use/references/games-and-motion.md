@@ -21,6 +21,7 @@ Each image you open costs a model turn, so get the most from each one.
 - **Plan short loops.** Decide a few seconds of driving at a time, then look once. Use the game's own pause or cruise features when you need to think for longer.
 - Holding between calls (Windows): `hold --keys w --ms 8000` keeps the car driving
   while you read a sheet. It ends on its deadline, `release`, any other action, Stop,
-  Esc, focus loss or `end`; the next reply carries `hold_released` with the reason.
+  Esc, focus loss or `end`; the next reply carries `hold_released` with the reason
+  (`stopped` also covers a paused or expired session).
   A timed burst on the same window adopts held keys without lifting them, and
   `--hold-after-ms 3000` lets a burst end holding its last keys.

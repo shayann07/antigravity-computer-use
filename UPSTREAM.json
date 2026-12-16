@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "28f8b58f87c6156ef3bc7a59f189c06a0b6629f2ad00b86c9e16536f4da66d75",
+      "local_sha256": "395312f9b4bcf41211b4f794e8aff87fd0d4092e3ef1ba19a58069375bb1d5db",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "abff6062c8b6b1c26e78188f63a62b0838ba1881000a3a8e81b908a230cb0bbf"
+      "sha256": "fe5156d06f09528aeb07163bc2cad06052c97edc9e1c05c53af82a90ded87213"
     },
     {
       "path": "server/mcp.mjs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "ef958b586a1f5e41ea118c22288bb060c4b262bb20c1d5355ebab54b22c2c7fc"
+      "sha256": "e636207481cf018d07847016ba8f8f71ee2a5a28dd2e1f1016e917090e24e4b0"
     },
     {
       "path": "scripts/desktop.mjs",
