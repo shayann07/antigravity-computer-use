@@ -216,6 +216,17 @@ func macIsPassThroughOverlay(ownerName: String, ownerPath: String?, layer: Int32
     guard ownerName == "MenuBarAgent", let ownerPath, ownerPath.hasPrefix("/System/"), layer > 0 else { return false }
     return displays.contains { !$0.isEmpty && bounds.contains($0) }
 }
+// The Dock and the Window Server are looked through by the occlusion check.
+// The Dock is known only by its macOS executable: its window owner name is
+// localized (#200: "程序坞" on Simplified Chinese macOS), and another app
+// could take the name. The Window Server is known by its executable or, as
+// before, by its owner name.
+let macDockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+func macIsLookThroughSystem(ownerName: String, ownerPath: String?) -> Bool {
+    if ownerPath == macDockPath { return true }
+    if let ownerPath, ownerPath.hasPrefix("/System/"), ownerPath.hasSuffix("/WindowServer") { return true }
+    return ownerName == "Window Server"
+}
 func macIsOwnChrome(ownerPath: String?, selfPath: String?) -> Bool {
     guard let ownerPath, let selfPath, selfPath.hasSuffix("/Contents/MacOS/AxonHost") else { return false }
     return ownerPath == selfPath
@@ -243,7 +254,7 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
     let guardian = guardianRecord.count == 2 ? Int32(guardianRecord[0]) : nil
     let guardianAlive = guardian != nil && (try? macProcessStart(guardian!)) == String(guardianRecord.last ?? "")
     let ownExecutable = macExecutablePath(getpid())
-    var chrome: [Int32: Bool] = [:]
+    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:]
     let displays = macDisplayRects()
     return windows.map { candidate in
         let owner = (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
@@ -258,9 +269,12 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
         let bounds = (candidate[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
         let ownerName = candidate[kCGWindowOwnerName as String] as? String ?? "", layer = (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0
         let passThrough = !own && ownerName == "MenuBarAgent" && macIsPassThroughOverlay(ownerName: ownerName, ownerPath: macExecutablePath(owner), layer: layer, bounds: bounds, displays: displays)
+        let lookThrough: Bool
+        if let cached = systemLayers[owner] { lookThrough = cached }
+        else { lookThrough = !own && macIsLookThroughSystem(ownerName: ownerName, ownerPath: macExecutablePath(owner)); systemLayers[owner] = lookThrough }
         return MacStackRow(number: (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0, owner: owner,
                            ownerName: ownerName, layer: layer,
-                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough)
+                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough)
     }
 }
 // A stroke's target, resolved once before its first event: the window number
@@ -309,7 +323,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
         // UI when the frontmost window at the point is the same app's and
         // accessibility puts the element under the point inside the target
         // window. Any other window, or any doubt, stays covered.
-        if let front = rows.first(where: { !$0.own && !$0.passThrough && $0.ownerName != "Dock" && $0.ownerName != "Window Server" && $0.alpha > 0 && $0.bounds.contains(point) }),
+        if let front = rows.first(where: { !$0.own && !$0.passThrough && !$0.lookThrough && $0.alpha > 0 && $0.bounds.contains(point) }),
            front.owner == pid, front.layer == 0, macPointInTargetUI(point, window: window, pid: pid) { return }
         throw AxonError("obscured", "Another window covers this point. No click was sent.")
     case .none: throw AxonError("obscured", "The target point has no verifiable owning window.")
@@ -317,7 +331,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
 }
 
 // One on-screen window, front to back, as the occlusion check sees it.
-struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false }
+struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false }
 enum MacTopWindow { case target, covered, none }
 // The frontmost window at the point decides. This runtime's own chrome, the
 // Dock and the Window Server are looked through. The approved window wins
@@ -326,7 +340,7 @@ enum MacTopWindow { case target, covered, none }
 // popover) is looked through.
 func macTopWindowVerdict(_ rows: [MacStackRow], point: CGPoint, expected: CGWindowID, pid: Int32) -> MacTopWindow {
     for row in rows {
-        if row.own || row.passThrough || row.ownerName == "Dock" || row.ownerName == "Window Server" { continue }
+        if row.own || row.passThrough || row.lookThrough { continue }
         guard row.alpha > 0, row.bounds.contains(point) else { continue }
         if row.number == expected { return .target }
         if row.owner == pid && row.layer > 0 { continue }
@@ -1062,6 +1076,16 @@ func macContractTest() throws {
           macTopWindowVerdict([overlay, docWindow], point: at, expected: 5, pid: 7) == .target,
           macTopWindowVerdict([overlay, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
         throw AxonError("contract_test_failed", "The MenuBarAgent overlay rule passes the wrong windows.")
+    }
+    // #200: the Dock is known by its executable, whatever its localized owner name.
+    let dockLayer = MacStackRow(number: 7, owner: 3, ownerName: "程序坞", layer: 20, alpha: 1, bounds: display, own: false, lookThrough: true)
+    guard macIsLookThroughSystem(ownerName: "程序坞", ownerPath: macDockPath),
+          macIsLookThroughSystem(ownerName: "Dock", ownerPath: macDockPath),
+          !macIsLookThroughSystem(ownerName: "Dock", ownerPath: "/Applications/Dock.app/Contents/MacOS/Dock"),
+          !macIsLookThroughSystem(ownerName: "Dock", ownerPath: nil),
+          macTopWindowVerdict([dockLayer, docWindow], point: at, expected: 5, pid: 7) == .target,
+          macTopWindowVerdict([dockLayer, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
+        throw AxonError("contract_test_failed", "The Dock is looked through by its owner name, or another app passes as the Dock.")
     }
     let cardPanel = MacAccessPrompt.makePanel(NSRect(x: 0, y: 0, width: 100, height: 100))
     guard !cardPanel.hidesOnDeactivate, cardPanel.sharingType == .none, cardPanel.level == .modalPanel,
