@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "373a6b8956edd6a3d1dbc8a79a2bea1e6c2ca54c55eb3821ae89280f91db759a"
+      "sha256": "78a4480d1fc964840896c6e60b148437fe32dac86c1ae04269f9356d56e1409c"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "874788af80e8396a4fff8328d5c5a6ad7398f54165bafd5624c69364d64dabf4"
+      "sha256": "3e6001db90e9b4207686f352cf2a63ce12b179fcad8bca7c445ff8e53c31a683"
     },
     {
       "path": "tests/install.test.mjs",

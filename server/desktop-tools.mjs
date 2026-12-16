@@ -1,6 +1,9 @@
 // Adapted stdio dispatch and tool vocabulary from ridelink0/claude-computer-use (MIT).
 import {contract} from './platform.mjs';
 import {safeWaitMetrics} from './recovery.mjs';
+import path from 'node:path';
+import {saveMacro,loadMacro,listMacros} from './macros.mjs';
+import {dataDir} from './build.mjs';
 const str={type:'string'},num={type:'integer'},bool={type:'boolean'};
 const nodeCount={...num,minimum:1,maximum:500};
 const settle={...num,minimum:0,maximum:2000};
@@ -32,7 +35,7 @@ export const TOOLS=[
  tool('computer_launch','Launch an existing GUI application (.exe on Windows, .app on macOS) under the host permission policy. Optional observe returns the first unambiguous visible window of that exact launched PID and executable; never relaunch on observe_pending or verification_error.',{app:str,args:{type:'array',items:str},observe:bool,reason:str},['app','reason']),
  tool('computer_open','Open document/folder with its handler; separate confirmation.',{...target,path:str},['hwnd','observation_id','path','reason']),
  tool('computer_file_dialog','Fill and confirm an ALREADY OPEN native file picker. Use owner hwnd, fresh frame and exact path. entry_method clipboard explicitly uses temporary clipboard-preserving paste for atomic filename entry; keyboard is the compatibility default. Never confirms a mismatched filename.',{...target,path:str,action:{type:'string',enum:['open','save']},entry_method:{type:'string',enum:['keyboard','clipboard']}},['hwnd','observation_id','path','reason']),
- tool('computer_run','Run 1-8 predictable actions or observed waits sequentially. images:"all" returns a screenshot after every step, not only the last. Combined polling budgets are at most30seconds; slow observations can extend actual elapsed time. Stop on first failure or unmet wait; do not replay completed steps.',{hwnd:num,observation_id:str,steps:{type:'array',minItems:1,maxItems:contract.batch_steps,items:{type:'object'}},images:{type:'string',enum:['last','all']},reason:str},['hwnd','observation_id','steps','reason']),
+ tool('computer_run','Run 1-8 predictable actions or observed waits sequentially. images:"all" returns a screenshot after every step, not only the last. Combined polling budgets are at most30seconds; slow observations can extend actual elapsed time. Stop on first failure or unmet wait; do not replay completed steps.',{hwnd:num,observation_id:str,save:{type:'string',maxLength:40,description:'Save these steps under this name after they validate.'},macro:{type:'string',maxLength:40,description:'Replay the steps saved under this name instead of steps.'},steps:{type:'array',minItems:1,maxItems:contract.batch_steps,items:{type:'object'}},images:{type:'string',enum:['last','all']},reason:str},['hwnd','observation_id','reason']),
  tool('computer_wait','Wait for expected UI text without repeating input: until waits for text to appear; until_gone waits for text you observed (such as a Cancel or progress label) to disappear, and the text must be visible when the wait starts. Supply exactly one. Optional abort_on strings stop early on a known failure; failures win if success and failure appear together. Do not combine abort_on with query: filtering may hide failures. Returns a fresh observation; with_image controls screenshot capture.',{hwnd:num,until:selectorText,until_gone:selectorText,abort_on:{type:'array',minItems:1,maxItems:8,items:selectorText},timeout_ms:{...num,minimum:100,maximum:30000},query:str,with_image:bool,reason:str},['hwnd','reason']),
  tool('computer_burst','Capture 2-10 screenshots of an approved window at a fixed interval (50-1000 ms), for checking a short animation or transition. Pictures only: no accessibility tree, no input, no observation_id.',{hwnd:num,frames:{...num,minimum:2,maximum:10},interval_ms:{...num,minimum:50,maximum:1000},max_width:{...num,minimum:100,maximum:1400},sheet:bool,reason:str},['hwnd','reason']),
  tool('computer_watch','Wait, without sending input, until part of an approved window visibly changes (a region given as x,y,width,height in the pixels of your last full image of that window, or the whole window). Returns changed, after_ms and a fresh observation when it changed.',{hwnd:num,region:{type:'array',items:num,minItems:4,maxItems:4},timeout_ms:{...num,minimum:100,maximum:30000},threshold:{...num,minimum:1,maximum:255},with_image:bool,max_width:{...num,minimum:100,maximum:1400},reason:str},['hwnd','reason']),
@@ -125,6 +128,11 @@ async function callTool(r,name,a){
  if(name==='computer_release')return r.release();
  if(name==='computer_launch')return r.launch(a);
  if(name==='computer_run'){
+  const macroDir=r.macroDir||path.join(dataDir(),'macros');
+  if(a.macro!=null&&a.steps!=null)throw Object.assign(Error('Give steps or macro, not both. No input was sent.'),{code:'bad_arguments'});
+  if(a.macro!=null)a={...a,steps:loadMacro(macroDir,a.macro)};
+  if(!Array.isArray(a.steps))throw Object.assign(Error('run needs steps or a saved macro. No input was sent.'),{code:'bad_arguments'});
+  if(a.macro!=null)validate(name,a);
   // Validate the whole plan before sending the first input. A typo in step8
   // must not execute steps1-7 and then throw away their delivery evidence.
   // A step that fails validation reports which step and why, with a code the
@@ -160,6 +168,8 @@ async function callTool(r,name,a){
    if(plan[i].n==='computer_wait'&&!Object.hasOwn(plan[i].args,'with_image'))plan[i].args.with_image=a.images==='all'||!next;
   }
   }catch(e){throw e.code?e:invalid(e);}
+  // Saved once the whole plan validates, before its first input.
+  if(a.save!=null)saveMacro(macroDir,a.save,a.steps);
   const completed=[];let last=null;let observation=a.observation_id;
   for(let i=0;i<plan.length;i++){
    const {kind,n,args,framed}=plan[i];
