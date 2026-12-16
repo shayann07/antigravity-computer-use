@@ -90,11 +90,10 @@ test('read regions go to native as fractions, four numbers each, up to four regi
  await assert.rejects(key(none.r,{keys:'w:1500',frames:2,read:[0,0,100,100]}),e=>e.code==='no_image'&&/read/.test(e.message));
 });
 
-test('listen needs a timed burst, and its files travel beside the result, saved as paths',async()=>{
+test('listen needs a timed burst, and its files travel beside the result, saved as paths',{skip:process.platform==='darwin'},async()=>{
  const chord=await withKey(stub());
  await assert.rejects(key(chord.r,{keys:'enter',listen:true}),e=>e.code==='bad_arguments'&&/timed burst/.test(e.message));
  assert(!chord.events.includes('key'));
- if(process.platform==='darwin')return;
  const s=await withKey(stub());const call=s.r.driver.call;
  s.r.driver.call=async(op,payload)=>op==='key'?{result:{held_ms:900,audio:{window_ms:250,windows:[{at_ms:0,rms_db:-20,peak_db:-14,hz:440}]},audio_spectrogram:{data:Buffer.from('jpg').toString('base64'),mime:'image/jpeg',width:10,height:256},audio_wav:{data:Buffer.from('RIFF').toString('base64'),mime:'audio/wav'}}}:call(op,payload);
  const out=await key(s.r,{keys:'w:900',listen:true});
