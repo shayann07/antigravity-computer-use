@@ -21,6 +21,18 @@ namespace Axon {
         internal const int MaxMs = 15000, MaxSegments = 32;
         static readonly Regex Shape = new Regex(@"^[a-z0-9+.=\-]+:\d{1,4}(,[a-z0-9+.=\-]+:\d{1,4})*$", RegexOptions.IgnoreCase);
         internal static bool IsBurst(string keys) { return keys != null && keys.IndexOf(':') >= 0; }
+        // Shift pressed in the same instant as the key it modifies can reach a
+        // game in a later frame than that key, which then reads unshifted. A
+        // segment that newly presses Shift and another key presses Shift first
+        // and the rest after the lead, at most half the segment; the lead comes
+        // out of that segment, so later segments keep their times.
+        internal const int ModifierLeadMs = 30;
+        internal static bool IsModifier(ushort vk) { return vk == 0x10 || vk == 0xA0 || vk == 0xA1; }
+        internal static int LeadMs(IEnumerable<ushort> fresh, int segmentMs) {
+            bool modifier = false, other = false;
+            foreach (ushort vk in fresh) { if (IsModifier(vk)) modifier = true; else other = true; }
+            return modifier && other ? Math.Min(ModifierLeadMs, segmentMs / 2) : 0;
+        }
         // Esc stops the skill; Win, Alt and Ctrl open system menus or edit
         // shortcuts (Ctrl+V, Ctrl+S) that a burst would send without the
         // sensitive-key check seeing them as a chord.

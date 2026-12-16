@@ -33,6 +33,13 @@ internal static class KeyBurstPolicyTests {
         Refuses("pad.lx:10"); Refuses("pad.a=1:10"); Refuses("pad.z:10"); Refuses("pad.:10"); Refuses("pad.lx=abc:10");
         Refuses("pad.lx=:10"); Refuses("pad.a+pad.a:10"); Refuses("pad.lx=0.1+pad.lx=0.2:10"); Refuses("w=1:10"); Refuses("w.a:10");
         Refuses("pad.lx=1e5:10"); Refuses("pad.lx=--1:10"); Refuses("pad.a+esc:10"); Refuses("pad.a:20000");
+        if (Axon.KeyBurstPolicy.LeadMs(new ushort[] { 0x10, 0x57 }, 800) != 30) throw new Exception("shift with a key leads by 30 ms");
+        if (Axon.KeyBurstPolicy.LeadMs(new ushort[] { 0xA0, 0x44 }, 40) != 20) throw new Exception("lead is at most half a short segment");
+        if (Axon.KeyBurstPolicy.LeadMs(new ushort[] { 0x57, 0x41 }, 800) != 0) throw new Exception("no modifier, no lead");
+        if (Axon.KeyBurstPolicy.LeadMs(new ushort[] { 0x10 }, 800) != 0) throw new Exception("shift alone needs no lead");
+        if (Axon.KeyBurstPolicy.LeadMs(new ushort[0], 800) != 0) throw new Exception("nothing new, no lead");
+        var sh = Axon.KeyBurstPolicy.Parse("shift+w:500", Vk)[0];
+        if (Axon.KeyBurstPolicy.LeadMs(sh.Keys, sh.Ms) != 30) throw new Exception("a parsed shift chord leads");
         Console.WriteLine("PASS burst parsing, limits and refused keys"); return 0;
     } catch (Exception e) { Console.Error.WriteLine(e); return 1; } }
 }
