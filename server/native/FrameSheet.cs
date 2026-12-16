@@ -27,6 +27,9 @@ namespace Axon
         // mean luminance 0..1, and the share of sample points whose luminance
         // moved by more than 10 % since the previous frame (-1 for the first).
         internal double Brightness = -1, Changed = -1;
+        // Text read in each requested region, in order (null entries when OCR
+        // was unavailable); null when nothing was asked.
+        internal string[] Read;
     }
 
     // What a filmed burst captures: when, which part, and an optional inset.
@@ -63,6 +66,22 @@ namespace Axon
                 if (!double.TryParse(Convert.ToString(list[i], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out f[i]) || double.IsNaN(f[i])) throw Bad(name + " is x,y,width,height.");
             if (f[0] < 0 || f[1] < 0 || f[2] <= 0 || f[3] <= 0 || f[0] + f[2] > 1.0001 || f[1] + f[3] > 1.0001) throw Bad(name + " reaches outside the window.");
             return f;
+        }
+
+        // Up to four regions, each x,y,width,height as fractions of the window.
+        internal static List<double[]> ParseRegions(object value, string name)
+        {
+            if (value == null) return null;
+            System.Collections.IList list = value as System.Collections.IList;
+            if (list == null || list.Count < 1 || list.Count > 4) throw Bad(name + " takes 1 to 4 regions.");
+            List<double[]> regions = new List<double[]>();
+            foreach (object item in list)
+            {
+                double[] f = ParseFractions(item, name);
+                if (f == null) throw Bad(name + " is x,y,width,height.");
+                regions.Add(f);
+            }
+            return regions;
         }
 
         static AxonError Bad(string message) { return new AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed."); }
@@ -281,6 +300,8 @@ namespace Axon
     {
         readonly IntPtr window; readonly int count, width; readonly long totalMs;
         readonly long[] at; readonly double[] crop, hud;
+        readonly List<double[]> read;
+        volatile bool readUnavailable;
         readonly System.Diagnostics.Stopwatch clock;
         readonly List<SheetFrame> frames = new List<SheetFrame>();
         volatile bool stopping;
@@ -292,7 +313,12 @@ namespace Axon
         // at: chosen moments (count is then their number); crop and hud:
         // fractions of the window, or null.
         internal BurstRecorder(IntPtr window, int count, long totalMs, int width, System.Diagnostics.Stopwatch clock, long[] at, double[] crop, double[] hud)
+            : this(window, count, totalMs, width, clock, at, crop, hud, null) { }
+
+        // read: regions (fractions of the window) read as text on every frame.
+        internal BurstRecorder(IntPtr window, int count, long totalMs, int width, System.Diagnostics.Stopwatch clock, long[] at, double[] crop, double[] hud, List<double[]> read)
         {
+            this.read = read != null && read.Count > 0 ? read : null;
             this.window = window; this.at = at;
             this.count = at != null ? at.Length : Math.Max(1, Math.Min(FrameSheet.MaxFrames, count));
             this.totalMs = totalMs; this.width = width; this.clock = clock; this.crop = crop; this.hud = hud;
@@ -318,7 +344,7 @@ namespace Axon
         {
             byte[] prev = null;
             // Crops are cut from a larger capture so they stay sharp.
-            int captureWidth = crop != null || hud != null ? Math.Max(width, 1600) : width;
+            int captureWidth = crop != null || hud != null || read != null ? Math.Max(width, 1600) : width;
             for (int i = 0; i < count && !stopping; i++)
             {
                 long due = Due(i, count, totalMs, at);
@@ -335,6 +361,7 @@ namespace Axon
                         byte[] samples;
                         double[] fig = FrameSheet.Figures(b, prev, out samples);
                         frame.Brightness = fig[0]; frame.Changed = fig[1]; prev = samples;
+                        if (read != null) frame.Read = ReadRegions(b);
                         if (crop != null || hud != null || b.Width > width) { Bitmap cut = FrameSheet.Cut(b, crop, hud, width); b.Dispose(); b = cut; }
                     }
                 }
@@ -342,6 +369,23 @@ namespace Axon
                 frame.Image = b;
                 lock (frames) frames.Add(frame);
             }
+        }
+
+        // OCR reported unavailable (engine missing or too slow) on some frame.
+        internal bool ReadUnavailable { get { return readUnavailable; } }
+
+        string[] ReadRegions(Bitmap b)
+        {
+            string[] texts = new string[read.Count];
+            for (int r = 0; r < read.Count; r++)
+            {
+                double[] f = read[r];
+                Rectangle rect = FrameSheet.CropRect(b.Width, b.Height, f[0], f[1], f[2], f[3]);
+                if (rect.Width < 1 || rect.Height < 1) continue;
+                using (Bitmap part = b.Clone(rect, PixelFormat.Format32bppArgb)) texts[r] = WindowsOcr.ReadText(part, 1000);
+                if (texts[r] == null) readUnavailable = true;
+            }
+            return texts;
         }
 
         internal List<SheetFrame> Stop()

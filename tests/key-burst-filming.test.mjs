@@ -45,7 +45,7 @@ test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames bef
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{frames:9}]){
+  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{frames:9}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
@@ -70,4 +70,22 @@ test('a crop outside the last image or without one is refused before any key',{s
  const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
  await assert.rejects(key(s.r,{keys:'w:1500',frames:2,crop:[1300,0,200,100]}),e=>e.code==='bad_arguments'&&/crop/.test(e.message));
  for(const t of [none,s])assert(!t.events.includes('key'));
+});
+
+test('read regions go to native as fractions, four numbers each, up to four regions',{skip:process.platform==='darwin'},async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',frames:3,read:[700,394,700,394,0,0,140,79]});
+ const p=s.r.lastPayload;
+ assert.deepEqual(p.read_fractions,[[0.5,0.5,0.5,0.5],[0,0,0.1,0.10025380710659898]]);
+ assert.equal(p.read,undefined);
+ const csv=await withKey(stub());csv.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(csv.r,{keys:'w:1500',frames:3,read:'700,394,700,394'});
+ assert.deepEqual(csv.r.lastPayload.read_fractions,[[0.5,0.5,0.5,0.5]]);
+ for(const read of [[0,0,10],[0,0,10,10,5],Array(20).fill(1),[1300,0,200,100]]){
+  const t=await withKey(stub());t.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+  await assert.rejects(key(t.r,{keys:'w:1500',frames:3,read}),e=>e.code==='bad_arguments'&&/read/.test(e.message)&&/No input was sent/.test(e.message),JSON.stringify(read));
+  assert(!t.events.includes('key'));
+ }
+ const none=await withKey(stub());
+ await assert.rejects(key(none.r,{keys:'w:1500',frames:2,read:[0,0,100,100]}),e=>e.code==='no_image'&&/read/.test(e.message));
 });

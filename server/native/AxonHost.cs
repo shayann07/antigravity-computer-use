@@ -4031,9 +4031,12 @@ namespace Axon
             // Crops arrive as fractions of the window, converted by the runtime
             // from the pixels of the caller's last full image.
             double[] cropF = FrameRequest.ParseFractions(Get(a, "crop_fractions"), "crop"), hudF = FrameRequest.ParseFractions(Get(a, "hud_fractions"), "hud");
+            List<double[]> readF = FrameRequest.ParseRegions(Get(a, "read_fractions"), "read");
             if (frameAt != null) frameCount = frameAt.Length;
-            if (frameCount == 0 && (cropF != null || hudF != null)) throw new AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", null);
-            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF) : null;
+            if (frameCount == 0 && (cropF != null || hudF != null || readF != null)) throw new AxonError("bad_arguments", "crop, hud and read apply to burst frames: add frames or at. No input was sent.", null);
+            // Read alone answers in numbers: the picture is sent only when asked.
+            bool wantSheet = Bool(Get(a, "sheet"), readF == null);
+            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF, readF) : null;
             List<SheetFrame> shots = null; bool finished = false;
             if (recorder != null) recorder.Start();
             int done = 0, misses = 0;
@@ -4163,10 +4166,12 @@ namespace Axon
                     row["at_ms"] = f.AtMs; row["captured"] = f.Image != null;
                     if (f.Brightness >= 0) row["brightness"] = f.Brightness;
                     if (f.Changed >= 0) row["changed"] = f.Changed;
+                    if (f.Read != null) row["read"] = new List<object>(f.Read);
                     figures.Add(row);
                 }
                 res["frame_figures"] = figures;
-                try { res["sheet"] = FrameSheet.Compose(shots, 70); }
+                if (recorder != null && recorder.ReadUnavailable) res["read_unavailable"] = "Windows OCR was missing or too slow on some frames; those values are null.";
+                try { if (wantSheet) res["sheet"] = FrameSheet.Compose(shots, 70); }
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
             }

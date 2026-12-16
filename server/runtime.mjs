@@ -874,7 +874,7 @@ export class Runtime {
       payload.__session_left_ms=Math.max(0,this.deadline-Date.now());
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
-    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
     // Frame moments go to native as one list; crops are given in the pixels
     // of the last full image of this window, as zoom is, and go as fractions.
     if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
@@ -884,6 +884,17 @@ export class Runtime {
       try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
       catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
       delete payload[name];
+    }
+    // Regions to read as text: groups of four numbers, up to four regions.
+    if(op==='key'&&payload.read!=null){
+      const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
+      if(!flat.length||flat.length%4||flat.length>16)fail('bad_arguments','read is x,y,width,height for each region (up to 4 regions, 16 numbers) in the pixels of your last full image of this window. No input was sent.');
+      const regions=[];
+      for(let i=0;i<flat.length;i+=4){
+        try{regions.push(Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),flat.slice(i,i+4)));}
+        catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,'read').replace('No picture was taken.','No input was sent.'));throw error;}
+      }
+      payload.read_fractions=regions;delete payload.read;
     }
     await avoidHud();
     const preview=(await this.driver.call('authorize',{action_op:op,action_args:payload})).result;
