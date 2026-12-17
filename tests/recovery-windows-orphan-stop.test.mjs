@@ -87,6 +87,9 @@ test('key bursts are checked before dispatch so the observation survives a refus
  refused('w:12x');refused('w+:100');refused('esc:50');refused('w+ctrl:50');refused('ALT:50');
  for(const ok of ['w:1200,w+a:800,none:200','w + a:4999,none:1','enter','ctrl+a',undefined])assert.doesNotThrow(()=>checkKeyBurst(ok),String(ok));
  assert.throws(()=>checkKeyBurst('w:9000,w+a:6100'),/15100 ms/);
+ // Virtual gamepad controls pass the shape check; the host checks their values.
+ for(const ok of ['pad.rt=0.8+pad.lx=-0.5:800,none:100','w+pad.a:200','PAD.LT:50'])assert.doesNotThrow(()=>checkKeyBurst(ok),ok);
+ refused('w=1:10');refused('w.a:10');refused('pad.a+esc:10');
 });
 
 // The live failure: a fresh controller starts under the orphan Stop and the

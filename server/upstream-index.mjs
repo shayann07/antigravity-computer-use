@@ -2115,8 +2115,8 @@ function journalCall(name, args, result) {
   }
   // Pasted text rides through the same clipboard the user's own copies do, so
   // it gets the same privacy treatment as computer_clipboard: length only,
-  // never content.
-  const quiet = kind === 'clipboard' || kind === 'paste';
+  // never content. A person's recorded keys never reach the journal either.
+  const quiet = kind === 'clipboard' || kind === 'paste' || kind === 'record_human';
   const first = quiet ? '' : (bodyOf(result).split('\n').find((l) => l.trim() && !NOTICE_LINE.test(l.trim())) || '');
   const hwnd = a.hwnd != null ? Number(a.hwnd) : (kind === 'click' || kind === 'type' || kind === 'key' || kind === 'scroll' || kind === 'paste' ? lastActedHwnd : null);
   const win = hwnd ? windowCache.get(hwnd) : null;

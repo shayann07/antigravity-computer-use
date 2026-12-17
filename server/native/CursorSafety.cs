@@ -25,6 +25,13 @@ namespace Axon {
         [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr dc,int x,int y,IntPtr icon,int w,int h,uint step,IntPtr brush,uint flags);
         [StructLayout(LayoutKind.Sequential)] struct CursorInfo {internal int size,flags;internal IntPtr cursor;internal Native.POINT point;}
         [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
+        // Whether the pointer is shown (CURSOR_SHOWING) and where. A game that
+        // captured the mouse hides it; relative motion then moves no pointer.
+        internal static bool Showing(out int x,out int y) {
+            CursorInfo info=new CursorInfo();info.size=Marshal.SizeOf(info);
+            x=0;y=0;if(!GetCursorInfo(ref info))return false;
+            x=info.point.X;y=info.point.Y;return (info.flags&1)!=0;
+        }
         [DllImport("gdi32.dll")] static extern IntPtr CreateBitmap(int w,int h,uint planes,uint bits,IntPtr data);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
         [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint value,IntPtr data,uint flags);

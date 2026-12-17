@@ -5,13 +5,13 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "6a281684ea37e8ebf47b7da35206c20e6982e179ed826e3a059430aba21d635e",
+      "local_sha256": "3c0ca7132574d570bd3b568f8e7feac5f64eac2bea5e4f350556c5fa176c2572",
       "modified": true
     },
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "1233e20c8685d25a610672c73c7f511bedc81bd7682cb94f67435442ab484324",
+      "local_sha256": "02b481152fc865ac64dff9e78995a0ba10f152dfc4c6b731f270b92af3645a88",
       "modified": true
     },
     {
@@ -42,7 +42,7 @@
     {
       "path": "server/render.mjs",
       "upstream_sha256": "5ff0044fd2becc4b2232f6c370a73ff8245aa258a5b82caadcf118cb46f1d3c4",
-      "local_sha256": "2902f7a1e65767587815ff3e9c775d9bd27fec7bff77c12cb64652133628b3d0",
+      "local_sha256": "28c146b4dbc779f6c4701cb65c78095011c4cb9d37d483fc0a77679c7df05c51",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "0464ab5da061f28a2dd7eb02152171b6e7de5fe3ae365b5fc3b148d510cf40fa",
+      "local_sha256": "1fff0490e50670e0b5f6b9036682f8fccedf659cad863e5d3809c992dc081a4b",
       "modified": true
     },
     {
@@ -78,7 +78,7 @@
     {
       "path": "server/native/Presence.cs",
       "upstream_sha256": "b8af4f75a36a1045c8eef0f8af52dd4142c4efb87797c094b913a3da8715fece",
-      "local_sha256": "fafc5468f12ff7a777120f50121dadbb0fc812d4f97f83eec8964480dfd0cb90",
+      "local_sha256": "13fb7369613ff69d0c8c1f52ceb5632b18d0733cbfa8bef703b42238cad7f134",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "272dbdb4efea80cda92d932a88811df37b829585de5ef94afd9fcba8f45b60fc"
+      "sha256": "e69e2a140a23c92a836f26bf41471cd0de5f5070155b1cf036612eb695be2de9"
     },
     {
       "path": "server/mcp.mjs",
@@ -272,19 +272,19 @@
     },
     {
       "path": "server/guardian.mjs",
-      "sha256": "b08aaa4312c1539ed093e4d410c0a3fefd8b23dff9a054af4fe8d4667fdc97a5"
+      "sha256": "27dbc772fb7540246632e5969e2e684525eeb901d79eee52b4cd910364db36a1"
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "555f41026ab7502abdc44946e574793bb659eb7c2a8456a64f4e083219bd7837"
+      "sha256": "8edf13d5da3f410edef5a3fb3955f1533a581e48ae308938ebe31c18df5909ed"
     },
     {
       "path": "server/native/CursorSafety.cs",
-      "sha256": "197e6879243ad56b1ad62c3062c9e31653b8f136f49ff5c2cc8d7afdbc938e18"
+      "sha256": "3ab6c4d6bc18735168fef27743d470be810164a2c36d605c748c6414791d32d2"
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "7eb89616b7d18f91bfad84a4277995b3287a1ae5ae6c51f99ba0d484b98de23b"
+      "sha256": "95885dd18b273cb18032ceff0f60d5ec3f59291ca8c9644d3df1cab3baed5e3d"
     },
     {
       "path": "server/native/Glow.cs",
@@ -308,11 +308,11 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "0d7dc4883c0a8005a5fd69c5b92f2c7e45c1712b86ac1f6b42e4c5f96a1f7f96"
+      "sha256": "ce2d5463f7916431e96de463a9fde96b2101dccabdac356166e01334d64f29ec"
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "b791dd36fb348aa173ddedea884c0951d2ac6f711c753d1af3b8bdacffbffb42"
+      "sha256": "fec8dc2065dc4ad4c248e10815597028b0cca8194676f6180a2ee64f8bff0fc4"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -344,7 +344,7 @@
     },
     {
       "path": "scripts/arguments.mjs",
-      "sha256": "593ed9737839028a0fea41e3fac39f0e07964823a29cdd5b8ee3f4faec9df9d5"
+      "sha256": "d2dd15adf08b9ab95870afb75e648d229ef4de72eff738c6ae8b1842d491dad2"
     },
     {
       "path": "server/receipts.mjs",
@@ -352,7 +352,7 @@
     },
     {
       "path": "tests/arguments.test.mjs",
-      "sha256": "83c32d3269fbae9f4b5eddbe8e830296bb7d7119f320a4f7b4873ca1f57374b5"
+      "sha256": "a61227a23e831233bd2430d3e4ba9c873410ef3a4790764931d3a92d130317bc"
     },
     {
       "path": "tests/receipts.test.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/bundle.mjs",
-      "sha256": "874788af80e8396a4fff8328d5c5a6ad7398f54165bafd5624c69364d64dabf4"
+      "sha256": "18f4100cabda6b9a571afe8c97d10a2a70360a70fa82aae93632ca969ac1eca6"
     },
     {
       "path": "tests/install.test.mjs",
@@ -492,7 +492,7 @@
     },
     {
       "path": "skills/computer-use/references/recovery.md",
-      "sha256": "85176ede562955dca117d9014bb9d179ddedb7bdd15f7860e600d5a3de2674ea"
+      "sha256": "23d340c0540503e99df737cff3159e9b231eba0905a42d3fbed8049c8e82d940"
     },
     {
       "path": "scripts/measure-run.mjs",
@@ -564,7 +564,7 @@
     },
     {
       "path": "server/control-contract.json",
-      "sha256": "4b56fe5054959286b25895a5b8e93b73a0ddff563eaebbcda5ea77d2b092002a"
+      "sha256": "152f0261da132dc05749838a7afdb1607b51643073660a0b644b4502476d2a92"
     },
     {
       "path": "server/macos-build.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "5e32e5f521a5c7430b07cfc1f71a5d791148fc7363c87eb59edc516711b8aab6"
+      "sha256": "0bb65a012db4c65ff6c22aebfff83aff6d0624cd9e6d5b9a5cc857e00e5fdfdf"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -616,7 +616,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "484a2d076060c64690a5e2e16a59e07fb35fe0e2618aa982fecd293ec1e7befa"
+      "sha256": "092c0b2085cca0147728db7c4268d8dc7a7ff6b520753b3d3af2ea9530321564"
     },
     {
       "path": "docs/MACOS.md",
@@ -632,7 +632,7 @@
     },
     {
       "path": "server/incidents.mjs",
-      "sha256": "177caa0f9363debe95deef74a1090d4bdf951a9ba99fc189d9b441d00a29fc20"
+      "sha256": "aa8b4f426e3eb32f452f74a8b973c3cfa81d52f5fbeaa7e691f89b7a14064702"
     },
     {
       "path": "scripts/update.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "04e3d574ce795f1ce08ea628a0f7234cee3efc5d33a58f9f62fdd4837e50f146"
+      "sha256": "30fefb752806f0a71f5519be6711fbc47b11f687b2a0bed089f411e3018178da"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
@@ -816,7 +816,7 @@
     },
     {
       "path": "server/liquidglass-host/LiquidGlass.Host.csproj",
-      "sha256": "1ee4a908bd6f0b2626d6e6d3ca60fe289eb626587075be97cda59a5c5da6fb5c"
+      "sha256": "8fa1cc638d4290c9ffefab81a0c3783d2c3c1b99ad002272a9d938e4e48e0675"
     },
     {
       "path": "tests/LiquidGlassClientProbe.cs",
@@ -836,7 +836,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "e340387ca949e254b0b5148d87547c665732abec2f4162ad1e25b881520c4d99"
+      "sha256": "b5c3a5a21a3d973a319ff3cef5dc772d57f3aa63dc507ec0ea71725dc16c1c4b"
     },
     {
       "path": "docs/RELEASE.md",

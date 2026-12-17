@@ -81,3 +81,13 @@ test('out-of-range arguments are fixable, not a diagnostics lockout (#151)',asyn
  assert.equal(advice.next_action,'fix_arguments_and_retry');
  assert.equal(advice.replay_allowed,true);
 });
+test('--optional marks a batch step, in any of its spellings, and is never passed to the step itself',()=>{
+ const root=['--hwnd','123','--observation-id','f','--reason','Close a banner if it is there'];
+ const a=parseRunArguments(batchSchema,[...root,'--step','click','--name','Dismiss','--role','Button','--risk','routine','--optional','--step','click','--index','3','--risk','routine'],describe);
+ assert.equal(a.steps[0].optional,true);assert.equal(Object.hasOwn(a.steps[1],'optional'),false);
+ assert.equal(a.steps[0].name,'Dismiss');
+ for(const spelling of [['--optional','true'],['--optional=true']])assert.equal(parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine',...spelling],describe).steps[0].optional,true);
+ assert.equal(parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine','--optional','false'],describe).steps[0].optional,false);
+ assert.throws(()=>parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine','--optional=maybe'],describe),/--optional must be true or false/);
+ assert.throws(()=>parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine','--optional','--optional'],describe),/Duplicate argument optional/);
+});
