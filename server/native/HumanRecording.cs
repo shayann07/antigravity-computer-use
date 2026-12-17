@@ -15,7 +15,9 @@ namespace Axon {
         internal long AtMs; internal ushort Buttons; internal byte LT, RT; internal short LX, LY, RX, RY;
     }
     internal sealed class HumanRecordingResult {
+        // The first burst; Bursts holds every burst in order when there is more than one.
         internal string Spec = "";
+        internal readonly List<string> Bursts = new List<string>();
         internal int Segments;
         internal long TotalMs;
         internal bool Truncated;
@@ -24,6 +26,10 @@ namespace Axon {
 
     internal static class HumanRecording {
         internal const int MaxMs = KeyBurstPolicy.MaxMs, MaxSegments = KeyBurstPolicy.MaxSegments, MinSegmentMs = 20;
+        // The agent picks the recording length; this is only a safety ceiling,
+        // so a forgotten recording cannot listen for long. A recording longer
+        // than one burst allows comes back as several bursts, replayed in order.
+        internal const int MaxRecordMs = 600000, MaxBursts = 200;
 
         // Burst key name for a virtual-key code, or null when a burst cannot send it.
         // Esc, Win, Alt and Ctrl are never replayed (a burst refuses them).
@@ -115,20 +121,27 @@ namespace Axon {
                     merged[merged.Count - 1] = new KeyValuePair<string, long>(merged[merged.Count - 1].Key, merged[merged.Count - 1].Value + s.Value);
                 else merged.Add(s);
             }
-            // Segments longer than a burst allows are split; the whole is cut at the burst limits.
-            var sb = new StringBuilder(); long total = 0; int count = 0;
+            // Segments longer than a burst allows are split, and a new burst starts
+            // whenever one reaches the burst limits. Keys held across that boundary
+            // are pressed again at the start of the next burst.
+            var sb = new StringBuilder(); long total = 0, all = 0; int count = 0, segments = 0;
             foreach (var s in merged) {
                 long left = s.Value;
                 while (left > 0) {
-                    if (count >= MaxSegments || total >= MaxMs) { result.Truncated = true; break; }
+                    if (count >= MaxSegments || total >= MaxMs) {
+                        if (result.Bursts.Count + 1 >= MaxBursts) { result.Truncated = true; break; }
+                        result.Bursts.Add(sb.ToString()); sb.Length = 0; total = 0; count = 0;
+                    }
                     long ms = Math.Min(Math.Min(left, 9999), MaxMs - total);
                     if (sb.Length > 0) sb.Append(',');
                     sb.Append(s.Key).Append(':').Append(ms.ToString(CultureInfo.InvariantCulture));
-                    total += ms; left -= ms; count++;
+                    total += ms; all += ms; left -= ms; count++; segments++;
                 }
                 if (result.Truncated) break;
             }
-            result.Spec = sb.ToString(); result.Segments = count; result.TotalMs = total;
+            if (sb.Length > 0) result.Bursts.Add(sb.ToString());
+            result.Spec = result.Bursts.Count > 0 ? result.Bursts[0] : "";
+            result.Segments = segments; result.TotalMs = all;
             return result;
         }
     }

@@ -4602,8 +4602,11 @@ namespace Axon
             Native.ForceForeground(window);
             System.Threading.Thread.Sleep(120);
             RequireForeground(window, a, new Dictionary<string, object>());
-            long limit = Math.Max(1000, Math.Min(HumanRecording.MaxMs, Long(Get(a, "ms"), 10000)));
-            long idleEnd = Math.Max(500, Math.Min(5000, Long(Get(a, "idle_end_ms"), 2000)));
+            long limit = Math.Max(1000, Math.Min(HumanRecording.MaxRecordMs, Long(Get(a, "ms"), 10000)));
+            // Never past the end of the session.
+            long sessionLeft = Long(Get(a, "__session_left_ms"), -1);
+            if (sessionLeft >= 0) limit = Math.Max(0, Math.Min(limit, sessionLeft - 1000));
+            long idleEnd = Math.Max(500, Math.Min(60000, Long(Get(a, "idle_end_ms"), 2000)));
             // Our own virtual pad is never recorded as the person's.
             bool padOk = _pad == null;
             var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
@@ -4693,6 +4696,8 @@ namespace Axon
             HumanRecordingResult r = HumanRecording.Build(keys, pad, end);
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["keys"] = r.Spec;
+            // A recording longer than one burst: replay every burst, in order.
+            if (r.Bursts.Count > 1) res["bursts"] = new List<object>(r.Bursts);
             res["segments"] = r.Segments;
             res["total_ms"] = r.TotalMs;
             res["ended"] = ended;

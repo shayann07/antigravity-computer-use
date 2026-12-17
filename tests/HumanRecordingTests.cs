@@ -29,10 +29,15 @@ internal static class HumanRecordingTests {
         r = B(2000, K(0, 'w', true), K(0, 'w', true), K(0, 'w', true), K(600, 'w', false));
         Check(r.Spec == "w:600", "auto-repeat downs do not split or extend (" + r.Spec + ")");
         r = B(20000, K(0, 'w', true), K(20000, 'w', false));
-        Check(r.Spec == "w:9999,w:5001" && r.Truncated, "a long hold is split at 9,999 ms and cut at the 15 s limit (" + r.Spec + ")"); Replays(r.Spec, "a long hold");
+        Check(r.Spec == "w:9999,w:5001" && !r.Truncated && r.Bursts.Count == 2 && r.Bursts[1] == "w:5000" && r.TotalMs == 20000, "a 20 s hold becomes two bursts, the key pressed again in the second (" + string.Join(" | ", r.Bursts) + ")"); foreach (var s in r.Bursts) Replays(s, "each burst of a long hold");
         var many = new List<Axon.HumanKeyEvent>(); for (int i = 0; i < 40; i++) { many.Add(K(i * 100, i % 2 == 0 ? 'a' : 'd', true)); many.Add(K(i * 100 + 50, i % 2 == 0 ? 'a' : 'd', false)); }
         r = Axon.HumanRecording.Build(many, null, 5000);
-        Check(r.Segments == 32 && r.Truncated, "more than 32 changes are cut at 32 segments (" + r.Segments + ")"); Replays(r.Spec, "a busy recording");
+        Check(!r.Truncated && r.Bursts.Count == 3 && r.Bursts[0].Split(',').Length == 32 && r.Bursts[1].Split(',').Length == 32 && r.Segments == 64 + r.Bursts[2].Split(',').Length, "more than 32 changes continue in the next burst (" + r.Segments + " segments, " + r.Bursts.Count + " bursts)"); foreach (var s in r.Bursts) Replays(s, "each burst of a busy recording");
+        var huge = new List<Axon.HumanKeyEvent>(); for (int i = 0; i < 4000; i++) { huge.Add(K(i * 100, 'w', true)); huge.Add(K(i * 100 + 50, 'w', false)); }
+        r = Axon.HumanRecording.Build(huge, null, 400000);
+        Check(r.Truncated && r.Bursts.Count == Axon.HumanRecording.MaxBursts, "a recording past the burst ceiling is cut there and says so (" + r.Bursts.Count + ")");
+        r = B(5000, K(1000, 'w', true), K(2000, 'w', false));
+        Check(r.Bursts.Count == 1 && r.Bursts[0] == r.Spec, "a short recording is one burst (" + r.Spec + ")");
         r = B(3000, K(2500, 'w', false), K(100, 'w', true));
         Check(r.Spec == "w:2400", "events out of order are sorted (" + r.Spec + ")");
         r = B(1000, K(500, 'w', true), K(5000, 'w', false));

@@ -63,9 +63,9 @@ Each image you open costs a model turn, so get the most from each one.
   controllers: use the pad there only if the person says so. On macOS `pad.` is refused.
 - Learning from the person (Windows only; macOS refuses it): `record_human --hwnd H --observation-id F
   --risk routine --ms 10000 --reason TEXT` records the person playing a moment in the approved window and
-  returns `keys`, a timed burst you replay with `key --keys "<keys>"` (with `pad.` controls if they used
+  returns `keys`, a timed burst you replay with `key --keys "<keys>"`. You choose how long it records (`--ms`, up to 10 minutes); one burst holds at most 15 s or 32 segments, so a longer recording also returns `bursts`, every burst in order: replay each with `key`, or several as `run` key steps (with `pad.` controls if they used
   a controller). A local card asks the person every time; tell them to play once they allow it. Only their own
   keys in that window count, never your input, never Esc, Win, Alt or Ctrl (`dropped_keys`), and nothing is
   saved to disk. Presses that went to another window come back only as a count (`ignored_keys`). It ends at
-  `ms` (15 s at most), after `idle_end_ms` without a change (`ended: idle`), on focus loss or Esc. A
+  `ms`, after `idle_end_ms` (default 2 s, up to 60 s; raise it when the person will pause) without a change (`ended: idle`), on focus loss or Esc. A
   focused password box refuses or discards the recording (`password_field`).
