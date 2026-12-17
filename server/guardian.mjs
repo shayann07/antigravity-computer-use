@@ -5,7 +5,7 @@ import {ensureHost} from './build.mjs';
 import path from 'node:path';
 
 export class Guardian extends EventEmitter {
-  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,firstBootTimeout=bootTimeout*3,shutdownGrace=3000,killTimeout=3000}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.firstBootTimeout=firstBootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout; this.pending=new Map(); this.seq=0; this.state='idle'; }
+  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,firstBootTimeout=bootTimeout*3,shutdownGrace=3000,killTimeout=3000,healthIntervalMs=0,healthTimeoutMs=10000,healthMisses=2,now=()=>performance.now()}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.firstBootTimeout=firstBootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout;this.healthIntervalMs=healthIntervalMs;this.healthTimeoutMs=healthTimeoutMs;this.healthMisses=healthMisses;this.now=now; this.pending=new Map(); this.seq=0; this.state='idle'; }
   async start() {
     if(this.starting)return this.starting;
     if(this.closing||this.cleanupFailed||this.pipeFailed||this.proc&&!this.initialized)throw Object.assign(Error('Previous local controls have not exited. Inspect diagnostics before starting another.'),{code:'guardian_cleanup_unconfirmed'});
@@ -48,7 +48,9 @@ export class Guardian extends EventEmitter {
     lfLines(proc.stdout).on('line',line=>{
       if(this.proc!==proc||this.pipeFailed)return;
       let m;try{m=JSON.parse(line);}catch{return;}
-      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.everInitialized=true;this.stopHotkey=typeof m.stop_hotkey==='string'?m.stop_hotkey.slice(0,40):'Ctrl+Alt+F12';this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
+      // Any line from the process proves it is alive: the health count restarts.
+      this.healthAlive?.(proc);
+      if(m.ev==='ready'){clearTimeout(this.bootTimer);this.initialized=true;this.everInitialized=true;this.watchHealth(proc);this.stopHotkey=typeof m.stop_hotkey==='string'?m.stop_hotkey.slice(0,40):'Ctrl+Alt+F12';this.pid=m.pid;this.capabilities={clear_stop:m.clear_stop===true,session_reason:m.session_reason===true,remembered_approvals:m.remembered_approvals===true,access_tiers:m.access_tiers===true};this.ready();}
       if(m.ev==='error'){clearTimeout(this.bootTimer);this.bootReject(Object.assign(failure(['desktop_context_unavailable','input_lease_held','input_lease_unavailable','stop_hotkey_unavailable','input_monitoring_unavailable'].includes(m.code)?m.code:/^Ctrl\+Alt\+F12 is unavailable/.test(String(m.message))?'stop_hotkey_unavailable':/^Physical-input monitoring/.test(String(m.message))?'input_monitoring_unavailable':'guardian_start_failed',typeof m.message==='string'?m.message.slice(0,300):m.message),{native_code:typeof m.code==='string'?m.code.slice(0,64):null}));proc.kill();}
       if(m.ev==='state'){this.state=m.state;this.customCursor=m.custom_cursor;this.emit('state',m.state,m.reason);}
       if(m.ev==='human_resume'||m.ev==='host_resume')this.emit('resume',m.state,m.ev);
@@ -58,16 +60,54 @@ export class Guardian extends EventEmitter {
     });
     proc.on('close',(code,signal)=>{
       if(this.proc!==proc)return;
+      clearInterval(this.healthTimer);this.healthTimer=null;
       // Controls that never reported ready never showed a bar, held a hotkey
       // or released input to the agent, so their failed start is not a Stop.
       // Read before initialized is reset below.
       const neverReady=!this.initialized&&!this.expectedIdleExit;
-      clearTimeout(this.bootTimer);this.lastExit={code,signal};this.bootReject(failure('guardian_exited','Local controls exited before readiness. Run diagnostics; restarting cannot clear Stop.'));this.initialized=false;
+      clearTimeout(this.bootTimer);this.lastExit={code,signal,...(this.unresponsiveKilled?.pid===proc.pid?{unresponsive:true}:{})};this.bootReject(failure('guardian_exited','Local controls exited before readiness. Run diagnostics; restarting cannot clear Stop.'));this.initialized=false;
       this.proc=null;this.cleanupFailed=false;this.pipeFailed=false;this.state=this.expectedIdleExit||neverReady?'idle':'stopped';this.emit('state',this.state,this.expectedIdleExit?'normal_shutdown':neverReady?'guardian_start_failed':'guardian_exited');
       for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('Permission UI closed'));}this.pending.clear();
     });
     proc.on('error',e=>{if(this.proc!==proc)return;clearTimeout(this.bootTimer);this.bootReject(failure('guardian_spawn_failed',e.message));});
     await boot;
+  }
+  // Native controls that hang without exiting (seen with SIGSTOP) wedged the
+  // controller for good: Stop and End time out as unconfirmed, ready and
+  // shutdown refuse, and close() sends a SIGTERM a stopped process never gets.
+  // While no request is pending, ask the original process for a reply that
+  // changes nothing; after consecutive misses, kill that process (by its own
+  // handle) so the tested exit path takes over. A pending request is never
+  // pinged over: the access prompt blocks the controls for up to 90 s.
+  watchHealth(proc){
+    clearInterval(this.healthTimer);this.healthTimer=null;
+    if(!(this.healthIntervalMs>0))return;
+    let misses=0,waiting=false,last=this.now();
+    this.healthAlive=from=>{if(from===proc)misses=0;};
+    // A request that became pending after the check was sent (an access
+    // prompt opened meanwhile) explains the silence: not a miss.
+    const busy=()=>[...this.pending.values()].some(p=>!p.health);
+    const miss=()=>{
+      waiting=false;if(busy())return;misses++;
+      if(misses<this.healthMisses||this.proc!==proc)return;
+      clearInterval(this.healthTimer);this.healthTimer=null;
+      this.unresponsiveKilled={pid:proc.pid,misses};
+      try{process.stderr.write(`Local controls (pid ${proc.pid}) did not answer ${misses} checks; ending them so recovery can run.\n`);}catch{}
+      try{proc.kill('SIGKILL');}catch{}
+    };
+    const tick=()=>{
+      const now=this.now(),late=now-last>this.healthIntervalMs*2;last=now;
+      if(this.proc!==proc){clearInterval(this.healthTimer);this.healthTimer=null;return;}
+      // A late tick follows sleep or a stalled event loop; the process may be fine.
+      if(late){misses=0;return;}
+      if(waiting||this.closing||this.starting||!this.initialized||this.pending.size)return;
+      const id=++this.seq;waiting=true;
+      const timer=setTimeout(()=>{if(this.pending.get(id)?.health){this.pending.delete(id);miss();}},this.healthTimeoutMs);
+      timer.unref?.();
+      this.pending.set(id,{health:true,timer,resolve:()=>{waiting=false;misses=0;},reject:()=>{waiting=false;}});
+      if(this.send({op:'attach',id})===false){clearTimeout(timer);this.pending.delete(id);miss();}
+    };
+    this.healthTimer=setInterval(tick,this.healthIntervalMs);this.healthTimer.unref?.();
   }
   send(m){if(!this.pipeFailed&&this.proc&&!this.proc.killed&&!this.proc.stdin.destroyed){this.proc.stdin.write(JSON.stringify(m)+'\n');return true;}return false;}
   async request(m,{timeoutMs,existingProcess}={}){
