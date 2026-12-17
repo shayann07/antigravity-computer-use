@@ -881,6 +881,19 @@ func macContractTest() throws {
           !MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "esc", "then": "p"], label: "") else {
         throw AxonError("contract_test_failed", "A first/then tap key is misread, or a sensitive tap passes unchecked.")
     }
+    // at: 1 to 16 whole, rising moments within the burst; a chosen frame at the
+    // burst's end is taken just before release (FrameRequest.ParseAt, Due).
+    guard try macParseFrameAt(nil, totalMs: 1000) == nil, try macParseFrameAt("", totalMs: 1000) == nil,
+          try macParseFrameAt("500, 1000", totalMs: 1000) == [500, 1000], try macParseFrameAt([0, 250], totalMs: 1000) == [0, 250],
+          try macParseFrameAt((1...16).map { String($0 * 10) }.joined(separator: ","), totalMs: 1000)?.count == 16,
+          macFrameDue(1, count: 2, totalMs: 1000, at: [500, 1000]) == 960, macFrameDue(0, count: 2, totalMs: 1000, at: [500, 1000]) == 500,
+          macFrameDue(0, count: 4, totalMs: 2000, at: nil) == 500, macFrameDue(3, count: 4, totalMs: 2000, at: nil) == 1960 else {
+        throw AxonError("contract_test_failed", "Chosen frame moments are misread or mistimed.")
+    }
+    for refused in ["500,400", "500,500", "1001", "a", "-5", "1.5", "500,,600", (1...17).map { String($0) }.joined(separator: ",")] {
+        do { _ = try macParseFrameAt(refused, totalMs: 1000); throw AxonError("contract_test_failed", "Frame moments that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
     for refused in ["w+a", "cmd", "shift", "w:100", "a,b", "ctrl", "capslock", "nokey"] {
         do { _ = try macBurstTapKey(refused, "first"); throw AxonError("contract_test_failed", "A first/then tap that must be refused was accepted: \(refused)") }
         catch let error as AxonError { if error.code != "bad_keys" { throw error } }
@@ -1701,7 +1714,7 @@ func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [St
         throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
     }
     let cw = first.width, ch = first.height, gap = 4
-    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : 3
+    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : frames.count <= 9 ? 3 : 4
     let rows = (frames.count + cols - 1) / cols
     let sw = cols * cw + (cols - 1) * gap, sh = rows * ch + (rows - 1) * gap
     guard let ctx = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,

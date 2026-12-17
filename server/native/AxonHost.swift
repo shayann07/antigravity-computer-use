@@ -1208,6 +1208,32 @@ func macBurstTapKey(_ key: String?, _ name: String) throws -> CGKeyCode? {
     return try macParseKeyBurst(k + ":1")[0].keys.first
 }
 
+// at: the moments of a burst, in ms, to take each frame (FrameRequest.ParseAt):
+// 1 to 16, whole, rising, none after the burst ends. It sets the frame count.
+let macMaxFrames = 16
+func macParseFrameAt(_ value: Any?, totalMs: Int) throws -> [Int]? {
+    func bad(_ message: String) -> AxonError { AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed.") }
+    let spec: String
+    if let list = value as? [Any] { spec = list.map { "\($0)" }.joined(separator: ",") } else { spec = str(value) ?? "" }
+    if spec.isEmpty { return nil }
+    let parts = spec.replacingOccurrences(of: " ", with: "").split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+    if parts.count < 1 || parts.count > macMaxFrames { throw bad("at takes 1 to \(macMaxFrames) moments in milliseconds, for example \"500,2000,3500\".") }
+    var at: [Int] = [], last = -1
+    for part in parts {
+        guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let v = Int(part) else { throw bad("at takes whole milliseconds separated by commas.") }
+        if v <= last { throw bad("at moments must rise.") }
+        if v > totalMs { throw bad("at moment \(v) ms is after the burst ends at \(totalMs) ms.") }
+        at.append(v); last = v
+    }
+    return at
+}
+// When frame i is due: a chosen moment (the burst's end itself is taken just
+// before the keys are released), or evenly spaced with the last just before release.
+func macFrameDue(_ i: Int, count: Int, totalMs: Int, at: [Int]?) -> Int {
+    if let at = at { return min(at[i], max(0, totalMs - 40)) }
+    return i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
+}
+
 // Takes evenly spaced pictures of the window on a second thread while a burst
 // holds its keys, so the burst's own timing loop is never delayed by a
 // capture. The capture filter is resolved before the burst starts, so this
@@ -1216,11 +1242,11 @@ func macBurstTapKey(_ key: String?, _ name: String) throws -> CGKeyCode? {
 // before: a capture takes about 100 ms on a large window, more on a busy Mac,
 // and waiting made that the real spacing and dropped the last frames.
 final class MacBurstRecorder {
-    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int
+    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]?
     private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
     private var frames: [(Int, CGImage, String)] = [], stopping = false
-    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int) {
-        self.filter = filter; self.rect = rect; self.count = max(1, min(8, count)); self.totalMs = totalMs; self.width = width
+    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]? = nil) {
+        self.filter = filter; self.rect = rect; self.at = at; self.count = at?.count ?? max(1, min(macMaxFrames, count)); self.totalMs = totalMs; self.width = width
     }
     private var isStopping: Bool { lock.lock(); defer { lock.unlock() }; return stopping }
     func start(_ started: UInt64) {
@@ -1229,7 +1255,7 @@ final class MacBurstRecorder {
             let pending = DispatchGroup()
             for i in 0..<count {
                 // Evenly spaced; the last one just before the keys are released.
-                let due = i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
+                let due = macFrameDue(i, count: count, totalMs: totalMs, at: at)
                 while !isStopping && Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) < due { Thread.sleep(forTimeInterval: 0.005) }
                 if isStopping { break }
                 let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
@@ -1267,12 +1293,13 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         return event
     }
     let total = segments.reduce(0) { $0 + $1.ms }
-    let frameCount = max(0, min(8, int(a["frames"], 0)))
+    let frameAt = try macParseFrameAt(a["at"], totalMs: total)
+    let frameCount = frameAt?.count ?? max(0, min(macMaxFrames, int(a["frames"], 0)))
     var recorder: MacBurstRecorder?
     if frameCount > 0 {
         do {
             let target = try macCaptureTarget(a)
-            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))))
+            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))), at: frameAt)
         } catch let error as AxonError { res["sheet_error"] = error.message }
     }
     // Between key events only the cheap Stop and control-state checks run;
