@@ -1011,8 +1011,10 @@ export class Runtime {
       // glow; native accepts it only for an approved app.
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
-      // from capture, exactly as burst does, and always show them again.
-      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys))||op==='record_human'&&(Number(payload.frames)>0||payload.at!=null||!!payload.__record_path);
+      // from capture, exactly as burst does, and always show them again. macOS
+      // films only the target window (desktopIndependentWindow), so its bar is
+      // never in a frame and stays up with Stop for the whole burst.
+      const filming=process.platform!=='darwin'&&(op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys))||op==='record_human'&&(Number(payload.frames)>0||payload.at!=null||!!payload.__record_path));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}

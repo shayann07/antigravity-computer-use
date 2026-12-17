@@ -33,14 +33,21 @@ test('a timed key burst observes with no settle; a plain key keeps the 180 ms se
  s=await withKey(stub());await key(s.r,{keys:'d'});assert.equal(s.observed[0].settle_ms,180,'a key named d is not a burst');
 });
 
-test('a filmed burst hides local controls around the keys, even when the driver throws',async()=>{
+const onPlatform=async(platform,run)=>{const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:platform});try{return await run();}finally{Object.defineProperty(process,'platform',real);}};
+test('macOS films only the target window, so the bar and its Stop stay on screen during a filmed burst',()=>onPlatform('darwin',async()=>{
+ // The Mac burst films SCContentFilter(desktopIndependentWindow:): the bar is
+ // never in a frame. Hiding it took Stop away for the whole burst (live, 17 Dec).
+ const s=await withKey(stub());await key(s.r,{keys:'w:100',frames:3});
+ assert(s.events.includes('key'));assert(!s.events.includes('capture')&&!s.events.includes('capture_end'),JSON.stringify(s.events));
+}));
+test('a filmed burst hides local controls around the keys, even when the driver throws',()=>onPlatform('win32',async()=>{
  let s=await withKey(stub());await key(s.r,{keys:'w:100',frames:3});
  const k=s.events.indexOf('key');assert(k>0);assert.equal(s.events.lastIndexOf('capture',k),s.events.indexOf('capture'));assert(s.events.indexOf('capture')<k&&s.events.indexOf('capture_end')>k,JSON.stringify(s.events));
  s=await withKey(stub({throwOnKey:true}));
  await assert.rejects(key(s.r,{keys:'w:100',frames:3}),e=>e.code==='input_outcome_unknown');
  assert(s.events.includes('capture')&&s.events.indexOf('capture_end')>s.events.indexOf('key'),JSON.stringify(s.events));
  s=await withKey(stub());await key(s.r,{keys:'w:100'});assert(!s.events.includes('capture'),'no frames, no hiding');
-});
+}));
 
 test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames before any key is sent',async()=>{
  const real=Object.getOwnPropertyDescriptor(process,'platform');
