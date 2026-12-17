@@ -651,7 +651,7 @@ namespace Axon
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
                     IntPtr fgBefore = tracked ? Native.GetForegroundWindow() : IntPtr.Zero;
-                    try { if (op == "snapshot" || op == "screenshot" || op == "describe" || op == "wait_for") ControlFence.Before(op,a,"",true); if (IsActingOp(op) || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") ControlFence.Before(op, a, PreviewLabel(a)); result = Dispatch(op, a); }
+                    try { if (op == "snapshot" || op == "screenshot" || op == "describe" || op == "wait_for" || op == "watch_burst") ControlFence.Before(op,a,"",true); if (IsActingOp(op) || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") ControlFence.Before(op, a, PreviewLabel(a)); result = Dispatch(op, a); }
                     finally
                     {
                         _busy = false; sw.Stop();
@@ -706,6 +706,7 @@ namespace Axon
                 case "type": return OpType(a);
                 case "set_value": return OpSetValue(a);
                 case "key": return OpKey(a);
+                case "watch_burst": return OpWatchBurst(a);
                 case "hold": return OpHold(a);
                 case "look": return OpLook(a);
                 case "record_human": return OpRecordHuman(a);
@@ -4062,6 +4063,19 @@ namespace Axon
         // Each segment holds its keys for that many milliseconds; a key present in
         // consecutive segments stays down. Every key is released at the end, on
         // Stop or Esc, and when the target window loses the foreground.
+        // Watching a window for a set time with the burst's frames, read, listen,
+        // record and pacing, under the observation grant only: no keys, no
+        // pad, no foreground change and no input lease (#213).
+        static object OpWatchBurst(Dictionary<string, object> a)
+        {
+            foreach (string k in new[] { "keys", "first", "then", "hold_after_ms" })
+                if (Get(a, k) != null) throw new AxonError("bad_arguments", "A watch sends no input, so it takes no " + k + ". Use key for a burst. Nothing was recorded.", null);
+            if (HwndArg(a) == IntPtr.Zero) throw new AxonError("bad_arguments", "A watch needs the approved window. Nothing was recorded.", null);
+            long ms = Math.Max(500, Math.Min(KeyBurstPolicy.MaxMs, Long(Get(a, "ms"), 3000)));
+            List<string> parts = new List<string>();
+            for (long left = ms; left > 0; left -= 9999) parts.Add("none:" + Math.Min(9999, left).ToString(CultureInfo.InvariantCulture));
+            return OpKeyBurst(a, string.Join(",", parts.ToArray()));
+        }
         static object OpKeyBurst(Dictionary<string, object> a, string spec)
         {
             List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
@@ -4084,7 +4098,12 @@ namespace Axon
             Dictionary<string, object> res = new Dictionary<string, object>();
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
-            RequireForeground(window, a, res);
+            // A watch presses nothing, so it never takes the foreground, never
+            // touches held keys and keeps going when the person switches away;
+            // Stop and Esc still end it.
+            bool watchOnly = KeyBurstPolicy.PressesNothing(segments) && firstVk == 0 && thenVk == 0 && Long(Get(a, "hold_after_ms"), 0) <= 0;
+            if (watchOnly) res["watch_only"] = true;
+            else RequireForeground(window, a, res);
             // A virtual Xbox pad, plugged once and kept for the session so the
             // game never sees it come and go between calls. Plugged before the
             // burst's clock starts, so timing is unchanged.
@@ -4114,50 +4133,14 @@ namespace Axon
             bool keepHeld = false;
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            // Optional frames, captured on a second thread so segment timing is untouched.
-            int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
+            // Frames, reading, hearing, video and pacing run beside the keys.
             long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
-            long[] frameAt = FrameRequest.ParseAt(Str(Get(a, "at")), totalMs);
-            // Crops arrive as fractions of the window, converted by the runtime
-            // from the pixels of the caller's last full image.
-            double[] cropF = FrameRequest.ParseFractions(Get(a, "crop_fractions"), "crop"), hudF = FrameRequest.ParseFractions(Get(a, "hud_fractions"), "hud");
-            List<double[]> readF = FrameRequest.ParseRegions(Get(a, "read_fractions"), "read");
-            if (frameAt != null) frameCount = frameAt.Length;
-            if (frameCount == 0 && (cropF != null || hudF != null || readF != null)) throw new AxonError("bad_arguments", "crop, hud and read apply to burst frames: add frames or at. No input was sent.", null);
-            // Read alone answers in numbers: the picture is sent only when asked.
-            bool wantSheet = Bool(Get(a, "sheet"), readF == null);
-            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF, readF) : null;
-            List<SheetFrame> shots = null; bool finished = false;
-            // Optional hearing: the approved window's own process tree only.
-            AudioListener listener = null; float[] heard = null;
-            if (Bool(Get(a, "listen"), false))
-            {
-                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "listen needs the approved window. No input was sent.", null);
-                uint audioPid; Native.GetWindowThreadProcessId(window, out audioPid);
-                listener = new AudioListener(audioPid, clock);
-                listener.Start(500);
-            }
-            // Optional video: the runtime names the file, under its own data folder.
-            BurstVideo video = null; bool filmed = false;
-            string recordPath = Str(Get(a, "__record_path"));
-            if (!string.IsNullOrEmpty(recordPath))
-            {
-                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record needs the approved window. No input was sent.", null);
-                video = new BurstVideo(window, recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
-                video.Start(3000);
-            }
-            // Optional frame pacing: present times of the approved window.
-            BurstPacing pacing = null; List<long> paced = null;
-            if (Bool(Get(a, "pacing"), false))
-            {
-                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "pacing needs the approved window. No input was sent.", null);
-                pacing = new BurstPacing(window);
-                pacing.Start(1500);
-            }
+            BurstCapture cap = BurstCapture.Open(a, window, totalMs, clock, "No input was sent.");
+            bool finished = false;
             // Listening, video and pacing take a moment to start; keys, segment
             // ends, frame moments and held_ms all count from the first key.
             long keysFrom = clock.ElapsedMilliseconds, keysUntil = -1;
-            if (recorder != null) recorder.Start(keysFrom);
+            cap.Begin(keysFrom);
             int done = 0, misses = 0;
             long scheduled = keysFrom;
             bool focusLost = false, released = true;
@@ -4166,6 +4149,7 @@ namespace Axon
             // reports progress as it goes (at most every 100 ms and at each
             // segment end); the controller keeps the last report for a Stop reply.
             long lastProgress = -1000;
+            long lastGuardCheck = -1000;
             Action<bool> progress = delegate(bool force)
             {
                 long now = clock.ElapsedMilliseconds;
@@ -4185,7 +4169,7 @@ namespace Axon
             try
             {
                 // Adopted inside the try, so its finally owns the keys from here.
-                down = _holds.Adopt(window);
+                if (!watchOnly) down = _holds.Adopt(window);
                 if (down.Count > 0) res["adopted_keys"] = keyNames(down);
                 for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
@@ -4209,6 +4193,7 @@ namespace Axon
                     long end = scheduled;
                     while (clock.ElapsedMilliseconds < end)
                     {
+                        if (watchOnly) { if (clock.ElapsedMilliseconds - lastGuardCheck >= 100) { lastGuardCheck = clock.ElapsedMilliseconds; ControlFence.Check(); } progress(false); System.Threading.Thread.Sleep((int)Math.Max(1, Math.Min(15, end - clock.ElapsedMilliseconds))); continue; }
                         ControlFence.CheckKeyboard();
                         IntPtr fg = Native.GetForegroundWindow();
                         // The foreground can read as nothing for an instant while
@@ -4270,11 +4255,7 @@ namespace Axon
                 if (keysUntil < 0) keysUntil = clock.ElapsedMilliseconds;
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
-                if (recorder != null) shots = recorder.Stop();
-                if (listener != null) heard = listener.Stop();
-                if (video != null) filmed = video.Stop();
-                if (pacing != null) paced = pacing.Stop();
-                if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
+                cap.Stop(finished);
             }
             // A Stop between key events leaves a known partial burst once every
             // key is released: report it with the fields a finished burst carries.
@@ -4292,32 +4273,7 @@ namespace Axon
                 if (res.ContainsKey("first_sent")) details["first_sent"] = res["first_sent"];
                 throw new AxonError(stopped.Code, stopped.Message, stopped.Hint) { Details = details };
             }
-            if (shots != null)
-            {
-                List<object> figures = new List<object>();
-                foreach (SheetFrame f in shots)
-                {
-                    Dictionary<string, object> row = new Dictionary<string, object>();
-                    row["at_ms"] = f.AtMs; row["captured"] = f.Image != null;
-                    if (f.Brightness >= 0) row["brightness"] = f.Brightness;
-                    if (f.Changed >= 0) row["changed"] = f.Changed;
-                    if (f.Read != null) row["read"] = new List<object>(f.Read);
-                    figures.Add(row);
-                }
-                res["frame_figures"] = figures;
-                if (recorder != null && recorder.ReadUnavailable) res["read_unavailable"] = "Windows OCR was missing or too slow on some frames; those values are null.";
-                try { if (wantSheet) res["sheet"] = FrameSheet.Compose(shots, 70); }
-                catch (AxonError e) { res["sheet_error"] = e.Message; }
-                finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
-            }
-            if (listener != null) AudioReport(res, listener, heard, keysFrom);
-            if (video != null) VideoReport(res, video, filmed, recordPath, keysFrom);
-            if (pacing != null)
-            {
-                Dictionary<string, object> figures = pacing.Error == null ? BurstPacing.Figures(paced) : null;
-                if (figures != null) res["pacing"] = figures;
-                else res["pacing_unavailable"] = pacing.Error != null ? "No frame timing: " + pacing.Error + "." : "No frame timing: the window showed fewer than 3 new frames (a still picture sends none).";
-            }
+            cap.Report(res, keysFrom);
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
@@ -4326,6 +4282,101 @@ namespace Axon
             // refusal: the agent observes and decides, it never replays the burst.
             if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; res["released_keys"] = heldAtInterrupt ?? new List<object>(); }
             return res;
+        }
+
+        // The capture that runs beside a timed burst, a watch or a recording:
+        // frames (with crops, HUD insets and read regions), the app's sound,
+        // a video and frame pacing. Every part is optional and runs on its own
+        // thread; all times count from Begin.
+        sealed class BurstCapture
+        {
+            BurstRecorder recorder; List<SheetFrame> shots;
+            AudioListener listener; float[] heard;
+            BurstVideo video; bool filmed; string recordPath;
+            BurstPacing pacing; List<long> paced;
+            bool wantSheet;
+            internal bool Any { get { return recorder != null || listener != null || video != null || pacing != null; } }
+            internal static BurstCapture Open(Dictionary<string, object> a, IntPtr window, long totalMs, System.Diagnostics.Stopwatch clock, string unsent)
+            {
+                BurstCapture c = new BurstCapture();
+                int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
+                long[] frameAt = FrameRequest.ParseAt(Str(Get(a, "at")), totalMs);
+                // Crops arrive as fractions of the window, converted by the runtime
+                // from the pixels of the caller's last full image.
+                double[] cropF = FrameRequest.ParseFractions(Get(a, "crop_fractions"), "crop"), hudF = FrameRequest.ParseFractions(Get(a, "hud_fractions"), "hud");
+                List<double[]> readF = FrameRequest.ParseRegions(Get(a, "read_fractions"), "read");
+                if (frameAt != null) frameCount = frameAt.Length;
+                if (frameCount == 0 && (cropF != null || hudF != null || readF != null)) throw new AxonError("bad_arguments", "crop, hud and read apply to burst frames: add frames or at. " + unsent, null);
+                // Read alone answers in numbers: the picture is sent only when asked.
+                c.wantSheet = Bool(Get(a, "sheet"), readF == null);
+                if (frameCount > 0 && window != IntPtr.Zero) c.recorder = new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF, readF);
+                // Optional hearing: the approved window's own process tree only.
+                if (Bool(Get(a, "listen"), false))
+                {
+                    if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "listen needs the approved window. " + unsent, null);
+                    uint audioPid; Native.GetWindowThreadProcessId(window, out audioPid);
+                    c.listener = new AudioListener(audioPid, clock);
+                    c.listener.Start(500);
+                }
+                // Optional video: the runtime names the file, under its own data folder.
+                c.recordPath = Str(Get(a, "__record_path"));
+                if (!string.IsNullOrEmpty(c.recordPath))
+                {
+                    if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record needs the approved window. " + unsent, null);
+                    c.video = new BurstVideo(window, c.recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
+                    c.video.Start(3000);
+                }
+                // Optional frame pacing: present times of the approved window.
+                if (Bool(Get(a, "pacing"), false))
+                {
+                    if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "pacing needs the approved window. " + unsent, null);
+                    c.pacing = new BurstPacing(window);
+                    c.pacing.Start(1500);
+                }
+                return c;
+            }
+            // Listening, video and pacing take a moment to start; frame moments count from here.
+            internal void Begin(long from) { if (recorder != null) recorder.Start(from); }
+            // Removes the video file, for a recording whose content must not be kept.
+            internal void Discard() { if (video != null) { try { System.IO.File.Delete(recordPath); } catch { } } }
+            // Stops every part on every exit, so no capture thread outlives the call.
+            internal void Stop(bool finished)
+            {
+                if (recorder != null) shots = recorder.Stop();
+                if (listener != null) heard = listener.Stop();
+                if (video != null) filmed = video.Stop();
+                if (pacing != null) paced = pacing.Stop();
+                if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
+            }
+            internal void Report(Dictionary<string, object> res, long from)
+            {
+                if (shots != null)
+                {
+                    List<object> figures = new List<object>();
+                    foreach (SheetFrame f in shots)
+                    {
+                        Dictionary<string, object> row = new Dictionary<string, object>();
+                        row["at_ms"] = f.AtMs; row["captured"] = f.Image != null;
+                        if (f.Brightness >= 0) row["brightness"] = f.Brightness;
+                        if (f.Changed >= 0) row["changed"] = f.Changed;
+                        if (f.Read != null) row["read"] = new List<object>(f.Read);
+                        figures.Add(row);
+                    }
+                    res["frame_figures"] = figures;
+                    if (recorder != null && recorder.ReadUnavailable) res["read_unavailable"] = "Windows OCR was missing or too slow on some frames; those values are null.";
+                    try { if (wantSheet) res["sheet"] = FrameSheet.Compose(shots, 70); }
+                    catch (AxonError e) { res["sheet_error"] = e.Message; }
+                    finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
+                }
+                if (listener != null) AudioReport(res, listener, heard, from);
+                if (video != null) VideoReport(res, video, filmed, recordPath, from);
+                if (pacing != null)
+                {
+                    Dictionary<string, object> figures = pacing.Error == null ? BurstPacing.Figures(paced) : null;
+                    if (figures != null) res["pacing"] = figures;
+                    else res["pacing_unavailable"] = pacing.Error != null ? "No frame timing: " + pacing.Error + "." : "No frame timing: the window showed fewer than 3 new frames (a still picture sends none).";
+                }
+            }
         }
 
         // ---- keys held between calls (#203) ---------------------------------
@@ -4433,6 +4484,9 @@ namespace Axon
                 }
                 r["type"] = "xbox360";
                 r["slot"] = (long)_pad.Serial;
+                // The pad stays plugged for the session: plugged_now is true only
+                // on the burst that plugged it (#213 read false as unplugged).
+                r["plugged"] = true;
                 r["plugged_now"] = fresh;
                 return r;
             }
@@ -4555,12 +4609,18 @@ namespace Axon
             long sessionLeft = Long(Get(a, "__session_left_ms"), -1);
             if (sessionLeft >= 0) limit = Math.Max(0, Math.Min(limit, sessionLeft - 1000));
             long idleEnd = Math.Max(500, Math.Min(60000, Long(Get(a, "idle_end_ms"), 2000)));
+            // Frames, reading, sound, video and pacing of the same play (#213):
+            // a recording that captures is held to CaptureMaxMs.
+            bool capturing = Get(a, "frames") != null || Get(a, "at") != null || Bool(Get(a, "listen"), false) || !string.IsNullOrEmpty(Str(Get(a, "__record_path"))) || Bool(Get(a, "pacing"), false);
+            if (capturing) limit = Math.Min(limit, HumanRecording.CaptureMaxMs);
             // Our own virtual pad is never recorded as the person's.
             bool padOk = _pad == null;
             var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
             var keys = new List<HumanKeyEvent>();
             var pad = new List<HumanPadSample>();
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            BurstCapture cap = null;
+            bool completed = false;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             string ended = "time", lastPad = null;
@@ -4581,12 +4641,16 @@ namespace Axon
             long lastGuardCheck = 0, nextRefocus = 0;
             int ignoredKeys = 0;
             bool password = false;
+            // Opened after the password check, so a refusal leaves nothing running.
+            if (capturing) cap = BurstCapture.Open(a, window, limit, clock, "Nothing was recorded.");
             Overlay.Status("recording your keys in this window");
             // The worker runs without the presence hook (the guardian owns it),
             // so a recording installs it for its own duration only.
             bool ownHook = !Presence.Running;
             if (ownHook) Presence.Start();
             Presence.HumanSink = sink;
+            // Capture times count from the recording's start, as key times do.
+            if (cap != null) cap.Begin(0);
             try
             {
                 if (!Presence.HooksOk) throw new AxonError("record_unavailable", "Windows did not allow the keyboard hook; nothing was recorded.", null);
@@ -4631,12 +4695,16 @@ namespace Axon
                     if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
                     System.Threading.Thread.Sleep(8);
                 }
+                completed = true;
             }
             finally
             {
                 Presence.HumanSink = null;
                 if (ownHook) Presence.Stop();
                 Overlay.Status("");
+                // Every capture thread stops on every exit; frames are kept
+                // only for a recording that ended normally without a password box.
+                if (cap != null) cap.Stop(completed && !password);
             }
             long end = clock.ElapsedMilliseconds;
             if (ended == "idle") end = lastChange;
@@ -4656,6 +4724,8 @@ namespace Axon
             if (focusLost) res["focus_lost"] = true;
             // How many presses went to another window: a count only, never which keys.
             if (ignoredKeys > 0) res["ignored_keys"] = ignoredKeys;
+            // A password box discards the pictures and video with the keys.
+            if (cap != null) { if (password) cap.Discard(); else cap.Report(res, 0); }
             return res;
         }
 

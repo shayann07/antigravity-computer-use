@@ -30,6 +30,9 @@ namespace Axon {
         // so a forgotten recording cannot listen for long. A recording longer
         // than one burst allows comes back as several bursts, replayed in order.
         internal const int MaxRecordMs = 600000, MaxBursts = 200;
+        // A recording that also films, hears or times frames is held to a
+        // minute, inside the burst video's own 70 s limit.
+        internal const int CaptureMaxMs = 60000;
 
         // Burst key name for a virtual-key code, or null when a burst cannot send it.
         // Esc, Win, Alt and Ctrl are never replayed (a burst refuses them).

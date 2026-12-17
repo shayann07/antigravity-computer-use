@@ -54,7 +54,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  human_free_stop_hotkey:entry(H,null,'The human frees Ctrl+Alt+F12 or its fallback Ctrl+Alt+Shift+F12: usually by turning off Intel graphics hotkeys (igfxEM.exe), or by closing another computer-use helper or an older Computer Use; then the agent runs end, then ready.','Control never starts without its emergency Stop hotkey.'),
  await_legacy_owner_shutdown:entry(H,null,'The human closes the older controller that still owns the desktop.','The older controller cannot be ended by this one.'),
  inspect_prior_input_cleanup:entry(O,'diagnostics','Run diagnostics once and report the incident ID; the previous task may have sent input, so do not end or replay until its cleanup is verified. controls shows the bar with Stop available.'),
- inspect_input_cleanup:entry(O,'diagnostics','Run diagnostics once; do not restart or replay until cleanup is confirmed.'),
+ inspect_input_cleanup:entry(O,'diagnostics','Run diagnostics once. When status shows no input held and the native worker has exited, run stop once: it confirms the cleanup only with proof, and the next ready starts a fresh task. Never replay the interrupted action, and do not restart the controller.'),
  inspect_stop_persistence_without_restart:entry(O,'diagnostics','Run diagnostics once; private storage must be writable before control resumes.'),
  inspect_stop_recovery:entry(O,'diagnostics','Run diagnostics once and report the incident ID.'),
  inspect_diagnostics:entry(O,'diagnostics','Run diagnostics once and report the incident ID; do not repeat the failing command.'),

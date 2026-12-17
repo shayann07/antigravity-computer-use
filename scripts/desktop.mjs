@@ -269,6 +269,8 @@ export async function main(){
   }
   if(rest[0]==='--help'){printReply(describeCommand(command));return;}
   if(command==='describe'||(command==='--help'&&rest[0])){
+    // describe --command NAME is the form its own schema names (#213).
+    if(command==='describe')for(let i=rest.indexOf('--command');i>=0;i=rest.indexOf('--command'))rest.splice(i,1);
     if(rest[0]==='--all')printReply({commands:[...LIFECYCLE,...TOOLS.map(tool=>describeCommand(tool.name))]});
     else if(rest.length>1)printReply({commands:rest.map(describeCommand)});
     else printReply(rest[0]?describeCommand(rest[0]):{commands:[...LIFECYCLE,...TOOLS.map(tool=>({command:tool.name.replace(/^computer_/,''),description:tool.description}))].map(({command,description})=>({command,description}))});return;

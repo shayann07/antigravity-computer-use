@@ -210,3 +210,25 @@ test('a macOS refusal of a Windows-only option keeps the observation for the nex
   }
  }finally{Object.defineProperty(process,'platform',real);}
 });
+
+// #213: one recording returns the person's keys with pictures, read-outs, sound, video and pacing of that play.
+test('record_human takes the burst capture options, held to a minute, and says so on the card',{skip:process.platform==='darwin'},async()=>{
+ const {approvalText}=await import('../server/runtime.mjs');
+ const s=await withKey(stub());s.r.deadline=Date.now()+3600000;s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await record(s.r,{ms:300000,frames:6,read:[700,394,700,394],listen:true,record:true,pacing:true});
+ const p=s.r.lastPayload;
+ assert.equal(p.ms,60000,'a recording that captures is held to a minute');
+ assert.deepEqual(p.read_fractions,[[0.5,0.5,0.5,0.5]]);assert.equal(p.read,undefined);
+ assert.match(p.__record_path,/record-[0-9a-f-]+\.mp4$/);
+ assert.deepEqual(s.events.filter(e=>e==='capture'||e==='capture_end'),['capture','capture_end'],'filming hides the local controls and shows them again');
+ const card=approvalText('record_human',{ms:300000,frames:6,record:true,listen:true},{path:'C:/Games/Game.exe'});
+ assert.match(card,/for up to 60 seconds/);assert.match(card,/your keys are not saved/);
+ assert.match(card,/It also takes pictures of that window, films that window and hears that app's sound; those are kept/);
+ assert.doesNotMatch(approvalText('record_human',{ms:300000},{path:'C:/Games/Game.exe'}),/It also/);
+ // Without capture the 10-minute ceiling stands and no video path is chosen.
+ const plain=await withKey(stub());plain.r.deadline=Date.now()+3600000;await record(plain.r,{ms:300000,__record_path:'C:/evil.mp4'});
+ assert.equal(plain.r.lastPayload.ms,300000);assert.equal(plain.r.lastPayload.__record_path,undefined);
+ const bad=await withKey(stub());bad.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await assert.rejects(record(bad.r,{frames:2,read:[0,0,10]}),e=>e.code==='bad_arguments'&&/Nothing was recorded/.test(e.message));
+ assert(!bad.events.includes('record_human'));
+});

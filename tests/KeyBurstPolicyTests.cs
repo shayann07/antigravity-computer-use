@@ -24,6 +24,9 @@ internal static class KeyBurstPolicyTests {
         if (g[1].Pad == null || g[1].Pad.LT != 1 || g[1].Keys.Count != 0) throw new Exception("bare trigger is full");
         if (g[2].Pad != null || g[3].Pad != null || !Axon.KeyBurstPolicy.UsesPad(g)) throw new Exception("rest segments");
         if (Axon.KeyBurstPolicy.UsesPad(p)) throw new Exception("keyboard burst uses no pad");
+        // A burst of only none segments presses nothing: a watch (#213).
+        if (!Axon.KeyBurstPolicy.PressesNothing(Axon.KeyBurstPolicy.Parse("none:9999,none:5001", Vk))) throw new Exception("none-only presses nothing");
+        if (Axon.KeyBurstPolicy.PressesNothing(p) || Axon.KeyBurstPolicy.PressesNothing(g) || Axon.KeyBurstPolicy.PressesNothing(Axon.KeyBurstPolicy.Parse("none:100,pad.a:10", Vk))) throw new Exception("a key or pad control is pressing");
         var edges = Axon.KeyBurstPolicy.Parse("pad.lx=-1+pad.ly=1+pad.rx=0+pad.ry=-0.001+pad.lt=0+pad.rt=1:10", Vk)[0].Pad;
         if (edges.LX != -1 || edges.LY != 1 || edges.RY != -0.001 || edges.RT != 1) throw new Exception("pad edges");
         var all = new List<string>(); foreach (string b in Axon.KeyBurstPolicy.PadButtons) all.Add("pad." + b);
