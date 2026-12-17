@@ -216,6 +216,36 @@ func macIsPassThroughOverlay(ownerName: String, ownerPath: String?, layer: Int32
     guard ownerName == "MenuBarAgent", let ownerPath, ownerPath.hasPrefix("/System/"), layer > 0 else { return false }
     return displays.contains { !$0.isEmpty && bounds.contains($0) }
 }
+// Notification Center keeps a full-display window above normal windows while a
+// notification or widget is up (seen on an Intel Mac, macOS 26.7.3, 17 Dec:
+// layer 21, 1792x1120, alpha 1, for minutes after a restart), so every
+// physical click read as covered. Only that macOS program, only from /System,
+// only above normal windows and only when it spans a whole display. Unlike
+// MenuBarAgent it can hold a real banner anywhere inside that window, so it is
+// looked through only where the system-wide hit test lands in the target
+// window (macLookThroughNotifications); a banner under the point still covers.
+let macNotificationCenterPath = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
+func macIsNotificationLayer(ownerPath: String?, layer: Int32, bounds: CGRect, displays: [CGRect]) -> Bool {
+    guard ownerPath == macNotificationCenterPath, layer > 0 else { return false }
+    return displays.contains { !$0.isEmpty && bounds.contains($0) }
+}
+// Marks Notification Center's full-display layers at the point as looked
+// through, only when the element the system would hit there is the target's.
+func macLookThroughNotifications(_ rows: [MacStackRow], point: CGPoint, hitIsTarget: () -> Bool) -> [MacStackRow] {
+    guard rows.contains(where: { $0.notificationLayer && $0.bounds.contains(point) }), hitIsTarget() else { return rows }
+    return rows.map { row in var row = row; if row.notificationLayer && row.bounds.contains(point) { row.lookThrough = true }; return row }
+}
+// The element the window server would deliver a click at the point to,
+// asked system-wide, belongs to the target app and sits in the target window.
+func macSystemHitInTarget(_ point: CGPoint, window: AXUIElement, pid: pid_t) -> Bool {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let element = hit else { return false }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return false }
+    return macElementInWindow(element, window)
+}
 // The Dock and the Window Server are looked through by the occlusion check.
 // The Dock is known only by its macOS executable: its window owner name is
 // localized (#200: "程序坞" on Simplified Chinese macOS), and another app
@@ -254,7 +284,7 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
     let guardian = guardianRecord.count == 2 ? Int32(guardianRecord[0]) : nil
     let guardianAlive = guardian != nil && (try? macProcessStart(guardian!)) == String(guardianRecord.last ?? "")
     let ownExecutable = macExecutablePath(getpid())
-    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:]
+    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:], paths: [Int32: String?] = [:]
     let displays = macDisplayRects()
     return windows.map { candidate in
         let owner = (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
@@ -269,12 +299,15 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
         let bounds = (candidate[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
         let ownerName = candidate[kCGWindowOwnerName as String] as? String ?? "", layer = (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0
         let passThrough = !own && ownerName == "MenuBarAgent" && macIsPassThroughOverlay(ownerName: ownerName, ownerPath: macExecutablePath(owner), layer: layer, bounds: bounds, displays: displays)
+        let ownerPath: String?
+        if let cached = paths[owner] { ownerPath = cached } else { ownerPath = macExecutablePath(owner); paths[owner] = ownerPath }
+        let notificationLayer = !own && macIsNotificationLayer(ownerPath: ownerPath, layer: layer, bounds: bounds, displays: displays)
         let lookThrough: Bool
         if let cached = systemLayers[owner] { lookThrough = cached }
         else { lookThrough = !own && macIsLookThroughSystem(ownerName: ownerName, ownerPath: macExecutablePath(owner)); systemLayers[owner] = lookThrough }
         return MacStackRow(number: (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0, owner: owner,
                            ownerName: ownerName, layer: layer,
-                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough)
+                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough, notificationLayer: notificationLayer)
     }
 }
 // A stroke's target, resolved once before its first event: the window number
@@ -314,7 +347,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
     }
     guard let expected = windowNumber(window: window, pid: pid, title: title, rect: rect),
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw AxonError("obscured", "The target point cannot be verified.") }
-    let rows = macStackRows(windows)
+    let rows = macLookThroughNotifications(macStackRows(windows), point: point) { macSystemHitInTarget(point, window: window, pid: pid) }
     switch macTopWindowVerdict(rows, point: point, expected: expected, pid: pid) {
     case .target: return
     case .covered:
@@ -331,7 +364,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
 }
 
 // One on-screen window, front to back, as the occlusion check sees it.
-struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false }
+struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false; var notificationLayer: Bool = false }
 enum MacTopWindow { case target, covered, none }
 // The frontmost window at the point decides. This runtime's own chrome, the
 // Dock and the Window Server are looked through. The approved window wins
@@ -1076,6 +1109,21 @@ func macContractTest() throws {
           macTopWindowVerdict([overlay, docWindow], point: at, expected: 5, pid: 7) == .target,
           macTopWindowVerdict([overlay, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
         throw AxonError("contract_test_failed", "The MenuBarAgent overlay rule passes the wrong windows.")
+    }
+    // Notification Center's full-display layer is looked through only where the
+    // system-wide hit lands in the target; a banner under the point still covers.
+    let notice = MacStackRow(number: 8, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: display, own: false, notificationLayer: true)
+    let banner = MacStackRow(number: 10, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), own: false)
+    guard macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 0, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter", layer: 21, bounds: display, displays: [display]),
+          macTopWindowVerdict([notice, docWindow], point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .target,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { false }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, behind, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([banner, notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered else {
+        throw AxonError("contract_test_failed", "Notification Center's full-display layer is looked through without a hit in the target, or a banner passes.")
     }
     // #200: the Dock is known by its executable, whatever its localized owner name.
     let dockLayer = MacStackRow(number: 7, owner: 3, ownerName: "程序坞", layer: 20, alpha: 1, bounds: display, own: false, lookThrough: true)
