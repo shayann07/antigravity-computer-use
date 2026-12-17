@@ -216,6 +216,36 @@ func macIsPassThroughOverlay(ownerName: String, ownerPath: String?, layer: Int32
     guard ownerName == "MenuBarAgent", let ownerPath, ownerPath.hasPrefix("/System/"), layer > 0 else { return false }
     return displays.contains { !$0.isEmpty && bounds.contains($0) }
 }
+// Notification Center keeps a full-display window above normal windows while a
+// notification or widget is up (seen on an Intel Mac, macOS 26.7.3, 17 Dec:
+// layer 21, 1792x1120, alpha 1, for minutes after a restart), so every
+// physical click read as covered. Only that macOS program, only from /System,
+// only above normal windows and only when it spans a whole display. Unlike
+// MenuBarAgent it can hold a real banner anywhere inside that window, so it is
+// looked through only where the system-wide hit test lands in the target
+// window (macLookThroughNotifications); a banner under the point still covers.
+let macNotificationCenterPath = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
+func macIsNotificationLayer(ownerPath: String?, layer: Int32, bounds: CGRect, displays: [CGRect]) -> Bool {
+    guard ownerPath == macNotificationCenterPath, layer > 0 else { return false }
+    return displays.contains { !$0.isEmpty && bounds.contains($0) }
+}
+// Marks Notification Center's full-display layers at the point as looked
+// through, only when the element the system would hit there is the target's.
+func macLookThroughNotifications(_ rows: [MacStackRow], point: CGPoint, hitIsTarget: () -> Bool) -> [MacStackRow] {
+    guard rows.contains(where: { $0.notificationLayer && $0.bounds.contains(point) }), hitIsTarget() else { return rows }
+    return rows.map { row in var row = row; if row.notificationLayer && row.bounds.contains(point) { row.lookThrough = true }; return row }
+}
+// The element the window server would deliver a click at the point to,
+// asked system-wide, belongs to the target app and sits in the target window.
+func macSystemHitInTarget(_ point: CGPoint, window: AXUIElement, pid: pid_t) -> Bool {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let element = hit else { return false }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return false }
+    return macElementInWindow(element, window)
+}
 // The Dock and the Window Server are looked through by the occlusion check.
 // The Dock is known only by its macOS executable: its window owner name is
 // localized (#200: "程序坞" on Simplified Chinese macOS), and another app
@@ -254,7 +284,7 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
     let guardian = guardianRecord.count == 2 ? Int32(guardianRecord[0]) : nil
     let guardianAlive = guardian != nil && (try? macProcessStart(guardian!)) == String(guardianRecord.last ?? "")
     let ownExecutable = macExecutablePath(getpid())
-    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:]
+    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:], paths: [Int32: String?] = [:]
     let displays = macDisplayRects()
     return windows.map { candidate in
         let owner = (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
@@ -269,12 +299,15 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
         let bounds = (candidate[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
         let ownerName = candidate[kCGWindowOwnerName as String] as? String ?? "", layer = (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0
         let passThrough = !own && ownerName == "MenuBarAgent" && macIsPassThroughOverlay(ownerName: ownerName, ownerPath: macExecutablePath(owner), layer: layer, bounds: bounds, displays: displays)
+        let ownerPath: String?
+        if let cached = paths[owner] { ownerPath = cached } else { ownerPath = macExecutablePath(owner); paths[owner] = ownerPath }
+        let notificationLayer = !own && macIsNotificationLayer(ownerPath: ownerPath, layer: layer, bounds: bounds, displays: displays)
         let lookThrough: Bool
         if let cached = systemLayers[owner] { lookThrough = cached }
         else { lookThrough = !own && macIsLookThroughSystem(ownerName: ownerName, ownerPath: macExecutablePath(owner)); systemLayers[owner] = lookThrough }
         return MacStackRow(number: (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0, owner: owner,
                            ownerName: ownerName, layer: layer,
-                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough)
+                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough, notificationLayer: notificationLayer)
     }
 }
 // A stroke's target, resolved once before its first event: the window number
@@ -314,7 +347,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
     }
     guard let expected = windowNumber(window: window, pid: pid, title: title, rect: rect),
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw AxonError("obscured", "The target point cannot be verified.") }
-    let rows = macStackRows(windows)
+    let rows = macLookThroughNotifications(macStackRows(windows), point: point) { macSystemHitInTarget(point, window: window, pid: pid) }
     switch macTopWindowVerdict(rows, point: point, expected: expected, pid: pid) {
     case .target: return
     case .covered:
@@ -331,7 +364,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
 }
 
 // One on-screen window, front to back, as the occlusion check sees it.
-struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false }
+struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false; var notificationLayer: Bool = false }
 enum MacTopWindow { case target, covered, none }
 // The frontmost window at the point decides. This runtime's own chrome, the
 // Dock and the Window Server are looked through. The approved window wins
@@ -838,6 +871,75 @@ func macContractTest() throws {
         do { _ = try macParseKeyBurst(refused); throw AxonError("contract_test_failed", "A key burst that must be refused was accepted: \(refused)") }
         catch let error as AxonError { if error.code != "bad_keys" { throw error } }
     }
+    // first/then: one key each, Esc allowed as a tap, chords and modifiers refused
+    // (BurstTapKey), and a sensitive tap makes the whole burst sensitive.
+    guard try macBurstTapKey(nil, "first") == nil, try macBurstTapKey("", "then") == nil,
+          try macBurstTapKey("esc", "first") == 53, try macBurstTapKey(" Escape ", "then") == 53,
+          try macBurstTapKey("p", "then") == 35, try macBurstTapKey("enter", "first") == 36,
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "enter"], label: ""),
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "then": "Return"], label: ""),
+          !MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "esc", "then": "p"], label: "") else {
+        throw AxonError("contract_test_failed", "A first/then tap key is misread, or a sensitive tap passes unchecked.")
+    }
+    // look: LookPolicy's limits, steps that add up exactly, half to even like .NET,
+    // refused by a click-tier grant (ClickTierAllows), and an input write.
+    do {
+        let one = try macLookSteps(dx: 40, dy: -7, ms: 0), many = try macLookSteps(dx: 40, dy: -7, ms: 100)
+        let half = try macLookSteps(dx: 5, dy: 0, ms: 16)
+        guard one.count == 1, one[0] == (40, -7), many.count == 12,
+              many.reduce(0, { $0 + $1.0 }) == 40, many.reduce(0, { $0 + $1.1 }) == -7,
+              half.map({ $0.0 }) == [2, 3], try macLookSteps(dx: 0, dy: 1, ms: 2000).count == 250,
+              MacTier.inputOperations.contains("look"), !MacTier.clickAllows("look", [:]), actingOps.contains("look") else {
+            throw AxonError("contract_test_failed", "look steps differ from LookPolicy, or look is not treated as input.")
+        }
+        for (dx, dy, ms) in [(0, 0, 100), (10001, 0, 100), (0, -10001, 100), (5, 5, -1), (5, 5, 2001)] {
+            do { _ = try macLookSteps(dx: dx, dy: dy, ms: ms); throw AxonError("contract_test_failed", "A look that must be refused was accepted: \(dx),\(dy),\(ms)") }
+            catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+        }
+    }
+    // at: 1 to 16 whole, rising moments within the burst; a chosen frame at the
+    // burst's end is taken just before release (FrameRequest.ParseAt, Due).
+    guard try macParseFrameAt(nil, totalMs: 1000) == nil, try macParseFrameAt("", totalMs: 1000) == nil,
+          try macParseFrameAt("500, 1000", totalMs: 1000) == [500, 1000], try macParseFrameAt([0, 250], totalMs: 1000) == [0, 250],
+          try macParseFrameAt((1...16).map { String($0 * 10) }.joined(separator: ","), totalMs: 1000)?.count == 16,
+          macFrameDue(1, count: 2, totalMs: 1000, at: [500, 1000]) == 960, macFrameDue(0, count: 2, totalMs: 1000, at: [500, 1000]) == 500,
+          macFrameDue(0, count: 4, totalMs: 2000, at: nil) == 500, macFrameDue(3, count: 4, totalMs: 2000, at: nil) == 1960 else {
+        throw AxonError("contract_test_failed", "Chosen frame moments are misread or mistimed.")
+    }
+    // crop/hud: fractions inside the window; the cut frame is the crop scaled to
+    // the cell width with the HUD inset, framed in white, at the bottom-right.
+    guard try macParseFractions(nil, "crop") == nil, try macParseFractions([0.5, 0.5, 0.5, 0.5], "crop") == [0.5, 0.5, 0.5, 0.5],
+          macCropRect(width: 200, height: 100, [0.5, 0.5, 0.5, 0.5]) == CGRect(x: 100, y: 50, width: 100, height: 50) else {
+        throw AxonError("contract_test_failed", "crop or hud fractions are misread.")
+    }
+    for refused: Any in [[0.5, 0.5, 0.6, 0.1], [-0.1, 0, 0.5, 0.5], [0, 0, 0, 0.5], [0, 0, 0.5], "0,0,1,1", [0, 0, "x", 1]] {
+        do { _ = try macParseFractions(refused, "crop"); throw AxonError("contract_test_failed", "crop fractions that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
+    do {
+        // Left half red, right half blue; the crop is the right half, the HUD the left.
+        let ctx = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        guard let cut = macCutFrame(ctx.makeImage()!, crop: [0.5, 0, 0.5, 1], hud: [0, 0, 0.5, 1], width: 300),
+              cut.width == 300, cut.height == 300,
+              let data = cut.dataProvider?.data as Data? else { throw AxonError("contract_test_failed", "A cut burst frame has the wrong size.") }
+        func pixel(_ x: Int, _ yFromTop: Int) -> (UInt8, UInt8, UInt8) { let o = yFromTop * cut.bytesPerRow + x * 4; return (data[o], data[o + 1], data[o + 2]) }
+        // Top-left is the blue crop; near the bottom-right corner is the red HUD inset.
+        // Colour management shifts exact values (blue reads 4,51,255), so the dominant channel decides.
+        let crop = pixel(10, 10), inset = pixel(300 - 4 - 10, 300 - 4 - 10)
+        guard crop.2 > 200 && crop.0 < 100, inset.0 > 200 && inset.2 < 100 else {
+            throw AxonError("contract_test_failed", "A cut burst frame shows the wrong part, or the HUD inset is misplaced.")
+        }
+    }
+    for refused in ["500,400", "500,500", "1001", "a", "-5", "1.5", "500,,600", (1...17).map { String($0) }.joined(separator: ",")] {
+        do { _ = try macParseFrameAt(refused, totalMs: 1000); throw AxonError("contract_test_failed", "Frame moments that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
+    for refused in ["w+a", "cmd", "shift", "w:100", "a,b", "ctrl", "capslock", "nokey"] {
+        do { _ = try macBurstTapKey(refused, "first"); throw AxonError("contract_test_failed", "A first/then tap that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
     // Exercise the actual native fence in isolated project-local storage.
     // Refusals only: no fake live permission, application grant or input event.
     try MacFence.initialize()
@@ -1077,6 +1179,21 @@ func macContractTest() throws {
           macTopWindowVerdict([overlay, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
         throw AxonError("contract_test_failed", "The MenuBarAgent overlay rule passes the wrong windows.")
     }
+    // Notification Center's full-display layer is looked through only where the
+    // system-wide hit lands in the target; a banner under the point still covers.
+    let notice = MacStackRow(number: 8, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: display, own: false, notificationLayer: true)
+    let banner = MacStackRow(number: 10, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), own: false)
+    guard macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 0, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter", layer: 21, bounds: display, displays: [display]),
+          macTopWindowVerdict([notice, docWindow], point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .target,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { false }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, behind, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([banner, notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered else {
+        throw AxonError("contract_test_failed", "Notification Center's full-display layer is looked through without a hit in the target, or a banner passes.")
+    }
     // #200: the Dock is known by its executable, whatever its localized owner name.
     let dockLayer = MacStackRow(number: 7, owner: 3, ownerName: "程序坞", layer: 20, alpha: 1, bounds: display, own: false, lookThrough: true)
     guard macIsLookThroughSystem(ownerName: "程序坞", ownerPath: macDockPath),
@@ -1101,6 +1218,21 @@ func macContractTest() throws {
           shortCard.allow.frame.maxX + MacDesign.promptButtonGap - 2 * MacDesign.promptRing <= shortCard.deny.frame.minX + 0.001 else {
         throw AxonError("contract_test_failed", "Access prompt content or layout differs.")
     }
+    // The live countdown (DesktopVisuals.cs PromptCountdown): same words, never
+    // negative, and a counting card lays out exactly like a still one, with the
+    // longest number on one line beside the buttons.
+    let counting = MacPromptCardView(message: "Allow this application for this session?\n\nCalculator", fallback: "x")
+    counting.secondsLeft = 5
+    let widest = NSAttributedString(string: MacDesign.promptCountdown(90), attributes: [.font: MacDesign.promptNoteFont]).size().width
+    guard MacDesign.promptCountdown(90) == "Denied automatically in 90 s", MacDesign.promptCountdown(1) == "Denied automatically in 1 s",
+          MacDesign.promptCountdown(0) == "Denied automatically in 0 s", MacDesign.promptCountdown(-3) == "Denied automatically in 0 s",
+          counting.card == shortCard.card, counting.frame == shortCard.frame, counting.allow.frame == shortCard.allow.frame,
+          widest <= counting.noteWidth, shortCard.secondsLeft == -1 else {
+        throw AxonError("contract_test_failed", "The access card countdown differs from Windows or moves the card's layout.")
+    }
+    // record_human is Windows-only: the Mac host refuses it as an unknown operation, without side effects.
+    do { _ = try dispatchOp("record_human", [:]); throw AxonError("contract_test_failed", "The Mac host accepted record_human.") }
+    catch let error as AxonError where error.code == "unknown_op" {}
     // The window glow's maths (pure; nothing is shown).
     let glowWindow = CGRect(x: 46, y: 46, width: 300, height: 200)
     guard MacGlowShape.alpha(0) > 0.8, MacGlowShape.alpha(MacGlowShape.reach) == 0, MacGlowShape.alpha(-MacGlowShape.lip * 1.6) == 0, MacGlowShape.alpha(-MacGlowShape.lip) < 0.05,
@@ -1624,7 +1756,7 @@ func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [St
         throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
     }
     let cw = first.width, ch = first.height, gap = 4
-    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : 3
+    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : frames.count <= 9 ? 3 : 4
     let rows = (frames.count + cols - 1) / cols
     let sw = cols * cw + (cols - 1) * gap, sh = rows * ch + (rows - 1) * gap
     guard let ctx = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,

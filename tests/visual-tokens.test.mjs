@@ -21,6 +21,26 @@ test('Mac access prompt metrics equal the Windows card',()=>{
  assert.match(swift,/promptRadius: CGFloat = 18\b/);
  const note=/PromptNote="([^"]+)"/.exec(cs)[1];assert(swift.includes(`promptNote = "${note}"`));
 });
+test('the Mac card counts down in the same words and seconds as the Windows card',()=>{
+ // Windows: PromptCountdown(n) = "Denied automatically in "+Math.Max(0,n)+" s".
+ const win=/PromptCountdown\(int seconds\) \{return "([^"]*)"\+Math\.Max\(0,seconds\)\+"([^"]*)";\}/.exec(cs);assert(win,'Windows PromptCountdown');
+ const mac=/static func promptCountdown\(_ seconds: Int\) -> String \{ "([^"\\]*)\\\(max\(0, seconds\)\)([^"]*)" \}/.exec(swift);assert(mac,'Mac promptCountdown');
+ assert.deepEqual([mac[1],mac[2]],[win[1],win[2]]);
+ assert.equal(swiftNumber('promptTimeout'),csNumber('PromptSeconds'));
+});
+test('the Mac card ticks from a fixed deadline and the consent card always shows',()=>{
+ const prompt=read('server/native/macos/MacAccessPrompt.swift'),guardian=read('server/native/macos/MacGuardian.swift');
+ // A repeating quarter-second timer in both run-loop modes, recomputing from the deadline.
+ assert.match(prompt,/Timer\(timeInterval: 0\.25, repeats: true\)/);
+ assert.match(prompt,/ceil\(denyAt\.timeIntervalSinceNow\)/);
+ assert.match(prompt,/forMode: \.common\); RunLoop\.main\.add\(tick, forMode: \.modalPanel\)/);
+ assert.match(prompt,/secondsLeft >= 0 \? MacDesign\.promptCountdown\(secondsLeft\) : MacDesign\.promptNote/);
+ // Consent to record a person is theirs alone (Guardian.cs personOnly).
+ assert.match(guardian,/let personOnly = kind == "action" && str\(message\["action_op"\]\) == "record_human"/);
+ assert.match(guardian,/var allowed = \(hostManaged && !personOnly\) \|\| known/);
+ assert.match(guardian,/\(hostManaged && !personOnly\) \? "host-authorized"/);
+ assert.doesNotMatch(prompt+guardian,/\r/);
+});
 test('Mac views take durations and easing from MacDesign only',()=>{
  for(const file of ['MacVisuals.swift','MacAccessPrompt.swift']){
   const source=read('server/native/macos/'+file);

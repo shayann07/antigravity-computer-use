@@ -1194,6 +1194,86 @@ func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
     return segments
 }
 
+// first/then: one key tapped just before the burst's clock starts or right
+// after its keys are let go (KeyBurstPolicy BurstTapKey). Esc may be tapped,
+// for a game's pause menu: the guardian ignores this runtime's marked events,
+// so it never reads as the person's Esc. Chords and modifiers are refused.
+func macBurstTapKey(_ key: String?, _ name: String) throws -> CGKeyCode? {
+    let k = (key ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+    if k.isEmpty { return nil }
+    if k.contains("+") || k.contains(",") || k.contains(":") {
+        throw AxonError("bad_keys", "\(name) takes one key, such as esc or p. No input was sent.", "Fix the burst and send it again; nothing was pressed.")
+    }
+    if k == "esc" || k == "escape" { return 53 }
+    return try macParseKeyBurst(k + ":1")[0].keys.first
+}
+
+// at: the moments of a burst, in ms, to take each frame (FrameRequest.ParseAt):
+// 1 to 16, whole, rising, none after the burst ends. It sets the frame count.
+let macMaxFrames = 16
+func macParseFrameAt(_ value: Any?, totalMs: Int) throws -> [Int]? {
+    func bad(_ message: String) -> AxonError { AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed.") }
+    let spec: String
+    if let list = value as? [Any] { spec = list.map { "\($0)" }.joined(separator: ",") } else { spec = str(value) ?? "" }
+    if spec.isEmpty { return nil }
+    let parts = spec.replacingOccurrences(of: " ", with: "").split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+    if parts.count < 1 || parts.count > macMaxFrames { throw bad("at takes 1 to \(macMaxFrames) moments in milliseconds, for example \"500,2000,3500\".") }
+    var at: [Int] = [], last = -1
+    for part in parts {
+        guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let v = Int(part) else { throw bad("at takes whole milliseconds separated by commas.") }
+        if v <= last { throw bad("at moments must rise.") }
+        if v > totalMs { throw bad("at moment \(v) ms is after the burst ends at \(totalMs) ms.") }
+        at.append(v); last = v
+    }
+    return at
+}
+// crop/hud: x, y, width, height as fractions of the window (0..1), as the
+// runtime converts them from the pixels of the last full image (ParseFractions).
+func macParseFractions(_ value: Any?, _ name: String) throws -> [Double]? {
+    guard let value = value else { return nil }
+    func bad(_ message: String) -> AxonError { AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed.") }
+    guard let list = value as? [Any], list.count == 4 else { throw bad("\(name) is x,y,width,height.") }
+    let f = try list.map { item -> Double in
+        guard let v = (item as? NSNumber)?.doubleValue ?? Double("\(item)"), v.isFinite else { throw bad("\(name) is x,y,width,height.") }
+        return v
+    }
+    if f[0] < 0 || f[1] < 0 || f[2] <= 0 || f[3] <= 0 || f[0] + f[2] > 1.0001 || f[1] + f[3] > 1.0001 { throw bad("\(name) reaches outside the window.") }
+    return f
+}
+// A crop in fractions of an image, in its pixels, top-left origin (CropRect).
+func macCropRect(width: Int, height: Int, _ f: [Double]) -> CGRect {
+    let x = Int(floor(f[0] * Double(width))), y = Int(floor(f[1] * Double(height)))
+    let w = max(1, min(width - x, Int(ceil(f[2] * Double(width))))), h = max(1, min(height - y, Int(ceil(f[3] * Double(height)))))
+    return CGRect(x: x, y: y, width: w, height: h)
+}
+// The cropped part of a frame scaled to width (a small crop is enlarged), with
+// an optional inset of another part (a HUD) in its bottom-right corner (Cut).
+func macCutFrame(_ src: CGImage, crop: [Double]?, hud: [Double]?, width: Int) -> CGImage? {
+    guard let main = crop.map({ src.cropping(to: macCropRect(width: src.width, height: src.height, $0)) }) ?? src else { return nil }
+    let w = width, h = max(1, Int(Double(main.height) * Double(width) / Double(main.width)))
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(main, in: CGRect(x: 0, y: 0, width: w, height: h))
+    if let hud = hud, let part = src.cropping(to: macCropRect(width: src.width, height: src.height, hud)) {
+        var iw = max(16, w / 3), ih = max(8, Int(Double(part.height) * Double(iw) / Double(part.width)))
+        if ih > h / 2 { ih = h / 2; iw = max(16, Int(Double(part.width) * Double(ih) / Double(part.height))) }
+        // Core Graphics counts from the bottom: the inset sits 4 px in from the bottom-right.
+        let x = w - iw - 4, y = 4
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: x - 2, y: y - 2, width: iw + 4, height: ih + 4))
+        ctx.draw(part, in: CGRect(x: x, y: y, width: iw, height: ih))
+    }
+    return ctx.makeImage()
+}
+
+// When frame i is due: a chosen moment (the burst's end itself is taken just
+// before the keys are released), or evenly spaced with the last just before release.
+func macFrameDue(_ i: Int, count: Int, totalMs: Int, at: [Int]?) -> Int {
+    if let at = at { return min(at[i], max(0, totalMs - 40)) }
+    return i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
+}
+
 // Takes evenly spaced pictures of the window on a second thread while a burst
 // holds its keys, so the burst's own timing loop is never delayed by a
 // capture. The capture filter is resolved before the burst starts, so this
@@ -1202,11 +1282,11 @@ func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
 // before: a capture takes about 100 ms on a large window, more on a busy Mac,
 // and waiting made that the real spacing and dropped the last frames.
 final class MacBurstRecorder {
-    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int
+    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]?, crop: [Double]?, hud: [Double]?
     private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
     private var frames: [(Int, CGImage, String)] = [], stopping = false
-    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int) {
-        self.filter = filter; self.rect = rect; self.count = max(1, min(8, count)); self.totalMs = totalMs; self.width = width
+    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]? = nil, crop: [Double]? = nil, hud: [Double]? = nil) {
+        self.filter = filter; self.rect = rect; self.at = at; self.crop = crop; self.hud = hud; self.count = at?.count ?? max(1, min(macMaxFrames, count)); self.totalMs = totalMs; self.width = width
     }
     private var isStopping: Bool { lock.lock(); defer { lock.unlock() }; return stopping }
     func start(_ started: UInt64) {
@@ -1215,12 +1295,15 @@ final class MacBurstRecorder {
             let pending = DispatchGroup()
             for i in 0..<count {
                 // Evenly spaced; the last one just before the keys are released.
-                let due = i == count - 1 ? max(0, totalMs - 40) : totalMs * (i + 1) / count
+                let due = macFrameDue(i, count: count, totalMs: totalMs, at: at)
                 while !isStopping && Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) < due { Thread.sleep(forTimeInterval: 0.005) }
                 if isStopping { break }
                 let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
                 pending.enter()
-                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: width) { [self] image in
+                // A crop or inset is cut from a sharper capture, then scaled to the cell width.
+                let cutting = crop != nil || hud != nil
+                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: cutting ? max(width, 1600) : width) { [self] captured in
+                    let image = cutting ? captured.flatMap { macCutFrame($0, crop: crop, hud: hud, width: width) } : captured
                     if let image = image { lock.lock(); frames.append((i, image, "t=\(at) ms")); lock.unlock() }
                     pending.leave()
                 }
@@ -1240,7 +1323,7 @@ final class MacBurstRecorder {
 // Holds the keys for each segment in turn. Every held key is recorded in the
 // input ledger before it is pressed and released on every exit: at the end,
 // on Stop, on expiry and when the app loses the foreground.
-func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any]) throws -> [String: Any] {
+func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any], first: CGKeyCode? = nil, then: CGKeyCode? = nil) throws -> [String: Any] {
     var res = initial
     let src = CGEventSource(stateID: .hidSystemState)
     // A .hidSystemState event starts with that source's modifier flags, and
@@ -1253,12 +1336,17 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         return event
     }
     let total = segments.reduce(0) { $0 + $1.ms }
-    let frameCount = max(0, min(8, int(a["frames"], 0)))
+    let frameAt = try macParseFrameAt(a["at"], totalMs: total)
+    let frameCount = frameAt?.count ?? max(0, min(macMaxFrames, int(a["frames"], 0)))
+    let cropF = try macParseFractions(a["crop_fractions"], "crop"), hudF = try macParseFractions(a["hud_fractions"], "hud")
+    if frameCount == 0 && (cropF != nil || hudF != nil) {
+        throw AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", nil)
+    }
     var recorder: MacBurstRecorder?
     if frameCount > 0 {
         do {
             let target = try macCaptureTarget(a)
-            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))))
+            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))), at: frameAt, crop: cropF, hud: hudF)
         } catch let error as AxonError { res["sheet_error"] = error.message }
     }
     // Between key events only the cheap Stop and control-state checks run;
@@ -1271,6 +1359,21 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         guard state.state == "active", state.token == str(MacFence.current["__session"]), state.until > MacFenceState.now else {
             throw AxonError("control_stopped", "Control is paused, stopped or expired. Held keys were released; ask the human before continuing.")
         }
+    }
+    // One tap: down, 60 ms, up. A key that cannot be let go normally is let go
+    // from the input ledger; a Stop never leaves it down.
+    func tap(_ key: CGKeyCode) throws {
+        try stillAllowed()
+        do { try post(burstKey(key, true)); Thread.sleep(forTimeInterval: 0.06) }
+        catch { _ = try? post(burstKey(key, false)); if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
+        do { try post(burstKey(key, false)) }
+        catch { if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
+    }
+    // The opening tap comes before the burst's clock starts, so segment and
+    // frame timing are unchanged.
+    if let first = first {
+        try tap(first); Thread.sleep(forTimeInterval: 0.04)
+        res["first_sent"] = (str(a["first"]) ?? "").lowercased()
     }
     let started = DispatchTime.now().uptimeNanoseconds
     func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
@@ -1300,6 +1403,14 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
             }
             if focusLost { break }
             done += 1
+        }
+        // The closing tap: every held key is let go first, and it goes only
+        // to the burst's own app (a pause key sent elsewhere would act there).
+        if let then = then, !focusLost {
+            for key in down.reversed() { try post(burstKey(key, false)) }
+            down.removeAll()
+            if macFrontmostPid() == pid { try tap(then); res["then_sent"] = (str(a["then"]) ?? "").lowercased() }
+            else { res["then_sent"] = false }
         }
         finished = true
     } catch let error as AxonError where error.code == "focus_changed" {
@@ -1341,6 +1452,77 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     return res
 }
 
+// look: a game's camera turned by dx, dy relative mouse units, spread over ms
+// in 8 ms steps (LookPolicy: the same limits, steps that add up exactly to
+// dx, dy, rounded half to even as .NET does).
+let macLookMaxDelta = 10000, macLookMaxMs = 2000, macLookStepMs = 8
+func macLookSteps(dx: Int, dy: Int, ms: Int) throws -> [(Int, Int)] {
+    if abs(dx) > macLookMaxDelta || abs(dy) > macLookMaxDelta || (dx == 0 && dy == 0) {
+        throw AxonError("bad_arguments", "look moves by dx, dy between -\(macLookMaxDelta) and \(macLookMaxDelta), not both 0. No input was sent.", nil)
+    }
+    if ms < 0 || ms > macLookMaxMs { throw AxonError("bad_arguments", "look spreads its turn over 0 to \(macLookMaxMs) ms. No input was sent.", nil) }
+    let count = max(1, ms / macLookStepMs)
+    var steps: [(Int, Int)] = [], sentX = 0, sentY = 0
+    for i in 1...count {
+        let x = Int((Double(dx) * Double(i) / Double(count)).rounded(.toNearestOrEven)), y = Int((Double(dy) * Double(i) / Double(count)).rounded(.toNearestOrEven))
+        steps.append((x - sentX, y - sentY)); sentX = x; sentY = y
+    }
+    return steps
+}
+// Each step is a mouse move carrying its delta, so a game reads it as camera
+// motion. The pointer moves with it and must stay over the approved window:
+// the start point passes the full occlusion check, every step must land inside
+// the window's frame (checked before it is sent), and the end point passes
+// the occlusion check again. The app must keep the keyboard.
+func opLook(_ a: [String: Any]) throws -> [String: Any] {
+    let steps = try macLookSteps(dx: int(a["dx"], 0), dy: int(a["dy"], 0), ms: int(a["ms"], 0))
+    if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "look needs the approved window. No input was sent.", nil) }
+    try macBringToFront(a)
+    let (win, pid, _, _) = try resolveWindow(a)
+    try guardSameWindow(a, pid)
+    if macFrontmostPid() != pid {
+        throw AxonError("window_not_focused", "That window's app is not in front, so look would turn whatever is.", "Call focus on it first, or pass mode:\"take\" to bring it forward.")
+    }
+    guard let r = axRect(win) else { throw AxonError("invalid_window", "The approved window has no frame. No input was sent.", nil) }
+    let frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    var at = CGEvent(source: nil)?.location ?? .zero
+    do { try macCheckTargetPoint(at, a) }
+    catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" {
+        throw AxonError("pointer_outside_window", "The pointer is not over the approved window, so look would move it onto other apps. No input was sent.", "Click into the window first, or move the pointer over it.")
+    }
+    var res: [String: Any] = [:]
+    let waited = try guardDisturb(a)
+    if waited > 0 { res["waited_for_user_ms"] = waited }
+    try checkStop()
+    let src = CGEventSource(stateID: .hidSystemState)
+    let started = DispatchTime.now().uptimeNanoseconds
+    func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
+    var sentX = 0, sentY = 0, done = 0, misses = 0
+    do {
+        for (sx, sy) in steps {
+            if macFrontmostPid() != pid { misses += 1; if misses >= 2 { res["focus_lost"] = true; break } } else { misses = 0 }
+            let next = CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy))
+            if !frame.contains(next) { res["stopped"] = "pointer_left_window"; break }
+            let event = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left)
+            event?.flags = []
+            event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(sx))
+            event?.setIntegerValueField(.mouseEventDeltaY, value: Int64(sy))
+            try post(event)
+            at = next; sentX += sx; sentY += sy; done += 1
+            let due = done * macLookStepMs - elapsed()
+            if done < steps.count && due > 0 { Thread.sleep(forTimeInterval: Double(due) / 1000) }
+        }
+    } catch let error as AxonError {
+        var details = error.details ?? [:]; details["moved"] = [sentX, sentY]; details["steps_sent"] = done
+        throw AxonError(error.code, error.message, error.hint, details: details)
+    }
+    if done > 0 && res["stopped"] == nil && res["focus_lost"] == nil {
+        do { try macCheckTargetPoint(at, a) } catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" { res["stopped"] = "pointer_left_window" }
+    }
+    res["moved"] = [sentX, sentY]; res["steps"] = steps.count; res["steps_sent"] = done; res["ms"] = elapsed()
+    return res
+}
+
 func opKey(_ a: [String: Any]) throws -> [String: Any] {
     let chord = (str(a["keys"]) ?? "").lowercased()
     if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
@@ -1350,6 +1532,11 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
         if a["index"] != nil { throw AxonError("bad_keys", "A timed burst goes to the focused window; drop index.", nil) }
         if a["hwnd"] == nil && a["title"] == nil { throw AxonError("bad_keys", "A timed burst needs the target window.", nil) }
         burst = try macParseKeyBurst(chord)
+    }
+    // first/then belong to a timed burst and are checked before anything is focused or pressed.
+    let firstKey = try macBurstTapKey(str(a["first"]), "first"), thenKey = try macBurstTapKey(str(a["then"]), "then")
+    if burst == nil && (firstKey != nil || thenKey != nil) {
+        throw AxonError("bad_arguments", "first and then need a timed burst such as w:800. No input was sent.", nil)
     }
     try macBringToFront(a)
     try macEnsureTyping(a)
@@ -1378,7 +1565,7 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     try checkStop()
     if let burst = burst {
         let (_, pid, _, _) = try resolveWindow(a)
-        return try macRunKeyBurst(a, pid: pid, segments: burst, spec: chord.replacingOccurrences(of: " ", with: ""), into: res)
+        return try macRunKeyBurst(a, pid: pid, segments: burst, spec: chord.replacingOccurrences(of: " ", with: ""), into: res, first: firstKey, then: thenKey)
     }
 
     var parts = chord.split(separator: "+").map { String($0) }
@@ -1674,7 +1861,7 @@ func opPing(_ a: [String: Any]) throws -> [String: Any] {
 
 // MARK: - Dispatch
 
-let actingOps: Set<String> = ["click", "type", "set_value", "key", "scroll", "focus", "close_window", "drag"]
+let actingOps: Set<String> = ["click", "type", "set_value", "key", "look", "scroll", "focus", "close_window", "drag"]
 
 func dispatch(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     try MacFence.begin(op, a)
@@ -1717,6 +1904,7 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     case "type": return try opType(a)
     case "set_value": return try opSetValue(a)
     case "key": return try opKey(a)
+    case "look": return try opLook(a)
     case "scroll": return try macScroll(a)
     case "focus": try macBringToFront(a); return ["focused": true]
     case "close_window": try MacFence.dispatched(); return try opCloseWindow(a)
@@ -1866,6 +2054,10 @@ func readLoop() {
             }
             if let at = args.firstIndex(of: "--prompt-preview"), args.count > at + 1 {
                 try? MacContract.load(); _ = NSApplication.shared
+                // Light, dark and Increase Contrast pictures without changing the Mac's settings.
+                let env = ProcessInfo.processInfo.environment
+                if env["AGCU_PREVIEW_CONTRAST"] == "1" { MacDesign.previewContrast = true }
+                if let look = env["AGCU_PREVIEW_APPEARANCE"] { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
                 emit(["written": try MacAccessPrompt.preview(to: args[at + 1]), "desktop_input_sent": false]); return
             }
             if args.contains("--contract-lock-holder") {

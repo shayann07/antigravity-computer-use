@@ -956,7 +956,7 @@ export class Runtime {
       try{captureFractions(this,Number(args.hwnd),payload);}
       catch(error){if(error.message)error.message=String(error.message).replace('No input was sent.','Nothing was recorded.');throw error;}
     }
-    if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+    if((op==='hold'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
     if(op==='reflex'){
@@ -968,7 +968,7 @@ export class Runtime {
     }
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
     if(op==='key'&&process.platform==='darwin'&&/(^|[+,])pad\./i.test(String(payload.keys).replaceAll(' ','')))fail('frame_options_unsupported','The virtual gamepad (pad. controls) is Windows-only. No input was sent.');
-    if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, record, pacing, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
+    if(op==='key'&&process.platform==='darwin'&&(payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||Number(payload.frames)>16))fail('frame_options_unsupported','read, listen, record, pacing and more than 16 frames are not available on macOS yet. No input was sent.');
     if(op==='key'&&payload.pacing!=null&&payload.pacing!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','pacing needs a timed burst such as w:2000. No input was sent.');
     if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
     // The video path is chosen here, never by the caller: native writes the
@@ -1011,8 +1011,10 @@ export class Runtime {
       // glow; native accepts it only for an approved app.
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
-      // from capture, exactly as burst does, and always show them again.
-      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys))||op==='record_human'&&(Number(payload.frames)>0||payload.at!=null||!!payload.__record_path);
+      // from capture, exactly as burst does, and always show them again. macOS
+      // films only the target window (desktopIndependentWindow), so its bar is
+      // never in a frame and stays up with Stop for the whole burst.
+      const filming=process.platform!=='darwin'&&(op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys))||op==='record_human'&&(Number(payload.frames)>0||payload.at!=null||!!payload.__record_path));
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}

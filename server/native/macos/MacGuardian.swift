@@ -480,7 +480,10 @@ final class MacGuardian: NSObject {
                 }
                 let known = kind == "app" && (message["remembered"] as? Bool) == true &&
                     MacGuardian.rememberedAllows(remembered, handle: handle, executable: executable)
-                var allowed = hostManaged || known, timedOut = false
+                // Consent to record a person is theirs alone (Guardian.cs personOnly):
+                // that card shows even in host-managed mode.
+                let personOnly = kind == "action" && str(message["action_op"]) == "record_human"
+                var allowed = (hostManaged && !personOnly) || known, timedOut = false
                 if !allowed {
                     // The prompt hangs from the bar where it was before capture hiding.
                     let bar = visuals.visible ? visuals.panel?.frame : nil
@@ -513,7 +516,7 @@ final class MacGuardian: NSObject {
                     visuals.endPrompt()
                 }
                 if state == "stopped" || state == "paused" || MacFence.latchBlocks(MacFence.latch) { allowed = false }
-                var result: [String: Any] = ["allowed": allowed, "decision": allowed ? (hostManaged ? "host-authorized" : known ? "remembered" : "allowed") : (state == "stopped" ? "stopped" : timedOut ? "timeout" : "denied")]
+                var result: [String: Any] = ["allowed": allowed, "decision": allowed ? ((hostManaged && !personOnly) ? "host-authorized" : known ? "remembered" : "allowed") : (state == "stopped" ? "stopped" : timedOut ? "timeout" : "denied")]
                 if allowed {
                     try MacFence.withApprovalFence(approvalState) {
                         if kind == "app", let identity = identity {

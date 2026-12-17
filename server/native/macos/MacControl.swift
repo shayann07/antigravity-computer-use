@@ -134,7 +134,7 @@ struct MacFenceState {
 // terminal that comes forward between check and dispatch cannot receive
 // typing meant for another app. Mirrors Guardian.cs ClickTierAllows/CheckTier.
 enum MacTier {
-    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus",
+    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "look", "set_value", "scroll", "focus",
         "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "paste_files", "file_dialog", "open", "launch"]
     static func clickAllows(_ op: String, _ args: [String: Any]) -> Bool {
         if ["focus", "move", "scroll", "fit_window", "resize_window", "window_state"].contains(op) { return true }
@@ -288,7 +288,7 @@ enum MacFence {
             try check(); return
         }
         try check()
-        let writes: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
+        let writes: Set<String> = ["move", "click", "drag", "type", "key", "look", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
         if writes.contains(op), sensitive(op, args, label: try preview(args)) {
             let permit = str(args["__permit"]) ?? ""
             guard UUID(uuidString: permit) != nil || (permit.count == 32 && permit.allSatisfy { $0.isHexDigit }) else {
@@ -329,7 +329,8 @@ enum MacFence {
         let riskLabel=label.replacingOccurrences(of:"\\p{Cf}",with:"",options:.regularExpression)
         if str(args["__risk"]) != "routine" { return true }
         if (MacContract.value["sensitive_operations"] as? [String] ?? []).contains(op) { return true }
-        if op == "key" && MacContract.pattern("sensitive_key_pattern", str(args["keys"]) ?? "") { return true }
+        // A first or then tap is checked with the burst, as Guardian.cs does.
+        if op == "key" && MacContract.pattern("sensitive_key_pattern", ([str(args["keys"]) ?? ""] + ["first", "then"].compactMap { str(args[$0])?.lowercased() }).joined(separator: ",")) { return true }
         if op != "focus", let pid = args["__pid"] as? Int,
            let path = try? macProcessPath(pid_t(pid)), MacContract.pattern("sensitive_process_pattern",URL(fileURLWithPath:path).lastPathComponent) { return true }
         if (MacContract.value["ambiguous_target_operations"] as? [String] ?? ["click","drag"]).contains(op) && riskLabel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return true }

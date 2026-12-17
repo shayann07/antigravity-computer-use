@@ -45,7 +45,9 @@ enum MacDesign {
     }
     // Reduce Motion: movement becomes an instant change or a short fade.
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    static var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    // Previews only (--prompt-preview with AGCU_PREVIEW_CONTRAST=1) set this; live cards follow the system.
+    static var previewContrast: Bool?
+    static var increaseContrast: Bool { previewContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
 
     // ---- Colour. The bar and the prompt are always dark: they float over
     // unknown content. Increase Contrast switches to system colours.
@@ -79,6 +81,8 @@ enum MacDesign {
     static let promptSub: CGFloat = 18, promptRow: CGFloat = 56
     static let promptTimeout: TimeInterval = 90
     static let promptNote = "No answer in 90 s counts as Deny"
+    // The live card counts down (DesktopVisuals.cs PromptCountdown); previews keep promptNote.
+    static func promptCountdown(_ seconds: Int) -> String { "Denied automatically in \(max(0, seconds)) s" }
     static let promptTitleFont = NSFont.systemFont(ofSize: 16, weight: .semibold)
     static let promptBodyFont = NSFont.systemFont(ofSize: 13)
     static let promptNoteFont = NSFont.systemFont(ofSize: 12)

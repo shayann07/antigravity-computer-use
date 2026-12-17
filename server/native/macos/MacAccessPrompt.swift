@@ -225,6 +225,8 @@ final class MacPromptCardView: NSView {
     let deny = MacPromptButton(title: "Deny", filled: false)
     let margin: CGFloat
     private(set) var card = NSRect.zero, rule: CGFloat = 0, bodyScrolls = false
+    // Seconds until the live card denies by itself; -1 shows the static note (previews).
+    var secondsLeft: Int = -1
     override var isFlipped: Bool { true }
 
     // The first line of the request is the title; the rest is shown whole.
@@ -293,7 +295,7 @@ final class MacPromptCardView: NSView {
         head.draw(in: NSRect(x: card.minX + pad, y: card.minY + pad, width: card.width - 2 * pad, height: MacDesign.promptTitle))
         (contrast ? NSColor.labelColor : MacDesign.rule).setFill()
         NSRect(x: card.minX + pad, y: card.minY + rule, width: card.width - 2 * pad, height: 1).fill()
-        let note = NSAttributedString(string: MacDesign.promptNote, attributes: [.font: MacDesign.promptNoteFont,
+        let note = NSAttributedString(string: secondsLeft >= 0 ? MacDesign.promptCountdown(secondsLeft) : MacDesign.promptNote, attributes: [.font: MacDesign.promptNoteFont,
             .foregroundColor: contrast ? NSColor.labelColor : MacDesign.mist])
         let size = note.boundingRect(with: NSSize(width: noteWidth, height: MacDesign.promptButtonHeight), options: [.usesLineFragmentOrigin])
         note.draw(with: NSRect(x: card.minX + pad, y: card.minY + rule + 12 + (MacDesign.promptButtonHeight - size.height) / 2,
@@ -372,11 +374,21 @@ enum MacAccessPrompt {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         // It appears and disappears at once: live controls are not scaled.
         panel.orderFrontRegardless(); panel.makeKey(); panel.makeFirstResponder(deny)
+        // No answer is a Deny; the card counts the seconds down (Guardian.cs).
+        // The seconds are recomputed from a fixed deadline each quarter second,
+        // so a late tick never stretches the 90 s, and the card is repainted
+        // only when the number changes.
         var expired = false
-        let expiry = Timer(timeInterval: MacDesign.promptTimeout, repeats: false) { _ in expired = true; NSApp.abortModal() }
-        RunLoop.main.add(expiry, forMode: .common); RunLoop.main.add(expiry, forMode: .modalPanel)
+        let denyAt = Date(timeIntervalSinceNow: MacDesign.promptTimeout)
+        view.secondsLeft = Int(MacDesign.promptTimeout); view.needsDisplay = true
+        let tick = Timer(timeInterval: 0.25, repeats: true) { timer in
+            let left = Int(ceil(denyAt.timeIntervalSinceNow))
+            if left <= 0 { timer.invalidate(); expired = true; NSApp.abortModal(); return }
+            if left != view.secondsLeft { view.secondsLeft = left; view.needsDisplay = true }
+        }
+        RunLoop.main.add(tick, forMode: .common); RunLoop.main.add(tick, forMode: .modalPanel)
         let response = NSApp.runModal(for: panel)
-        expiry.invalidate(); panel.orderOut(nil); onPanel(nil)
+        tick.invalidate(); panel.orderOut(nil); onPanel(nil)
         // deactivate() alone left these controls holding the keyboard with no
         // window on macOS 14+: keys sent to the approved app then went nowhere
         // while every check (which asks Accessibility for the focused app) still
@@ -395,8 +407,9 @@ enum MacAccessPrompt {
     static func preview(to directory: String) throws -> [String] {
         let samples: [(String, String, (MacPromptCardView) -> Void)] = [
             ("app", "Allow this application for this session?\n\nMeeting notes — TextEdit\n/System/Applications/TextEdit.app/Contents/MacOS/TextEdit\nPID 18244\nAccess: full.\n\nTask: Type the meeting notes into TextEdit and save them.\n\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Control+Option+F12 stops.", { _ in }),
-            ("action-long", "Save as /Users/owner/Documents/Projects/Quarterly/A-long-folder-name-that-has-no-spaces-anywhere/meeting.txt in TextEdit.\n\nWhy: " + String(repeating: "Save the notes as meeting.txt in Documents. ", count: 4) + "\n\nOnly you can allow this.", { _ in }),
-            ("launch", "Launch this application?\n\nOpen Calculator to check the totals.\n\n{\n  \"app\": \"/System/Applications/Calculator.app\",\n  \"args\": []\n}\n\nThis starts software with your account's privileges. No shell is used. Approve only if intended.", { _ in }),
+            ("action-long", "Save a file?\nSave as /Users/owner/Documents/P…ong-folder-name-that-has-no-spaces-anywhere/meeting.txt.\n\nWhy: " + String(repeating: "Save the notes as meeting.txt in Documents. ", count: 4).trimmingCharacters(in: .whitespaces) + "\n\nOnly you can allow this.", { _ in }),
+            ("launch", "Open an app?\n\nOpen /System/Applications/Calculator.app.\n\nWhy: Open Calculator to check the totals.\n\nOnly you can allow this.", { _ in }),
+            ("action-countdown", "Save a file?\n\nSave as /Users/owner/Documents/meeting.txt in TextEdit.\n\nWhy: Save the notes.\n\nOnly you can allow this.", { $0.secondsLeft = 5 }),
             ("states-allow-hover", "Allow this application for this session?\n\nCalculator\nAccess: full.", { $0.allow.forcedHover = true; $0.deny.forcedFocus = true }),
             ("states-allow-press-focus", "Allow this application for this session?\n\nCalculator\nAccess: full.", { $0.allow.forcedPress = true; $0.allow.forcedFocus = true }),
             ("states-deny-hover-press", "Allow this application for this session?\n\nTerminal\nAccess: click only (terminal or IDE). Left clicks and scrolling; no typing, keys, right click or drag.", { $0.deny.forcedHover = true; $0.deny.forcedPress = true; $0.deny.forcedFocus = true }),
