@@ -1348,15 +1348,31 @@ namespace Axon
                 // find it asks each of them a question, and one hung app then
                 // blocks every operation on every other app.
                 if (want == 0 || !Native.IsWindow(new IntPtr(want))) return null;
-                if (Native.WindowHung(new IntPtr(want)) || UiaStuck(want))
+                if (Native.WindowHung(new IntPtr(want)))
                     throw new AxonError("window_not_responding", "The window is not responding, so it was not read or driven.",
                         "Wait for the app to recover, then observe again. No input was sent.");
+                if (UiaStuck(want))
+                    throw new AxonError("accessibility_busy", "The app is answering, but its accessibility is still busy with an earlier read, so its controls cannot be named.",
+                        "Observe again for an image-only frame and act by pixels, or close the app's floating tool window. No input was sent.");
                 AutomationElement direct = null;
-                bool answered = Quick(delegate { direct = AutomationElement.FromHandle(new IntPtr(want)); }, 3000);
-                if (!answered)
+                IntPtr wh = new IntPtr(want);
+                System.Threading.ManualResetEventSlim done = new System.Threading.ManualResetEventSlim(false);
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    throw new AxonError("window_not_responding", "The window did not answer an accessibility request in time.",
-                        "Wait for the app to recover, then observe again. No input was sent.");
+                    try { direct = AutomationElement.FromHandle(wh); }
+                    catch { }
+                    finally { try { done.Set(); } catch { } }
+                });
+                if (!done.Wait(3000))
+                {
+                    // The call stays pending inside the app; latch the window
+                    // so later calls do not stack on it (UiaStuck).
+                    lock (_uiaStuck) { _uiaStuck[want] = done; }
+                    if (Native.WindowHung(wh))
+                        throw new AxonError("window_not_responding", "The window did not answer an accessibility request in time.",
+                            "Wait for the app to recover, then observe again. No input was sent.");
+                    throw new AxonError("accessibility_busy", "The app is answering, but it did not answer an accessibility request in time, so its controls cannot be named.",
+                        "Observe again for an image-only frame and act by pixels, or close the app's floating tool window. No input was sent.");
                 }
                 return direct;
             }
@@ -1380,6 +1396,30 @@ namespace Axon
                 return partial;
             }
             return null;
+        }
+
+        // The window's handle, for operations that need nothing else from it
+        // (capture, pixel drags and moves). Given a handle, no accessibility
+        // call is made: a window whose message loop answers while its
+        // accessibility is stuck (#212: a CAD app's main window while a
+        // floating palette is open) can still be seen and driven by pixels.
+        static IntPtr RequireWindowHandle(Dictionary<string, object> a)
+        {
+            long want = Long(Get(a, "hwnd"), 0);
+            if (want != 0)
+            {
+                IntPtr h = new IntPtr(want);
+                if (!Native.IsWindow(h))
+                    throw new AxonError("window_not_found", "No window matched hwnd/title.",
+                        "Call list_apps and pass an hwnd from its result.");
+                if (Native.WindowHung(h))
+                    throw new AxonError("window_not_responding", "The window is not responding, so it was not read or driven.",
+                        "Wait for the app to recover, then observe again. No input was sent.");
+                return h;
+            }
+            AutomationElement win = RequireWindow(a);
+            try { return new IntPtr(win.Current.NativeWindowHandle); }
+            catch { throw new AxonError("window_gone", "The window disappeared while resolving it.", null); }
         }
 
         static AutomationElement RequireWindow(Dictionary<string, object> a)
@@ -1947,9 +1987,68 @@ namespace Axon
             return false;
         }
 
+        static string RegisterSnapshot(Snapshot snap, bool register)
+        {
+            string sid = null;
+            if (register)
+            {
+                _snapSeq++;
+                sid = "s" + _snapSeq.ToString(CultureInfo.InvariantCulture);
+                _snapshots[sid] = snap;
+            }
+
+            // Bound memory: drop oldest once past the cap.
+            while (_snapshots.Count > MaxSnapshots)
+            {
+                string oldestKey = null;
+                DateTime oldest = DateTime.MaxValue;
+                foreach (KeyValuePair<string, Snapshot> kv in _snapshots)
+                {
+                    if (kv.Value.Taken < oldest) { oldest = kv.Value.Taken; oldestKey = kv.Key; }
+                }
+                if (oldestKey == null) break;
+                _snapshots.Remove(oldestKey);
+            }
+            return sid;
+        }
+
+        // A window that answers while its accessibility is busy (ResolveWindow
+        // threw accessibility_busy) is described from the window manager alone:
+        // no tree, so the reply says why and the caller works from the image.
+        static object BusySnapshot(Dictionary<string, object> a, IntPtr h)
+        {
+            Snapshot snap = new Snapshot();
+            snap.Elements = new Dictionary<int, AutomationElement>();
+            snap.Taken = DateTime.UtcNow;
+            snap.Hwnd = h;
+            System.Text.StringBuilder tb = new System.Text.StringBuilder(512);
+            Native.GetWindowTextW(h, tb, tb.Capacity);
+            snap.Title = tb.ToString();
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["snapshot_id"] = RegisterSnapshot(snap, Bool(Get(a, "register"), true));
+            res["hwnd"] = (long)h;
+            res["title"] = snap.Title;
+            Native.RECT wr;
+            res["rect"] = Native.GetWindowRect(h, out wr) ? new int[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top } : null;
+            res["node_count"] = 0;
+            res["truncated"] = true;
+            res["fetch_timeout"] = true;
+            res["accessibility_busy"] = true;
+            res["walk_ms"] = 0L;
+            res["batched"] = false;
+            res["nodes"] = new List<object>();
+            return res;
+        }
+
         static object OpSnapshot(Dictionary<string, object> a)
         {
-            AutomationElement win = RequireWindow(a);
+            AutomationElement win;
+            try { win = RequireWindow(a); }
+            catch (AxonError e)
+            {
+                if (e.Code != "accessibility_busy") throw;
+                return BusySnapshot(a, new IntPtr(Long(Get(a, "hwnd"), 0)));
+            }
             bool web = IsChromiumWindow(win);
 
             // A web page's accessibility tree is much deeper and wider than a
@@ -2266,26 +2365,7 @@ namespace Axon
                 Native.GetWindowTextW(snap.Hwnd, tb, tb.Capacity);
                 snap.Title = tb.ToString();
             }
-            string sid = null;
-            if (register)
-            {
-                _snapSeq++;
-                sid = "s" + _snapSeq.ToString(CultureInfo.InvariantCulture);
-                _snapshots[sid] = snap;
-            }
-
-            // Bound memory: drop oldest once past the cap.
-            while (_snapshots.Count > MaxSnapshots)
-            {
-                string oldestKey = null;
-                DateTime oldest = DateTime.MaxValue;
-                foreach (KeyValuePair<string, Snapshot> kv in _snapshots)
-                {
-                    if (kv.Value.Taken < oldest) { oldest = kv.Value.Taken; oldestKey = kv.Key; }
-                }
-                if (oldestKey == null) break;
-                _snapshots.Remove(oldestKey);
-            }
+            string sid = RegisterSnapshot(snap, register);
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["snapshot_id"] = sid;
@@ -2922,8 +3002,7 @@ namespace Axon
             if (holdMs < 0) holdMs = 0;
             if (holdMs > 2000) holdMs = 2000;
 
-            AutomationElement win = RequireWindow(a);
-            IntPtr expectWindow = new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr expectWindow = RequireWindowHandle(a);
             NoteWait(res, GuardDisturb(a));
             RequireForeground(expectWindow, a, res);
             IntPtr owner = Native.RootWindowAt(from[0], from[1]);
@@ -3004,7 +3083,7 @@ namespace Axon
         static object OpMove(Dictionary<string, object> a) {
             int[] point=Pair(Get(a,"point"));
             if(point==null)throw new AxonError("bad_point","Move requires a screenshot point.",null);
-            AutomationElement win=RequireWindow(a);IntPtr target=new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr target=RequireWindowHandle(a);
             Dictionary<string,object> result=new Dictionary<string,object>();
             NoteWait(result,GuardDisturb(a));RequireForeground(target,a,result);
             IntPtr under=Native.RootWindowAt(point[0],point[1]);
@@ -5201,8 +5280,7 @@ namespace Axon
 
             if (wantedWindow)
             {
-                AutomationElement win = RequireWindow(a);
-                IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+                IntPtr h = RequireWindowHandle(a);
                 if (Native.IsIconic(h))
                     throw new AxonError("window_minimized", "That window is minimized; there is nothing to capture.",
                         "Call focus on it first.");
@@ -5381,8 +5459,7 @@ namespace Axon
         // A coarse luminance grid of the window (optionally a crop), for change detection.
         static object OpLuma(Dictionary<string, object> a)
         {
-            AutomationElement win = RequireWindow(a);
-            IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr h = RequireWindowHandle(a);
             int gw = Math.Max(4, Math.Min(64, Int(Get(a, "grid_width"), 32))), gh = Math.Max(4, Math.Min(64, Int(Get(a, "grid_height"), 18)));
             using (Bitmap b = FrameSheet.Capture(h, 320))
             {
