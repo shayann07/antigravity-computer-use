@@ -317,6 +317,7 @@ function headLine(snap, parts, ms) {
 }
 
 function truncationNote(snap) {
+  if (snap.accessibility_busy) return 'NO TREE - the app answers, but its accessibility is still busy with an earlier read (seen while a floating tool window is open); act by pixels from the image, or observe again after closing that window';
   if (snap.time_budget_ms) return `TRUNCATED after ${snap.time_budget_ms}ms - slow tree; use interactive_only or a smaller window`;
   if (snap.truncated) return 'TRUNCATED (raise max_nodes or use interactive_only)';
   return '';
