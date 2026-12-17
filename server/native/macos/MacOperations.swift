@@ -1101,6 +1101,21 @@ func macContractTest() throws {
           shortCard.allow.frame.maxX + MacDesign.promptButtonGap - 2 * MacDesign.promptRing <= shortCard.deny.frame.minX + 0.001 else {
         throw AxonError("contract_test_failed", "Access prompt content or layout differs.")
     }
+    // The live countdown (DesktopVisuals.cs PromptCountdown): same words, never
+    // negative, and a counting card lays out exactly like a still one, with the
+    // longest number on one line beside the buttons.
+    let counting = MacPromptCardView(message: "Allow this application for this session?\n\nCalculator", fallback: "x")
+    counting.secondsLeft = 5
+    let widest = NSAttributedString(string: MacDesign.promptCountdown(90), attributes: [.font: MacDesign.promptNoteFont]).size().width
+    guard MacDesign.promptCountdown(90) == "Denied automatically in 90 s", MacDesign.promptCountdown(1) == "Denied automatically in 1 s",
+          MacDesign.promptCountdown(0) == "Denied automatically in 0 s", MacDesign.promptCountdown(-3) == "Denied automatically in 0 s",
+          counting.card == shortCard.card, counting.frame == shortCard.frame, counting.allow.frame == shortCard.allow.frame,
+          widest <= counting.noteWidth, shortCard.secondsLeft == -1 else {
+        throw AxonError("contract_test_failed", "The access card countdown differs from Windows or moves the card's layout.")
+    }
+    // record_human is Windows-only: the Mac host refuses it as an unknown operation, without side effects.
+    do { _ = try dispatchOp("record_human", [:]); throw AxonError("contract_test_failed", "The Mac host accepted record_human.") }
+    catch let error as AxonError where error.code == "unknown_op" {}
     // The window glow's maths (pure; nothing is shown).
     let glowWindow = CGRect(x: 46, y: 46, width: 300, height: 200)
     guard MacGlowShape.alpha(0) > 0.8, MacGlowShape.alpha(MacGlowShape.reach) == 0, MacGlowShape.alpha(-MacGlowShape.lip * 1.6) == 0, MacGlowShape.alpha(-MacGlowShape.lip) < 0.05,

@@ -1866,6 +1866,10 @@ func readLoop() {
             }
             if let at = args.firstIndex(of: "--prompt-preview"), args.count > at + 1 {
                 try? MacContract.load(); _ = NSApplication.shared
+                // Light, dark and Increase Contrast pictures without changing the Mac's settings.
+                let env = ProcessInfo.processInfo.environment
+                if env["AGCU_PREVIEW_CONTRAST"] == "1" { MacDesign.previewContrast = true }
+                if let look = env["AGCU_PREVIEW_APPEARANCE"] { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
                 emit(["written": try MacAccessPrompt.preview(to: args[at + 1]), "desktop_input_sent": false]); return
             }
             if args.contains("--contract-lock-holder") {
