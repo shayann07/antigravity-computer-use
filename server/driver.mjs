@@ -68,7 +68,7 @@ export class Driver {
   }
 
   _launch() {
-    this.epoch++;
+    this.epoch++; this.holding = null;
     return new Promise((resolve, reject) => {
       let exe;
       try { exe = ensureHost({ log: this.onLog }).exe; }
@@ -137,6 +137,13 @@ export class Driver {
     }
     // A timed burst reports what it has held so far. A Stop kills the worker
     // before it can answer, so the last report is all a Stop reply can give.
+    // A hold between calls ended on its own (deadline, Stop, focus loss) or
+    // because another action came. The runtime reports it with the next reply.
+    if (msg.event === 'hold_released') {
+      this.holding = null;
+      this.holdReleased = { reason: String(msg.released || ''), keys: Array.isArray(msg.keys) ? msg.keys : [], held_ms: Number(msg.held_ms) || 0 };
+      return;
+    }
     if (msg.event === 'burst_progress') {
       const count=v=>Number.isSafeInteger(v)&&v>=0;
       if(count(msg.segments)&&count(msg.segments_completed)&&count(msg.held_ms))this.burstProgress={segments:msg.segments,segments_completed:msg.segments_completed,held_ms:msg.held_ms};
@@ -235,7 +242,7 @@ export class Driver {
     try{return await attempt;}finally{if(this.aborting===attempt)this.aborting=null;}
   }
   async _abort() {
-    this.epoch++;
+    this.epoch++; this.holding = null;
     const p=this.retiring||this.proc;
     const recover=this.inputMayBeHeld;
     this.proc=null; this.info=null; this.ready=null;
@@ -274,7 +281,7 @@ export class Driver {
   }
   async stop() {
     if (!this.proc) return;
-    this.epoch++;
+    this.epoch++; this.holding = null;
     const p = this.proc;
     try {
       // Ask the host to leave on its own before forcing it.

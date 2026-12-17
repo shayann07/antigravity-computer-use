@@ -70,13 +70,24 @@ namespace Axon
         [DllImport("user32.dll")] internal static extern bool IsHungAppWindow(IntPtr h);
         // A window whose thread is not pumping messages. Every UI Automation
         // call into it would block until it recovers, so callers skip it.
+        // Windows' own hung flag is only a hint: a packaged game that kept
+        // rendering and taking input was flagged as hung after a few idle
+        // seconds (#202). A flagged window counts as hung only when it also
+        // leaves a plain WM_NULL unanswered for HungConfirmMs.
+        internal const uint HungConfirmMs = 500;
         internal static bool WindowHung(IntPtr h)
         {
             if (h == IntPtr.Zero || !IsWindow(h)) return false;
-            if (IsHungAppWindow(h)) return true;
             IntPtr res;
-            // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window.
-            if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
+            if (!IsHungAppWindow(h))
+            {
+                // WM_NULL with SMTO_ABORTIFHUNG: answers at once from a live window.
+                if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 250, out res) != IntPtr.Zero) return false;
+                return IsWindow(h);
+            }
+            // Flagged: a second opinion without SMTO_ABORTIFHUNG waits for the
+            // window's thread to take the message.
+            if (SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0000, HungConfirmMs, out res) != IntPtr.Zero) return false;
             return IsWindow(h);
         }
         internal delegate bool EnumChildProc(IntPtr h, IntPtr lparam);
@@ -96,6 +107,10 @@ namespace Axon
         {
             if (!IsWindow(h) || r.Right <= r.Left || r.Bottom <= r.Top) return false;
             IntPtr root = GetAncestor(h, 2); if (root == IntPtr.Zero) return false;
+            // A hidden, minimised or cloaked window (another virtual desktop)
+            // is not what is on screen at its rectangle: copying the screen
+            // there would show other apps, so callers must render it instead.
+            if (!IsWindowVisible(root) || IsIconic(root) || IsCloaked(root)) return false;
             HashSet<IntPtr> seen = new HashSet<IntPtr>(); seen.Add(root);
             for (IntPtr above=GetWindowRel(root,3);above!=IntPtr.Zero;above=GetWindowRel(above,3))
             {
@@ -306,6 +321,17 @@ namespace Axon
             if(down) ControlFence.Check(); // releasing input must survive stop/revocation
             Presence.NoteSelfInput();
             Inject(new INPUT[] { MouseInput(f, 0) });
+        }
+
+        // Relative motion: what a game's camera reads. Moves hold nothing, so
+        // the input ledger has nothing to record.
+        internal static void MouseRelative(int dx, int dy)
+        {
+            ControlFence.Check();
+            Presence.NoteSelfInput();
+            INPUT i = MouseInput(0x0001 /* MOUSEEVENTF_MOVE */, 0);
+            i.u.mi.dx = dx; i.u.mi.dy = dy;
+            Inject(new INPUT[] { i });
         }
 
         internal static void MouseWheel(int delta, bool horizontal)
@@ -606,6 +632,8 @@ namespace Axon
 
                     if (op == "shutdown")
                     {
+                        EndHold("shutdown");
+                        UnplugPad();
                         Dictionary<string, object> bye = new Dictionary<string, object>();
                         bye["bye"] = true;
                         Native.EndExclusive();
@@ -616,6 +644,9 @@ namespace Axon
                     System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                     object result;
                     _busy = IsActingOp(op);
+                    // Any other action ends a hold first; a timed burst on the
+                    // same window adopts the held keys instead (OpKeyBurst).
+                    if ((_busy || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") && op != "hold" && op != "look" && op != "reflex" && !(op == "key" && KeyBurstPolicy.IsBurst(Str(Get(a, "keys"))))) EndHold("next_action");
                     // Which window the user had in front before this action,
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
@@ -675,6 +706,11 @@ namespace Axon
                 case "type": return OpType(a);
                 case "set_value": return OpSetValue(a);
                 case "key": return OpKey(a);
+                case "hold": return OpHold(a);
+                case "look": return OpLook(a);
+                case "record_human": return OpRecordHuman(a);
+                case "reflex": return OpReflex(a);
+                case "release": return OpRelease(a);
                 case "scroll": return OpScroll(a);
                 case "focus": return OpFocus(a);
                 case "fit_window": return OpFitWindow(a);
@@ -701,11 +737,16 @@ namespace Axon
 
         // ---- protocol plumbing ------------------------------------------------
 
+        static readonly object _writeLock = new object();
         static void WriteLine(object obj)
         {
-            string json = _js.Serialize(obj);
-            Console.Out.WriteLine(json);
-            Console.Out.Flush();
+            // The hold thread writes events too; one line at a time.
+            lock (_writeLock)
+            {
+                string json = _js.Serialize(obj);
+                Console.Out.WriteLine(json);
+                Console.Out.Flush();
+            }
         }
 
         static void Respond(object id, object result, long ms)
@@ -1306,15 +1347,31 @@ namespace Axon
                 // find it asks each of them a question, and one hung app then
                 // blocks every operation on every other app.
                 if (want == 0 || !Native.IsWindow(new IntPtr(want))) return null;
-                if (Native.WindowHung(new IntPtr(want)) || UiaStuck(want))
+                if (Native.WindowHung(new IntPtr(want)))
                     throw new AxonError("window_not_responding", "The window is not responding, so it was not read or driven.",
                         "Wait for the app to recover, then observe again. No input was sent.");
+                if (UiaStuck(want))
+                    throw new AxonError("accessibility_busy", "The app is answering, but its accessibility is still busy with an earlier read, so its controls cannot be named.",
+                        "Observe again for an image-only frame and act by pixels, or close the app's floating tool window. No input was sent.");
                 AutomationElement direct = null;
-                bool answered = Quick(delegate { direct = AutomationElement.FromHandle(new IntPtr(want)); }, 3000);
-                if (!answered)
+                IntPtr wh = new IntPtr(want);
+                System.Threading.ManualResetEventSlim done = new System.Threading.ManualResetEventSlim(false);
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    throw new AxonError("window_not_responding", "The window did not answer an accessibility request in time.",
-                        "Wait for the app to recover, then observe again. No input was sent.");
+                    try { direct = AutomationElement.FromHandle(wh); }
+                    catch { }
+                    finally { try { done.Set(); } catch { } }
+                });
+                if (!done.Wait(3000))
+                {
+                    // The call stays pending inside the app; latch the window
+                    // so later calls do not stack on it (UiaStuck).
+                    lock (_uiaStuck) { _uiaStuck[want] = done; }
+                    if (Native.WindowHung(wh))
+                        throw new AxonError("window_not_responding", "The window did not answer an accessibility request in time.",
+                            "Wait for the app to recover, then observe again. No input was sent.");
+                    throw new AxonError("accessibility_busy", "The app is answering, but it did not answer an accessibility request in time, so its controls cannot be named.",
+                        "Observe again for an image-only frame and act by pixels, or close the app's floating tool window. No input was sent.");
                 }
                 return direct;
             }
@@ -1338,6 +1395,30 @@ namespace Axon
                 return partial;
             }
             return null;
+        }
+
+        // The window's handle, for operations that need nothing else from it
+        // (capture, pixel drags and moves). Given a handle, no accessibility
+        // call is made: a window whose message loop answers while its
+        // accessibility is stuck (#212: a CAD app's main window while a
+        // floating palette is open) can still be seen and driven by pixels.
+        static IntPtr RequireWindowHandle(Dictionary<string, object> a)
+        {
+            long want = Long(Get(a, "hwnd"), 0);
+            if (want != 0)
+            {
+                IntPtr h = new IntPtr(want);
+                if (!Native.IsWindow(h))
+                    throw new AxonError("window_not_found", "No window matched hwnd/title.",
+                        "Call list_apps and pass an hwnd from its result.");
+                if (Native.WindowHung(h))
+                    throw new AxonError("window_not_responding", "The window is not responding, so it was not read or driven.",
+                        "Wait for the app to recover, then observe again. No input was sent.");
+                return h;
+            }
+            AutomationElement win = RequireWindow(a);
+            try { return new IntPtr(win.Current.NativeWindowHandle); }
+            catch { throw new AxonError("window_gone", "The window disappeared while resolving it.", null); }
         }
 
         static AutomationElement RequireWindow(Dictionary<string, object> a)
@@ -1905,9 +1986,68 @@ namespace Axon
             return false;
         }
 
+        static string RegisterSnapshot(Snapshot snap, bool register)
+        {
+            string sid = null;
+            if (register)
+            {
+                _snapSeq++;
+                sid = "s" + _snapSeq.ToString(CultureInfo.InvariantCulture);
+                _snapshots[sid] = snap;
+            }
+
+            // Bound memory: drop oldest once past the cap.
+            while (_snapshots.Count > MaxSnapshots)
+            {
+                string oldestKey = null;
+                DateTime oldest = DateTime.MaxValue;
+                foreach (KeyValuePair<string, Snapshot> kv in _snapshots)
+                {
+                    if (kv.Value.Taken < oldest) { oldest = kv.Value.Taken; oldestKey = kv.Key; }
+                }
+                if (oldestKey == null) break;
+                _snapshots.Remove(oldestKey);
+            }
+            return sid;
+        }
+
+        // A window that answers while its accessibility is busy (ResolveWindow
+        // threw accessibility_busy) is described from the window manager alone:
+        // no tree, so the reply says why and the caller works from the image.
+        static object BusySnapshot(Dictionary<string, object> a, IntPtr h)
+        {
+            Snapshot snap = new Snapshot();
+            snap.Elements = new Dictionary<int, AutomationElement>();
+            snap.Taken = DateTime.UtcNow;
+            snap.Hwnd = h;
+            System.Text.StringBuilder tb = new System.Text.StringBuilder(512);
+            Native.GetWindowTextW(h, tb, tb.Capacity);
+            snap.Title = tb.ToString();
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["snapshot_id"] = RegisterSnapshot(snap, Bool(Get(a, "register"), true));
+            res["hwnd"] = (long)h;
+            res["title"] = snap.Title;
+            Native.RECT wr;
+            res["rect"] = Native.GetWindowRect(h, out wr) ? new int[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top } : null;
+            res["node_count"] = 0;
+            res["truncated"] = true;
+            res["fetch_timeout"] = true;
+            res["accessibility_busy"] = true;
+            res["walk_ms"] = 0L;
+            res["batched"] = false;
+            res["nodes"] = new List<object>();
+            return res;
+        }
+
         static object OpSnapshot(Dictionary<string, object> a)
         {
-            AutomationElement win = RequireWindow(a);
+            AutomationElement win;
+            try { win = RequireWindow(a); }
+            catch (AxonError e)
+            {
+                if (e.Code != "accessibility_busy") throw;
+                return BusySnapshot(a, new IntPtr(Long(Get(a, "hwnd"), 0)));
+            }
             bool web = IsChromiumWindow(win);
 
             // A web page's accessibility tree is much deeper and wider than a
@@ -2224,26 +2364,7 @@ namespace Axon
                 Native.GetWindowTextW(snap.Hwnd, tb, tb.Capacity);
                 snap.Title = tb.ToString();
             }
-            string sid = null;
-            if (register)
-            {
-                _snapSeq++;
-                sid = "s" + _snapSeq.ToString(CultureInfo.InvariantCulture);
-                _snapshots[sid] = snap;
-            }
-
-            // Bound memory: drop oldest once past the cap.
-            while (_snapshots.Count > MaxSnapshots)
-            {
-                string oldestKey = null;
-                DateTime oldest = DateTime.MaxValue;
-                foreach (KeyValuePair<string, Snapshot> kv in _snapshots)
-                {
-                    if (kv.Value.Taken < oldest) { oldest = kv.Value.Taken; oldestKey = kv.Key; }
-                }
-                if (oldestKey == null) break;
-                _snapshots.Remove(oldestKey);
-            }
+            string sid = RegisterSnapshot(snap, register);
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["snapshot_id"] = sid;
@@ -2880,8 +3001,7 @@ namespace Axon
             if (holdMs < 0) holdMs = 0;
             if (holdMs > 2000) holdMs = 2000;
 
-            AutomationElement win = RequireWindow(a);
-            IntPtr expectWindow = new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr expectWindow = RequireWindowHandle(a);
             NoteWait(res, GuardDisturb(a));
             RequireForeground(expectWindow, a, res);
             IntPtr owner = Native.RootWindowAt(from[0], from[1]);
@@ -2962,7 +3082,7 @@ namespace Axon
         static object OpMove(Dictionary<string, object> a) {
             int[] point=Pair(Get(a,"point"));
             if(point==null)throw new AxonError("bad_point","Move requires a screenshot point.",null);
-            AutomationElement win=RequireWindow(a);IntPtr target=new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr target=RequireWindowHandle(a);
             Dictionary<string,object> result=new Dictionary<string,object>();
             NoteWait(result,GuardDisturb(a));RequireForeground(target,a,result);
             IntPtr under=Native.RootWindowAt(point[0],point[1]);
@@ -3945,22 +4065,101 @@ namespace Axon
         static object OpKeyBurst(Dictionary<string, object> a, string spec)
         {
             List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
+            // The caller's own key names, so an interrupted burst can say which keys it let go.
+            Dictionary<ushort, string> names = new Dictionary<ushort, string>();
+            foreach (string seg in spec.Replace(" ", "").Split(','))
+                foreach (string part in seg.Substring(0, seg.LastIndexOf(':')).Split('+'))
+                    if (!part.Equals("none", StringComparison.OrdinalIgnoreCase) && !part.StartsWith("pad.", StringComparison.OrdinalIgnoreCase)) { ushort vk = VkOf(part); if (!names.ContainsKey(vk)) names[vk] = part.ToLowerInvariant(); }
+            Func<HashSet<ushort>, List<object>> keyNames = delegate(HashSet<ushort> keys)
+            {
+                List<object> list = new List<object>();
+                foreach (ushort vk in keys) list.Add(names.ContainsKey(vk) ? names[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
+                return list;
+            };
+            List<object> heldAtInterrupt = null;
+            // One key tapped before the burst and one after it, such as a game's
+            // pause key: Esc cannot be held inside a burst, but it can be tapped
+            // here. Synthetic keys never count as the human's Esc.
+            ushort firstVk = BurstTapKey(Str(Get(a, "first")), "first"), thenVk = BurstTapKey(Str(Get(a, "then")), "then");
             Dictionary<string, object> res = new Dictionary<string, object>();
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
             RequireForeground(window, a, res);
+            // A virtual Xbox pad, plugged once and kept for the session so the
+            // game never sees it come and go between calls. Plugged before the
+            // burst's clock starts, so timing is unchanged.
+            bool usesPad = KeyBurstPolicy.UsesPad(segments);
+            if (usesPad)
+            {
+                if (Long(Get(a, "hold_after_ms"), 0) > 0) throw new AxonError("bad_arguments", "hold_after_ms keeps keyboard keys down; the pad returns to rest after every burst. No input was sent.", null);
+                res["pad"] = EnsurePad();
+            }
 
+            // The opening tap comes before the burst's clock starts, so segment
+            // and frame timing are unchanged.
+            if (firstVk != 0)
+            {
+                ControlFence.CheckKeyboard();
+                try { Native.KeyDown(firstVk); System.Threading.Thread.Sleep(60); }
+                finally { Native.KeyUp(firstVk); }
+                System.Threading.Thread.Sleep(40);
+                res["first_sent"] = Str(Get(a, "first")).ToLowerInvariant();
+            }
+            // Keys held from an earlier call on this window stay down into the
+            // burst; a hold on another window is let go first.
+            long holdAfterMs = Long(Get(a, "hold_after_ms"), 0);
+            if (holdAfterMs > 0 && thenVk != 0) throw new AxonError("bad_arguments", "hold_after_ms and then cannot be combined: then lets every key go. No input was sent.", null);
+            if (holdAfterMs > 0) holdAfterMs = HoldPolicy.Duration(holdAfterMs, Long(Get(a, "__session_left_ms"), -1));
             HashSet<ushort> down = new HashSet<ushort>();
+            bool keepHeld = false;
             bool fineTimer = Native.timeBeginPeriod(1) == 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // Optional frames, captured on a second thread so segment timing is untouched.
             int frameCount = Math.Max(0, Math.Min(FrameSheet.MaxFrames, Int(Get(a, "frames"), 0)));
             long totalMs = 0; foreach (KeyBurstSegment seg in segments) totalMs += seg.Ms;
-            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock) : null;
+            long[] frameAt = FrameRequest.ParseAt(Str(Get(a, "at")), totalMs);
+            // Crops arrive as fractions of the window, converted by the runtime
+            // from the pixels of the caller's last full image.
+            double[] cropF = FrameRequest.ParseFractions(Get(a, "crop_fractions"), "crop"), hudF = FrameRequest.ParseFractions(Get(a, "hud_fractions"), "hud");
+            List<double[]> readF = FrameRequest.ParseRegions(Get(a, "read_fractions"), "read");
+            if (frameAt != null) frameCount = frameAt.Length;
+            if (frameCount == 0 && (cropF != null || hudF != null || readF != null)) throw new AxonError("bad_arguments", "crop, hud and read apply to burst frames: add frames or at. No input was sent.", null);
+            // Read alone answers in numbers: the picture is sent only when asked.
+            bool wantSheet = Bool(Get(a, "sheet"), readF == null);
+            BurstRecorder recorder = frameCount > 0 && window != IntPtr.Zero ? new BurstRecorder(window, frameCount, totalMs, Math.Max(160, Math.Min(800, Int(Get(a, "frame_width"), 480))), clock, frameAt, cropF, hudF, readF) : null;
             List<SheetFrame> shots = null; bool finished = false;
-            if (recorder != null) recorder.Start();
+            // Optional hearing: the approved window's own process tree only.
+            AudioListener listener = null; float[] heard = null;
+            if (Bool(Get(a, "listen"), false))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "listen needs the approved window. No input was sent.", null);
+                uint audioPid; Native.GetWindowThreadProcessId(window, out audioPid);
+                listener = new AudioListener(audioPid, clock);
+                listener.Start(500);
+            }
+            // Optional video: the runtime names the file, under its own data folder.
+            BurstVideo video = null; bool filmed = false;
+            string recordPath = Str(Get(a, "__record_path"));
+            if (!string.IsNullOrEmpty(recordPath))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record needs the approved window. No input was sent.", null);
+                video = new BurstVideo(window, recordPath, Int(Get(a, "record_fps"), 15), Int(Get(a, "record_width"), 960), clock);
+                video.Start(3000);
+            }
+            // Optional frame pacing: present times of the approved window.
+            BurstPacing pacing = null; List<long> paced = null;
+            if (Bool(Get(a, "pacing"), false))
+            {
+                if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "pacing needs the approved window. No input was sent.", null);
+                pacing = new BurstPacing(window);
+                pacing.Start(1500);
+            }
+            // Listening, video and pacing take a moment to start; keys, segment
+            // ends, frame moments and held_ms all count from the first key.
+            long keysFrom = clock.ElapsedMilliseconds, keysUntil = -1;
+            if (recorder != null) recorder.Start(keysFrom);
             int done = 0, misses = 0;
-            long scheduled = 0;
+            long scheduled = keysFrom;
             bool focusLost = false, released = true;
             AxonError stopped = null;
             // A Stop that kills this worker leaves it unable to answer. It
@@ -3978,20 +4177,32 @@ namespace Axon
                     ev["event"] = "burst_progress";
                     ev["segments"] = segments.Count;
                     ev["segments_completed"] = done;
-                    ev["held_ms"] = now;
+                    ev["held_ms"] = now - keysFrom;
                     WriteLine(ev);
                 }
                 catch { }
             };
             try
             {
+                // Adopted inside the try, so its finally owns the keys from here.
+                down = _holds.Adopt(window);
+                if (down.Count > 0) res["adopted_keys"] = keyNames(down);
                 for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
                     foreach (ushort vk in new List<ushort>(down))
                         if (!segments[s].Keys.Contains(vk)) { down.Remove(vk); Native.KeyUp(vk); }
                     // Recorded before sending, so a failed send is still released below.
-                    foreach (ushort vk in segments[s].Keys)
+                    // Newly pressed modifiers lead the other keys (KeyBurstPolicy.LeadMs).
+                    List<ushort> fresh = new List<ushort>();
+                    foreach (ushort vk in segments[s].Keys) if (!down.Contains(vk)) fresh.Add(vk);
+                    int lead = KeyBurstPolicy.LeadMs(fresh, segments[s].Ms);
+                    foreach (ushort vk in fresh)
+                        if (KeyBurstPolicy.IsModifier(vk) && down.Add(vk)) Native.KeyDown(vk);
+                    if (lead > 0) System.Threading.Thread.Sleep(lead);
+                    foreach (ushort vk in fresh)
                         if (down.Add(vk)) Native.KeyDown(vk);
+                    // In a pad burst, a segment without pad controls rests the pad.
+                    if (usesPad) SubmitPad(segments[s].Pad);
                     // Ends are scheduled from the burst's start, so a slow key send at one
                     // boundary does not push every later segment back.
                     scheduled += segments[s].Ms;
@@ -4009,6 +4220,23 @@ namespace Axon
                     }
                     if (!focusLost) { done++; progress(true); }
                 }
+                // The closing tap goes only after a burst that ran to its end,
+                // its keys released first, still in the same window. A Stop
+                // here is answered like any Stop during the burst.
+                if (thenVk != 0 && !focusLost)
+                {
+                    foreach (ushort vk in down) Native.KeyUp(vk);
+                    down.Clear();
+                    keysUntil = clock.ElapsedMilliseconds;
+                    ControlFence.CheckKeyboard();
+                    if (window == IntPtr.Zero || ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()))
+                    {
+                        try { Native.KeyDown(thenVk); System.Threading.Thread.Sleep(60); }
+                        finally { Native.KeyUp(thenVk); }
+                        res["then_sent"] = Str(Get(a, "then")).ToLowerInvariant();
+                    }
+                    else res["then_sent"] = false;
+                }
                 finished = true;
             }
             catch (AxonError ax)
@@ -4020,12 +4248,32 @@ namespace Axon
             }
             finally
             {
+                if (!finished || focusLost) heldAtInterrupt = keyNames(down);
+                // hold_after_ms: a burst that ran to its end in the same window
+                // keeps its last segment's keys down as a hold.
+                keepHeld = holdAfterMs > 0 && finished && !focusLost && down.Count > 0;
+                if (keepHeld)
+                {
+                    lock (_holds.Gate)
+                    {
+                        foreach (KeyValuePair<ushort, string> n in names) _holdNames[n.Key] = n.Value;
+                        HoldState h = _holds.Begin(new HashSet<ushort>(down), window, holdAfterMs);
+                        StartHoldThread(h);
+                        res["holding"] = HoldReport(h);
+                    }
+                }
                 // Releasing skips the fence by design: a Stop must never leave a key down.
-                foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
+                else foreach (ushort vk in down) { try { Native.KeyUp(vk); } catch { released = false; } }
+                // The pad always ends at rest, on every exit.
+                if (usesPad) { try { SubmitPad(null); } catch { released = false; } }
                 if (fineTimer) Native.timeEndPeriod(1);
+                if (keysUntil < 0) keysUntil = clock.ElapsedMilliseconds;
                 // Stop the recorder on every exit, including Stop and focus loss,
                 // so no capture thread outlives the burst.
                 if (recorder != null) shots = recorder.Stop();
+                if (listener != null) heard = listener.Stop();
+                if (video != null) filmed = video.Stop();
+                if (pacing != null) paced = pacing.Stop();
                 if (!finished && shots != null) { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); shots = null; }
             }
             // A Stop between key events leaves a known partial burst once every
@@ -4037,25 +4285,506 @@ namespace Axon
                 details["sent"] = spec;
                 details["segments"] = segments.Count;
                 details["segments_completed"] = done;
-                details["held_ms"] = clock.ElapsedMilliseconds;
+                details["held_ms"] = keysUntil - keysFrom;
                 details["interrupted"] = "stopped";
                 details["keys_released"] = true;
+                details["released_keys"] = heldAtInterrupt ?? new List<object>();
+                if (res.ContainsKey("first_sent")) details["first_sent"] = res["first_sent"];
                 throw new AxonError(stopped.Code, stopped.Message, stopped.Hint) { Details = details };
             }
             if (shots != null)
             {
-                try { res["sheet"] = FrameSheet.Compose(shots, 70); }
+                List<object> figures = new List<object>();
+                foreach (SheetFrame f in shots)
+                {
+                    Dictionary<string, object> row = new Dictionary<string, object>();
+                    row["at_ms"] = f.AtMs; row["captured"] = f.Image != null;
+                    if (f.Brightness >= 0) row["brightness"] = f.Brightness;
+                    if (f.Changed >= 0) row["changed"] = f.Changed;
+                    if (f.Read != null) row["read"] = new List<object>(f.Read);
+                    figures.Add(row);
+                }
+                res["frame_figures"] = figures;
+                if (recorder != null && recorder.ReadUnavailable) res["read_unavailable"] = "Windows OCR was missing or too slow on some frames; those values are null.";
+                try { if (wantSheet) res["sheet"] = FrameSheet.Compose(shots, 70); }
                 catch (AxonError e) { res["sheet_error"] = e.Message; }
                 finally { foreach (SheetFrame f in shots) if (f.Image != null) f.Image.Dispose(); }
+            }
+            if (listener != null) AudioReport(res, listener, heard, keysFrom);
+            if (video != null) VideoReport(res, video, filmed, recordPath, keysFrom);
+            if (pacing != null)
+            {
+                Dictionary<string, object> figures = pacing.Error == null ? BurstPacing.Figures(paced) : null;
+                if (figures != null) res["pacing"] = figures;
+                else res["pacing_unavailable"] = pacing.Error != null ? "No frame timing: " + pacing.Error + "." : "No frame timing: the window showed fewer than 3 new frames (a still picture sends none).";
             }
             res["sent"] = spec;
             res["segments"] = segments.Count;
             res["segments_completed"] = done;
-            res["held_ms"] = clock.ElapsedMilliseconds;
+            res["held_ms"] = keysUntil - keysFrom;
             // Keys were sent before focus left, so this is a partial result, not a
             // refusal: the agent observes and decides, it never replays the burst.
-            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; }
+            if (focusLost) { res["interrupted"] = "focus_lost"; res["keys_released"] = true; res["released_keys"] = heldAtInterrupt ?? new List<object>(); }
             return res;
+        }
+
+        // ---- keys held between calls (#203) ---------------------------------
+        //
+        // A hold presses its keys through the input ledger (released by the
+        // recovery process if this worker dies) and a background thread lets
+        // them go on its deadline, on Stop or the human's Esc, when the window
+        // loses the keyboard, on release, on any other action, and on shutdown.
+        // A timed burst on the same window adopts the keys without lifting them.
+        static readonly System.Diagnostics.Stopwatch _holdClock = System.Diagnostics.Stopwatch.StartNew();
+        static Dictionary<ushort, string> _holdNames = new Dictionary<ushort, string>();
+        static readonly HoldRunner _holds = new HoldRunner(
+            delegate { return _holdClock.ElapsedMilliseconds; },
+            // Releasing skips the fence by design, as a burst's release does.
+            delegate(ushort vk) { Native.KeyUp(vk); },
+            delegate { try { ControlFence.Check(); return null; } catch (AxonError e) { return e.Code; } },
+            delegate(IntPtr w) { return ControlFence.SameKeyboardWindow(w, Native.GetForegroundWindow()); },
+            delegate(HoldState h)
+            {
+                Dictionary<string, object> ev = HoldReport(h);
+                ev["event"] = "hold_released";
+                WriteLine(ev);
+            });
+
+        // The burst video, written by native to the path the runtime chose.
+        static void VideoReport(Dictionary<string, object> res, BurstVideo video, bool filmed, string path, long keysFrom)
+        {
+            if (!filmed) { res["record_unavailable"] = "No video was written: " + (video.Error ?? "no frame was captured") + "."; return; }
+            Dictionary<string, object> record = new Dictionary<string, object>();
+            double seconds = Math.Max(0, video.LastMs - video.FirstMs) / 1000.0;
+            record["path"] = path;
+            record["seconds"] = Math.Round(seconds, 2);
+            record["frames"] = video.Frames;
+            record["fps"] = seconds > 0 ? Math.Round((video.Frames - 1) / seconds, 1) : 0.0;
+            record["width"] = video.Width; record["height"] = video.Height;
+            record["started_ms"] = video.FirstMs - keysFrom;
+            // "window": read from the GPU, full frame rate; "screen": the
+            // slower screen copy used where Windows Graphics Capture is missing.
+            record["capture"] = video.FromWindow ? "window" : "screen";
+            res["record"] = record;
+        }
+
+        static void AudioReport(Dictionary<string, object> res, AudioListener listener, float[] heard, long keysFrom)
+        {
+            if (listener.Error != null || heard == null) { res["audio_unavailable"] = "No audio was captured: " + (listener.Error ?? "capture did not start") + "."; return; }
+            Dictionary<string, object> audio = new Dictionary<string, object>();
+            audio["window_ms"] = 250;
+            audio["seconds"] = Math.Round(heard.Length / (double)AudioListener.Rate, 2);
+            audio["windows"] = AudioFigures.Windows(heard, AudioListener.Rate, 250, Math.Max(0, listener.StartedMs) - keysFrom);
+            double sum = 0, peak = 0;
+            foreach (float v in heard) { sum += v * v; if (Math.Abs(v) > peak) peak = Math.Abs(v); }
+            audio["rms_db"] = heard.Length == 0 ? AudioFigures.FloorDb : AudioFigures.Db(Math.Sqrt(sum / heard.Length));
+            audio["peak_db"] = AudioFigures.Db(peak);
+            audio["silent"] = peak < 0.0005;
+            res["audio"] = audio;
+            if (heard.Length < AudioListener.Rate / 10) return;
+            try
+            {
+                using (Bitmap spectrum = AudioFigures.Spectrogram(heard, AudioListener.Rate))
+                {
+                    Dictionary<string, object> picture = new Dictionary<string, object>();
+                    picture["data"] = Convert.ToBase64String(FrameSheet.Jpeg(spectrum, 80));
+                    picture["mime"] = "image/jpeg"; picture["width"] = spectrum.Width; picture["height"] = spectrum.Height;
+                    res["audio_spectrogram"] = picture;
+                }
+                Dictionary<string, object> wav = new Dictionary<string, object>();
+                wav["data"] = Convert.ToBase64String(AudioFigures.Wav(heard, AudioListener.Rate));
+                wav["mime"] = "audio/wav";
+                res["audio_wav"] = wav;
+            }
+            catch (Exception e) { res["audio_files_error"] = e.Message; }
+        }
+
+        static Dictionary<string, object> HoldReport(HoldState h)
+        {
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            List<object> keys = new List<object>();
+            foreach (ushort vk in h.Keys) keys.Add(_holdNames.ContainsKey(vk) ? _holdNames[vk] : "vk" + vk.ToString("x2", CultureInfo.InvariantCulture));
+            r["keys"] = keys;
+            r["hwnd"] = Hwnd(h.Window);
+            long now = _holds.Now;
+            if (h.Released == null) { r["held_ms"] = now - h.StartedMs; r["ms_left"] = Math.Max(0, h.UntilMs - now); }
+            else { r["released"] = h.Released; r["held_ms"] = h.ReleasedMs - h.StartedMs; }
+            return r;
+        }
+
+        static void EndHold(string why) { _holds.End(why, true); }
+
+        // The session's virtual pad. Closing the bus handle unplugs it, so a
+        // host that dies never leaves a pad behind.
+        static readonly object _padGate = new object();
+        static VirtualPad _pad;
+        static Dictionary<string, object> EnsurePad()
+        {
+            lock (_padGate)
+            {
+                Dictionary<string, object> r = new Dictionary<string, object>();
+                bool fresh = _pad == null;
+                if (fresh)
+                {
+                    try { _pad = VirtualPad.Plug(); }
+                    catch (InvalidOperationException e) { throw PadError(e.Message); }
+                    // Games poll for new controllers; give them a moment to notice.
+                    System.Threading.Thread.Sleep(400);
+                }
+                r["type"] = "xbox360";
+                r["slot"] = (long)_pad.Serial;
+                r["plugged_now"] = fresh;
+                return r;
+            }
+        }
+        static AxonError PadError(string code)
+        {
+            string hint = code == "gamepad_driver_missing" ? "The gamepad driver is not installed. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder (Windows asks them for permission), then retry."
+                : code == "gamepad_driver_incompatible" ? "The installed gamepad driver does not answer this version. Ask the person to run scripts\\gamepad.mjs install in the Computer Use folder, then retry."
+                : code == "gamepad_slots_full" ? "Every virtual pad slot is taken by other apps; close them and retry."
+                : "Restart Computer Use and retry; if it repeats, reinstall the gamepad driver.";
+            return new AxonError(code, "The virtual gamepad is not available (" + code + "). No input was sent.", hint);
+        }
+        static void SubmitPad(PadFrame f)
+        {
+            lock (_padGate)
+            {
+                if (_pad == null) return;
+                VirtualPad.State st = new VirtualPad.State();
+                if (f != null)
+                {
+                    foreach (string b in f.Buttons) st.Buttons |= VirtualPad.ButtonBit(b);
+                    st.LX = VirtualPad.Axis(f.LX); st.LY = VirtualPad.Axis(f.LY);
+                    st.RX = VirtualPad.Axis(f.RX); st.RY = VirtualPad.Axis(f.RY);
+                    st.LeftTrigger = VirtualPad.Trigger(f.LT); st.RightTrigger = VirtualPad.Trigger(f.RT);
+                }
+                try { _pad.Submit(st); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // The driver went away mid-session: forget the pad so the next burst re-plugs.
+                    try { _pad.Dispose(); } catch { }
+                    _pad = null;
+                    throw new AxonError("gamepad_lost", "The virtual gamepad stopped answering; the burst was stopped.", "Retry; the pad is plugged in again on the next burst.");
+                }
+            }
+        }
+        static void UnplugPad()
+        {
+            lock (_padGate) { if (_pad != null) { try { _pad.Dispose(); } catch { } _pad = null; } }
+        }
+
+        // Ticks every 15 ms; the full fence (Stop latch, guard state, watchdog,
+        // desktop) every 105 ms.
+        static void StartHoldThread(HoldState h)
+        {
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                int ticks = 0;
+                do System.Threading.Thread.Sleep(15);
+                while (_holds.Tick(h, ++ticks % 7 == 0));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Presses keys and keeps them down after this call returns.
+        static object OpHold(Dictionary<string, object> a)
+        {
+            string spec = Str(Get(a, "keys"));
+            HashSet<ushort> keys = HoldPolicy.ParseKeys(spec, VkOf);
+            long ms = HoldPolicy.Duration(Long(Get(a, "ms"), 0), Long(Get(a, "__session_left_ms"), -1));
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "hold needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            lock (_holds.Gate)
+            {
+                // Keys both holds share on the same window stay down.
+                HashSet<ushort> kept = HoldPolicy.Adopt(_holds.Current, window);
+                kept.IntersectWith(keys);
+                HoldState old = _holds.Current;
+                if (old != null)
+                {
+                    foreach (ushort vk in old.Keys) if (!kept.Contains(vk)) { try { Native.KeyUp(vk); } catch { } }
+                    _holds.End("replaced", false);
+                }
+                foreach (string part in spec.Split('+')) { string k = part.Trim(); if (k.Length > 0) _holdNames[VkOf(k)] = k.ToLowerInvariant(); }
+                HashSet<ushort> pressed = new HashSet<ushort>(kept);
+                try
+                {
+                    foreach (ushort vk in keys) if (!kept.Contains(vk)) { Native.KeyDown(vk); pressed.Add(vk); }
+                }
+                catch
+                {
+                    // A Stop or a refused send: nothing stays held.
+                    foreach (ushort vk in pressed) { try { Native.KeyUp(vk); } catch { } }
+                    throw;
+                }
+                HoldState h = _holds.Begin(keys, window, ms);
+                StartHoldThread(h);
+                res["holding"] = HoldReport(h);
+            }
+            return res;
+        }
+
+        // Turns a game's camera: dx, dy relative mickeys spread over ms. A hold
+        // stays down through it (steering while driving). Stops when the window
+        // loses the keyboard twice in a row, as a burst does, or on Stop.
+        // record_human: the person plays a moment in the approved window while
+        // their own keys (and a real controller, if one is in use) are recorded
+        // as a timed burst the agent can replay. Sends no input. The banner says
+        // a recording is running; it ends at its time limit, after the person
+        // stops for a moment, when the window loses focus, or on Esc or Stop.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct XInputState { public uint Packet; public ushort Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
+        [System.Runtime.InteropServices.DllImport("xinput1_4.dll")]
+        static extern int XInputGetState(int index, out XInputState state);
+        static object OpRecordHuman(Dictionary<string, object> a)
+        {
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("bad_arguments", "record_human needs the approved window.", null);
+            GuardSameWindow(a, window);
+            // The approval card has just closed; bring the window forward even
+            // when it already looks in front, so its own focus is restored.
+            Native.ForceForeground(window);
+            System.Threading.Thread.Sleep(120);
+            RequireForeground(window, a, new Dictionary<string, object>());
+            long limit = Math.Max(1000, Math.Min(HumanRecording.MaxRecordMs, Long(Get(a, "ms"), 10000)));
+            // Never past the end of the session.
+            long sessionLeft = Long(Get(a, "__session_left_ms"), -1);
+            if (sessionLeft >= 0) limit = Math.Max(0, Math.Min(limit, sessionLeft - 1000));
+            long idleEnd = Math.Max(500, Math.Min(60000, Long(Get(a, "idle_end_ms"), 2000)));
+            // Our own virtual pad is never recorded as the person's.
+            bool padOk = _pad == null;
+            var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
+            var keys = new List<HumanKeyEvent>();
+            var pad = new List<HumanPadSample>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            string ended = "time", lastPad = null;
+            long lastChange = -1;
+            var heldNow = new HashSet<long>();
+            bool focusLost = false;
+            // A password box in focus is never recorded: checked before the
+            // first key and about four times a second; finding one discards
+            // everything recorded so far.
+            Func<bool> passwordFocused = delegate
+            {
+                bool pw = false;
+                Quick(delegate { AutomationElement f = AutomationElement.FocusedElement; pw = f != null && f.Current.IsPassword; }, 150);
+                return pw;
+            };
+            if (passwordFocused()) throw new AxonError("password_field", "A password box has the focus; nothing was recorded.", "Recording keys is not allowed while a password box has the focus.");
+            long lastPasswordCheck = 0;
+            long lastGuardCheck = 0, nextRefocus = 0;
+            int ignoredKeys = 0;
+            bool password = false;
+            Overlay.Status("recording your keys in this window");
+            // The worker runs without the presence hook (the guardian owns it),
+            // so a recording installs it for its own duration only.
+            bool ownHook = !Presence.Running;
+            if (ownHook) Presence.Start();
+            Presence.HumanSink = sink;
+            try
+            {
+                if (!Presence.HooksOk) throw new AxonError("record_unavailable", "Windows did not allow the keyboard hook; nothing was recorded.", null);
+                while (clock.ElapsedMilliseconds < limit)
+                {
+                    // Stop and Esc end it through the guard; a focus change ends it
+                    // below as focus_lost rather than as an error.
+                    if (clock.ElapsedMilliseconds - lastGuardCheck >= 100) { lastGuardCheck = clock.ElapsedMilliseconds; ControlFence.Check(); }
+                    bool front = ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow());
+                    long[] e;
+                    while (sink.TryDequeue(out e))
+                    {
+                        long at = (long)((e[0] - t0) * tickMs);
+                        if (!front) { if (e[2] == 1) ignoredKeys++; continue; }
+                        if (e[2] == 1) heldNow.Add(e[1]); else heldNow.Remove(e[1]);
+                        keys.Add(new HumanKeyEvent(at, (ushort)e[1], e[2] == 1));
+                        lastChange = at;
+                    }
+                    if (padOk)
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            XInputState x;
+                            if (XInputGetState(i, out x) != 0) continue;
+                            var smp = new HumanPadSample { AtMs = clock.ElapsedMilliseconds, Buttons = x.Buttons, LT = x.LT, RT = x.RT, LX = x.LX, LY = x.LY, RX = x.RX, RY = x.RY };
+                            string tok = HumanRecording.PadTokens(smp);
+                            if (front && tok != lastPad) { pad.Add(smp); if (lastPad != null || tok.Length > 0) lastChange = smp.AtMs; lastPad = tok; }
+                            break;
+                        }
+                    }
+                    if (clock.ElapsedMilliseconds - lastPasswordCheck >= 250)
+                    {
+                        lastPasswordCheck = clock.ElapsedMilliseconds;
+                        if (front && passwordFocused()) { password = true; ended = "password_field"; break; }
+                    }
+                    // Something can take the foreground just after the card closes;
+                    // in the first second, before the person has pressed anything,
+                    // the window is brought back.
+                    if (!front && lastChange < 0 && clock.ElapsedMilliseconds < 1500 && clock.ElapsedMilliseconds >= nextRefocus) { Native.ForceForeground(window); nextRefocus = clock.ElapsedMilliseconds + 300; }
+                    if (!front && lastChange >= 0) { focusLost = true; ended = "focus_lost"; break; }
+                    bool padIdle = string.IsNullOrEmpty(lastPad);
+                    if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
+                    System.Threading.Thread.Sleep(8);
+                }
+            }
+            finally
+            {
+                Presence.HumanSink = null;
+                if (ownHook) Presence.Stop();
+                Overlay.Status("");
+            }
+            long end = clock.ElapsedMilliseconds;
+            if (ended == "idle") end = lastChange;
+            if (password) { keys.Clear(); pad.Clear(); }
+            HumanRecordingResult r = HumanRecording.Build(keys, pad, end);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["keys"] = r.Spec;
+            // A recording longer than one burst: replay every burst, in order.
+            if (r.Bursts.Count > 1) res["bursts"] = new List<object>(r.Bursts);
+            res["segments"] = r.Segments;
+            res["total_ms"] = r.TotalMs;
+            res["ended"] = ended;
+            res["empty"] = r.Segments == 0;
+            if (r.Truncated) res["truncated"] = true;
+            if (r.DroppedKeys.Count > 0) res["dropped_keys"] = new List<object>(r.DroppedKeys);
+            if (!padOk) res["controller_recorded"] = false;
+            if (focusLost) res["focus_lost"] = true;
+            // How many presses went to another window: a count only, never which keys.
+            if (ignoredKeys > 0) res["ignored_keys"] = ignoredKeys;
+            return res;
+        }
+
+        static object OpLook(Dictionary<string, object> a)
+        {
+            List<int[]> steps = LookPolicy.Steps(Int(Get(a, "dx"), 0), Int(Get(a, "dy"), 0), Int(Get(a, "ms"), 0));
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "look needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            // A shown pointer (a menu, or a game that has not captured the mouse)
+            // must start and stay over the window: relative motion would walk it
+            // onto other apps.
+            Func<bool> pointerAway = delegate
+            {
+                int px, py;
+                if (!CursorSafety.Showing(out px, out py)) return false;
+                IntPtr under = Native.RootWindowAt(px, py);
+                return under != IntPtr.Zero && under != window && !Overlay.IsAnyOverlayWindow(under);
+            };
+            if (pointerAway()) throw new AxonError("pointer_outside_window", "The pointer is shown and not over the window, so look would move it onto other apps. No input was sent.", "Click into the game so it captures the mouse, or use move.");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int sentX = 0, sentY = 0, done = 0, misses = 0;
+            bool fineTimer = Native.timeBeginPeriod(1) == 0;
+            try
+            {
+                foreach (int[] step in steps)
+                {
+                    if (!ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow())) { if (++misses >= 2) { res["focus_lost"] = true; break; } }
+                    else misses = 0;
+                    Native.MouseRelative(step[0], step[1]);
+                    sentX += step[0]; sentY += step[1]; done++;
+                    if (pointerAway()) { res["stopped"] = "pointer_left_window"; break; }
+                    long due = (long)done * LookPolicy.StepMs - clock.ElapsedMilliseconds;
+                    if (done < steps.Count && due > 0) System.Threading.Thread.Sleep((int)due);
+                }
+            }
+            catch (AxonError e)
+            {
+                if (e.Details == null) e.Details = new Dictionary<string, object>();
+                e.Details["moved"] = new object[] { sentX, sentY };
+                e.Details["steps_sent"] = done;
+                throw;
+            }
+            finally { if (fineTimer) Native.timeEndPeriod(1); }
+            res["moved"] = new object[] { sentX, sentY };
+            res["steps"] = steps.Count;
+            res["steps_sent"] = done;
+            res["ms"] = clock.ElapsedMilliseconds;
+            HoldState h = _holds.Current;
+            if (h != null) res["holding"] = HoldReport(h);
+            return res;
+        }
+
+        // A bounded rule loop (#203): pixel figures of the window tap or hold
+        // keys several times a second. Keys held from an earlier call on the
+        // same window are adopted as its base keys; every key is lifted at the end.
+        static object OpReflex(Dictionary<string, object> a)
+        {
+            List<ReflexRule> rules = new List<ReflexRule>();
+            object[] raw = Get(a, "rules") as object[];
+            System.Collections.ArrayList list = Get(a, "rules") as System.Collections.ArrayList;
+            if (raw == null && list != null) raw = list.ToArray();
+            if (raw == null || raw.Length == 0 || raw.Length > ReflexPolicy.MaxRules) throw new AxonError("bad_arguments", "reflex takes 1 to " + ReflexPolicy.MaxRules + " rules. No input was sent.", null);
+            foreach (object r in raw) rules.Add(ReflexPolicy.Rule(r as Dictionary<string, object>, VkOf));
+            long ms = Long(Get(a, "ms"), 0);
+            if (ms <= 0 || ms > ReflexPolicy.MaxMs) throw new AxonError("bad_arguments", "reflex runs 1 to " + ReflexPolicy.MaxMs + " ms. No input was sent.", null);
+            long left = Long(Get(a, "__session_left_ms"), -1);
+            if (left >= 0 && ms > left) ms = left;
+            int hz = Int(Get(a, "hz"), ReflexPolicy.DefaultHz);
+            if (hz < ReflexPolicy.MinHz || hz > ReflexPolicy.MaxHz) throw new AxonError("bad_arguments", "reflex runs at " + ReflexPolicy.MinHz + " to " + ReflexPolicy.MaxHz + " Hz. No input was sent.", null);
+            string holdSpec = Str(Get(a, "hold"));
+            HashSet<ushort> baseKeys = string.IsNullOrEmpty(holdSpec) ? new HashSet<ushort>() : HoldPolicy.ParseKeys(holdSpec, VkOf);
+            IntPtr window = HwndArg(a);
+            if (window == IntPtr.Zero) throw new AxonError("invalid_window", "reflex needs the approved window. No input was sent.", null);
+            GuardSameWindow(a, window);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            RequireForeground(window, a, res);
+            // Held keys on this window stay down as base keys; their names are known.
+            HashSet<ushort> adopted = _holds.Adopt(window);
+            baseKeys.UnionWith(adopted);
+            HashSet<ushort> pending = new HashSet<ushort>(adopted);
+            ReflexRunner runner = new ReflexRunner(
+                delegate { return FrameSheet.Capture(window, 320); },
+                // Adopted keys are already down: the runner takes them over unpressed.
+                delegate(ushort vk) { if (pending.Remove(vk)) return; Native.KeyDown(vk); },
+                delegate(ushort vk) { Native.KeyUp(vk); },
+                delegate { try { ControlFence.Check(); return null; } catch (AxonError e) { return e.Code; } },
+                delegate { return ControlFence.SameKeyboardWindow(window, Native.GetForegroundWindow()); },
+                delegate { return _holdClock.ElapsedMilliseconds; },
+                delegate(int wait) { System.Threading.Thread.Sleep(wait); });
+            bool fineTimer = Native.timeBeginPeriod(1) == 0;
+            try
+            {
+                foreach (KeyValuePair<string, object> kv in runner.Run(rules, baseKeys, ms, hz)) res[kv.Key] = kv.Value;
+            }
+            catch
+            {
+                // Adopted keys the runner never took over are still ours to lift.
+                foreach (ushort vk in pending) { try { Native.KeyUp(vk); } catch { } }
+                throw;
+            }
+            finally { if (fineTimer) Native.timeEndPeriod(1); }
+            return res;
+        }
+
+        // Lets held keys go now. Works after a Stop: releasing is never refused.
+        static object OpRelease(Dictionary<string, object> a)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            lock (_holds.Gate)
+            {
+                if (_holds.Current != null) { _holds.End("release", true); res["released"] = HoldReport(_holds.Last); }
+                else { res["released"] = false; if (_holds.Last != null) res["last_hold"] = HoldReport(_holds.Last); }
+            }
+            return res;
+        }
+
+        // A single key for first/then: any key a burst may hold, and Esc.
+        static ushort BurstTapKey(string key, string name)
+        {
+            if (string.IsNullOrEmpty(key)) return 0;
+            string k = key.Trim();
+            if (k.IndexOf('+') >= 0 || k.IndexOf(',') >= 0 || k.IndexOf(':') >= 0)
+                throw new AxonError("bad_keys", name + " takes one key, such as esc or p. No input was sent.", "Fix the burst and send it again; nothing was pressed.");
+            ushort vk = VkOf(k);
+            if (vk != 0x1B) KeyBurstPolicy.Parse(k + ":1", VkOf);
+            return vk;
         }
 
         static object OpKey(Dictionary<string, object> a)
@@ -4330,7 +5059,7 @@ namespace Axon
             if (h == IntPtr.Zero || Native.GetAncestor(h, 2) != h) throw new AxonError("invalid_window", "Choose a top-level application window from apps.", null);
             string want = Str(Get(a, "state"));
             if (want != "minimize" && want != "maximize" && want != "restore") throw new AxonError("bad_arguments", "state must be minimize, maximize or restore.", null);
-            if (Native.IsHungAppWindow(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
+            if (Native.WindowHung(h)) throw new AxonError("window_not_responding", "The application is not responding, so its window state was not changed.", "Wait for the app, then observe again. Nothing was changed.");
             uint style = unchecked((uint)Native.GetWindowLongW(h, -16));
             // Only a window the user could not maximise either is refused:
             // neither a maximise box (WS_MAXIMIZEBOX) nor a sizing border (WS_THICKFRAME).
@@ -4504,8 +5233,7 @@ namespace Axon
 
             if (wantedWindow)
             {
-                AutomationElement win = RequireWindow(a);
-                IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+                IntPtr h = RequireWindowHandle(a);
                 if (Native.IsIconic(h))
                     throw new AxonError("window_minimized", "That window is minimized; there is nothing to capture.",
                         "Call focus on it first.");
@@ -4665,7 +5393,7 @@ namespace Axon
         {
             System.Collections.IList images = Get(a, "images") as System.Collections.IList;
             System.Collections.IList labels = Get(a, "labels") as System.Collections.IList;
-            if (images == null || images.Count == 0 || images.Count > FrameSheet.MaxFrames * 2) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
+            if (images == null || images.Count == 0 || images.Count > 16) throw new AxonError("bad_arguments", "compose_sheet takes 1 to 16 images.", null);
             List<SheetFrame> frames = new List<SheetFrame>();
             try
             {
@@ -4684,8 +5412,7 @@ namespace Axon
         // A coarse luminance grid of the window (optionally a crop), for change detection.
         static object OpLuma(Dictionary<string, object> a)
         {
-            AutomationElement win = RequireWindow(a);
-            IntPtr h = new IntPtr(win.Current.NativeWindowHandle);
+            IntPtr h = RequireWindowHandle(a);
             int gw = Math.Max(4, Math.Min(64, Int(Get(a, "grid_width"), 32))), gh = Math.Max(4, Math.Min(64, Int(Get(a, "grid_height"), 18)));
             using (Bitmap b = FrameSheet.Capture(h, 320))
             {
@@ -5492,7 +6219,7 @@ namespace Axon
         {
             switch (op)
             {
-                case "move": case "click": case "type": case "set_value": case "key": case "scroll":
+                case "move": case "click": case "type": case "set_value": case "key": case "hold": case "look": case "reflex": case "record_human": case "scroll":
                 case "focus": case "fit_window": case "resize_window": case "window_state": case "close_window": case "drag": case "paste":
                     return true;
             }

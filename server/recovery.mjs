@@ -424,7 +424,7 @@ export function recoveryAdvice(result,operation){
  if(result.delivery_unknown===true||result.input_completed===true&&code||code==='input_outcome_unknown')return {...extra,next_action:'inspect_effect_without_replay',replay_allowed:false};
  if(['wait_failure_observed','wait_observation_incomplete','wait_observation_timeout','wait_condition_timeout','wait_change_timeout','op_timeout','capture_preparation_timeout'].includes(code))return {...extra,next_action:'inspect_effect_without_replay',replay_allowed:false};
  if(code==='wait_label_not_observed'&&typeof result.metadata?.observation_id==='string')return {...extra,next_action:'use_returned_frame',replay_allowed:false};
- if(['stale_observation','element_stale','window_moved','no_image','control_changed','focus_changed','wait_label_not_observed','window_not_responding'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
+ if(['stale_observation','element_stale','window_moved','no_image','control_changed','focus_changed','wait_label_not_observed','window_not_responding','accessibility_busy'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
  if(['window_minimized','window_hidden','window_capture_unavailable'].includes(code))return {...extra,next_action:result.repeated_failure===true&&result.recovery_attempts_remaining!==1?'await_human_window_recovery':'focus_target_then_observe',replay_allowed:false};
  if(code==='other_desktop')return {...extra,next_action:'await_human_space_switch',replay_allowed:false};
  if(code==='window_fullscreen')return {...extra,next_action:'await_human_fullscreen_exit',replay_allowed:false};
@@ -452,7 +452,12 @@ export function recoveryAdvice(result,operation){
  // already ran returned inspect_effect_without_replay above.
  if(['window_not_maximizable','window_not_resizable'].includes(code))return {...extra,next_action:'keep_window_size',replay_allowed:false};
  if(code==='obscured')return {...extra,next_action:'observe_and_retarget',replay_allowed:false};
+ // record_human refuses while a password box has the focus: nothing was recorded,
+ // and only the person can move the focus. Not a fault to diagnose.
+ if(code==='password_field')return {...extra,next_action:'human_leaves_password_box',replay_allowed:false};
  if(['bad_points','points_unsupported'].includes(code))return {...extra,next_action:'fix_drag_points',replay_allowed:false};
+ if(code==='frame_options_unsupported')return {...extra,next_action:'fix_arguments_and_retry',replay_allowed:true};
+ if(code==='pointer_outside_window')return {...extra,next_action:'observe_again',replay_allowed:true};
  if(code==='invalid_application')return {...extra,next_action:'fix_app_path',replay_allowed:false};
  if(code==='capture_changed')return {...extra,next_action:'observe_again',replay_allowed:false};
  if(code==='window_capture_unavailable')return {...extra,next_action:'focus_target_then_observe',replay_allowed:false};

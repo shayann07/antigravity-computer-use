@@ -5,7 +5,7 @@ import {ensureHost} from './build.mjs';
 import path from 'node:path';
 
 export class Guardian extends EventEmitter {
-  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,shutdownGrace=3000,killTimeout=3000,healthIntervalMs=0,healthTimeoutMs=10000,healthMisses=2,healthOp=process.platform==='win32'?'visual_status':'attach',now=()=>performance.now()}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout;this.healthIntervalMs=healthIntervalMs;this.healthTimeoutMs=healthTimeoutMs;this.healthMisses=healthMisses;this.healthOp=healthOp;this.now=now; this.pending=new Map(); this.seq=0; this.state='idle'; }
+  constructor(env,{spawnProcess=spawn,host=ensureHost,bootTimeout=10000,firstBootTimeout=bootTimeout*3,shutdownGrace=3000,killTimeout=3000,healthIntervalMs=0,healthTimeoutMs=10000,healthMisses=2,healthOp=process.platform==='win32'?'visual_status':'attach',now=()=>performance.now()}={}) { super(); this.env=env; this.spawnProcess=spawnProcess;this.host=host;this.bootTimeout=bootTimeout;this.firstBootTimeout=firstBootTimeout;this.shutdownGrace=shutdownGrace;this.killTimeout=killTimeout;this.healthIntervalMs=healthIntervalMs;this.healthTimeoutMs=healthTimeoutMs;this.healthMisses=healthMisses;this.healthOp=healthOp;this.now=now; this.pending=new Map(); this.seq=0; this.state='idle'; }
   async start() {
     if(this.starting)return this.starting;
     if(this.closing||this.cleanupFailed||this.pipeFailed||this.proc&&!this.initialized)throw Object.assign(Error('Previous local controls have not exited. Inspect diagnostics before starting another.'),{code:'guardian_cleanup_unconfirmed'});
@@ -15,6 +15,11 @@ export class Guardian extends EventEmitter {
   }
   async boot() {
     this.expectedIdleExit=false;
+    // The first start of a controller's controls can be slow once (a cold
+    // start, or antivirus reading a newly installed helper): a fresh install
+    // timed out at 10 s and the second ready worked (#195). Later starts keep
+    // the normal limit.
+    const bootLimit=this.everInitialized?this.bootTimeout:this.firstBootTimeout;
     this.everStarted=true;
     const {exe}=this.host();
     const proc=this.spawnProcess(exe,['--guardian'],{windowsHide:true,env:{...process.env,...this.env,AGCU_GUARDIAN:'1'},stdio:['pipe','pipe','pipe']});this.proc=proc;this.initialized=false;
@@ -38,7 +43,7 @@ export class Guardian extends EventEmitter {
     const failure=(code,message)=>Object.assign(Error(message),{code});
     const boot=new Promise((resolve,reject)=>{
       this.ready=resolve;this.bootReject=reject;
-      this.bootTimer=setTimeout(()=>{reject(failure('guardian_start_timeout','Local controls did not become ready. Use diagnostics; do not repeat startup.'));proc.kill();},this.bootTimeout);
+      this.bootTimer=setTimeout(()=>{reject(failure('guardian_start_timeout','Local controls did not become ready. Use diagnostics; do not repeat startup.'));proc.kill();},bootLimit);
     });
     lfLines(proc.stdout).on('line',line=>{
       if(this.proc!==proc||this.pipeFailed)return;

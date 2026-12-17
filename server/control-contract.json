@@ -25,7 +25,7 @@
     "glow_strength": 0.6,
     "glow_lap_seconds": 60
   },
-  "sensitive_operations": ["launch", "clipboard", "close_window", "paste", "paste_files", "open", "file_dialog"],
+  "sensitive_operations": ["launch", "clipboard", "close_window", "paste", "paste_files", "open", "file_dialog", "record_human"],
   "ambiguous_target_operations": ["click", "drag"],
   "sensitive_label_pattern": "send|submit|pay|purchase|buy|delete|remove|install|upload|share|password|permission|transfer|sign.in",
   "sensitive_process_pattern": "^(windowsterminal|regedit|systemsettings|system settings|control|code|visual studio code|idea64|rider64|terminal|iterm2?|alacritty|kitty|hyper)$",
