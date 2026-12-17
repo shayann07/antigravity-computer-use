@@ -1889,7 +1889,7 @@ namespace Axon {
             }
             int host;
             if (allowed && m.ContainsKey("host_pid") && Int32.TryParse(Convert.ToString(m["host_pid"]),out host)) AllowSetForegroundWindow(host);
-            Emit(new { id=id, allowed=allowed, state=state, permit=permit, decision=allowed?(hostManaged?"host-authorized":known?"remembered":"allowed"):(state=="stopped"?"stopped":(timedOut?"timeout":"denied")) });
+            Emit(new { id=id, allowed=allowed, state=state, permit=permit, decision=allowed?((hostManaged&&!personOnly)?"host-authorized":known?"remembered":"allowed"):(state=="stopped"?"stopped":(timedOut?"timeout":"denied")) });
         }
         // The app's own description of itself, or its file name. Never blank.
         static string AppName(string file) {
