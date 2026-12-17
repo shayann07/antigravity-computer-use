@@ -104,3 +104,14 @@ test('reflex rules parse from text, regions become fractions of the last image, 
  await assert.rejects(call(r,'computer_reflex',args({observation_id:'o2',rules:['region 700,500,500,500 mean > 0.5 -> tap a 80'],ms:1000})),e=>e.code==='bad_arguments');
  assert(!sent.slice(before).some(s=>s.op==='reflex'),'a region outside the image sends nothing');
 });
+test('macOS sends look to native, as Windows does, and still refuses hold and hold_after_ms',async()=>{
+ const real=Object.getOwnPropertyDescriptor(process,'platform');
+ Object.defineProperty(process,'platform',{value:'darwin'});
+ try{
+  const {r,sent}=stub();r.frames.set('o4',{...r.frames.get('o2')});
+  await call(r,'computer_look',args({dx:40,dy:0,ms:100}));
+  const look=sent.find(s=>s.op==='look');assert(look,'look reached native');assert.equal(look.payload.dx,40);
+  await assert.rejects(call(r,'computer_hold',args({keys:'w',observation_id:'o2'})),e=>e.code==='frame_options_unsupported');
+  await assert.rejects(call(r,'computer_key',args({keys:'w:500',hold_after_ms:1000,observation_id:'o4'})),e=>e.code==='frame_options_unsupported');
+ }finally{Object.defineProperty(process,'platform',real);}
+});

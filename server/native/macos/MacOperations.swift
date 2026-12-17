@@ -881,6 +881,22 @@ func macContractTest() throws {
           !MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "esc", "then": "p"], label: "") else {
         throw AxonError("contract_test_failed", "A first/then tap key is misread, or a sensitive tap passes unchecked.")
     }
+    // look: LookPolicy's limits, steps that add up exactly, half to even like .NET,
+    // refused by a click-tier grant (ClickTierAllows), and an input write.
+    do {
+        let one = try macLookSteps(dx: 40, dy: -7, ms: 0), many = try macLookSteps(dx: 40, dy: -7, ms: 100)
+        let half = try macLookSteps(dx: 5, dy: 0, ms: 16)
+        guard one.count == 1, one[0] == (40, -7), many.count == 12,
+              many.reduce(0, { $0 + $1.0 }) == 40, many.reduce(0, { $0 + $1.1 }) == -7,
+              half.map({ $0.0 }) == [2, 3], try macLookSteps(dx: 0, dy: 1, ms: 2000).count == 250,
+              MacTier.inputOperations.contains("look"), !MacTier.clickAllows("look", [:]), actingOps.contains("look") else {
+            throw AxonError("contract_test_failed", "look steps differ from LookPolicy, or look is not treated as input.")
+        }
+        for (dx, dy, ms) in [(0, 0, 100), (10001, 0, 100), (0, -10001, 100), (5, 5, -1), (5, 5, 2001)] {
+            do { _ = try macLookSteps(dx: dx, dy: dy, ms: ms); throw AxonError("contract_test_failed", "A look that must be refused was accepted: \(dx),\(dy),\(ms)") }
+            catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+        }
+    }
     // at: 1 to 16 whole, rising moments within the burst; a chosen frame at the
     // burst's end is taken just before release (FrameRequest.ParseAt, Due).
     guard try macParseFrameAt(nil, totalMs: 1000) == nil, try macParseFrameAt("", totalMs: 1000) == nil,

@@ -1452,6 +1452,77 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     return res
 }
 
+// look: a game's camera turned by dx, dy relative mouse units, spread over ms
+// in 8 ms steps (LookPolicy: the same limits, steps that add up exactly to
+// dx, dy, rounded half to even as .NET does).
+let macLookMaxDelta = 10000, macLookMaxMs = 2000, macLookStepMs = 8
+func macLookSteps(dx: Int, dy: Int, ms: Int) throws -> [(Int, Int)] {
+    if abs(dx) > macLookMaxDelta || abs(dy) > macLookMaxDelta || (dx == 0 && dy == 0) {
+        throw AxonError("bad_arguments", "look moves by dx, dy between -\(macLookMaxDelta) and \(macLookMaxDelta), not both 0. No input was sent.", nil)
+    }
+    if ms < 0 || ms > macLookMaxMs { throw AxonError("bad_arguments", "look spreads its turn over 0 to \(macLookMaxMs) ms. No input was sent.", nil) }
+    let count = max(1, ms / macLookStepMs)
+    var steps: [(Int, Int)] = [], sentX = 0, sentY = 0
+    for i in 1...count {
+        let x = Int((Double(dx) * Double(i) / Double(count)).rounded(.toNearestOrEven)), y = Int((Double(dy) * Double(i) / Double(count)).rounded(.toNearestOrEven))
+        steps.append((x - sentX, y - sentY)); sentX = x; sentY = y
+    }
+    return steps
+}
+// Each step is a mouse move carrying its delta, so a game reads it as camera
+// motion. The pointer moves with it and must stay over the approved window:
+// the start point passes the full occlusion check, every step must land inside
+// the window's frame (checked before it is sent), and the end point passes
+// the occlusion check again. The app must keep the keyboard.
+func opLook(_ a: [String: Any]) throws -> [String: Any] {
+    let steps = try macLookSteps(dx: int(a["dx"], 0), dy: int(a["dy"], 0), ms: int(a["ms"], 0))
+    if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "look needs the approved window. No input was sent.", nil) }
+    try macBringToFront(a)
+    let (win, pid, _, _) = try resolveWindow(a)
+    try guardSameWindow(a, pid)
+    if macFrontmostPid() != pid {
+        throw AxonError("window_not_focused", "That window's app is not in front, so look would turn whatever is.", "Call focus on it first, or pass mode:\"take\" to bring it forward.")
+    }
+    guard let r = axRect(win) else { throw AxonError("invalid_window", "The approved window has no frame. No input was sent.", nil) }
+    let frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    var at = CGEvent(source: nil)?.location ?? .zero
+    do { try macCheckTargetPoint(at, a) }
+    catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" {
+        throw AxonError("pointer_outside_window", "The pointer is not over the approved window, so look would move it onto other apps. No input was sent.", "Click into the window first, or move the pointer over it.")
+    }
+    var res: [String: Any] = [:]
+    let waited = try guardDisturb(a)
+    if waited > 0 { res["waited_for_user_ms"] = waited }
+    try checkStop()
+    let src = CGEventSource(stateID: .hidSystemState)
+    let started = DispatchTime.now().uptimeNanoseconds
+    func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
+    var sentX = 0, sentY = 0, done = 0, misses = 0
+    do {
+        for (sx, sy) in steps {
+            if macFrontmostPid() != pid { misses += 1; if misses >= 2 { res["focus_lost"] = true; break } } else { misses = 0 }
+            let next = CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy))
+            if !frame.contains(next) { res["stopped"] = "pointer_left_window"; break }
+            let event = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left)
+            event?.flags = []
+            event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(sx))
+            event?.setIntegerValueField(.mouseEventDeltaY, value: Int64(sy))
+            try post(event)
+            at = next; sentX += sx; sentY += sy; done += 1
+            let due = done * macLookStepMs - elapsed()
+            if done < steps.count && due > 0 { Thread.sleep(forTimeInterval: Double(due) / 1000) }
+        }
+    } catch let error as AxonError {
+        var details = error.details ?? [:]; details["moved"] = [sentX, sentY]; details["steps_sent"] = done
+        throw AxonError(error.code, error.message, error.hint, details: details)
+    }
+    if done > 0 && res["stopped"] == nil && res["focus_lost"] == nil {
+        do { try macCheckTargetPoint(at, a) } catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" { res["stopped"] = "pointer_left_window" }
+    }
+    res["moved"] = [sentX, sentY]; res["steps"] = steps.count; res["steps_sent"] = done; res["ms"] = elapsed()
+    return res
+}
+
 func opKey(_ a: [String: Any]) throws -> [String: Any] {
     let chord = (str(a["keys"]) ?? "").lowercased()
     if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
@@ -1790,7 +1861,7 @@ func opPing(_ a: [String: Any]) throws -> [String: Any] {
 
 // MARK: - Dispatch
 
-let actingOps: Set<String> = ["click", "type", "set_value", "key", "scroll", "focus", "close_window", "drag"]
+let actingOps: Set<String> = ["click", "type", "set_value", "key", "look", "scroll", "focus", "close_window", "drag"]
 
 func dispatch(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     try MacFence.begin(op, a)
@@ -1833,6 +1904,7 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     case "type": return try opType(a)
     case "set_value": return try opSetValue(a)
     case "key": return try opKey(a)
+    case "look": return try opLook(a)
     case "scroll": return try macScroll(a)
     case "focus": try macBringToFront(a); return ["focused": true]
     case "close_window": try MacFence.dispatched(); return try opCloseWindow(a)

@@ -36,9 +36,10 @@ Each image you open costs a model turn, so get the most from each one.
   (`stopped` also covers a paused or expired session).
   A timed burst on the same window adopts held keys without lifting them, and
   `--hold-after-ms 3000` lets a burst end holding its last keys.
-- Looking around (Windows): `look --dx 300 --dy 0 --ms 250` turns a game camera by
+- Looking around: `look --dx 300 --dy 0 --ms 250` turns a game camera by
   relative mouse units in smooth 8 ms steps; a hold stays down through it, so you can
   steer while driving. The reply's `moved` says how far it got if focus was lost.
+  On macOS the pointer must start over the window and stops at its edge (`stopped: pointer_left_window`); hold is Windows only.
 - Macros: `run --save lap-start --steps ...` keeps a plan that validated, by name;
   `run --macro lap-start` replays it on the window and frame you give, with every
   step checked and approved again. Names are lowercase letters, digits and dashes.

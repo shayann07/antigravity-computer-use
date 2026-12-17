@@ -956,7 +956,7 @@ export class Runtime {
       try{captureFractions(this,Number(args.hwnd),payload);}
       catch(error){if(error.message)error.message=String(error.message).replace('No input was sent.','Nothing was recorded.');throw error;}
     }
-    if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+    if((op==='hold'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
     if(op==='reflex'){

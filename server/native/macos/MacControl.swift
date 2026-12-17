@@ -134,7 +134,7 @@ struct MacFenceState {
 // terminal that comes forward between check and dispatch cannot receive
 // typing meant for another app. Mirrors Guardian.cs ClickTierAllows/CheckTier.
 enum MacTier {
-    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus",
+    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "look", "set_value", "scroll", "focus",
         "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "paste_files", "file_dialog", "open", "launch"]
     static func clickAllows(_ op: String, _ args: [String: Any]) -> Bool {
         if ["focus", "move", "scroll", "fit_window", "resize_window", "window_state"].contains(op) { return true }
@@ -288,7 +288,7 @@ enum MacFence {
             try check(); return
         }
         try check()
-        let writes: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
+        let writes: Set<String> = ["move", "click", "drag", "type", "key", "look", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
         if writes.contains(op), sensitive(op, args, label: try preview(args)) {
             let permit = str(args["__permit"]) ?? ""
             guard UUID(uuidString: permit) != nil || (permit.count == 32 && permit.allSatisfy { $0.isHexDigit }) else {
