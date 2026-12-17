@@ -13,6 +13,8 @@ Each image you open costs a model turn, so get the most from each one.
   `record.capture` is `window` when it was read from the GPU (keeps 30 a second in a game) or `screen` for the slower screen copy. `record_unavailable` says why no video was written. Windows only.
   `--pacing true` times every new frame the approved window shows during a timed burst, from outside the game: `pacing` gives `avg_ms`, `avg_fps`, `low_1pct_fps`, `worst_ms` and `over_33ms` (frames slower than 30 fps). It never exceeds the display refresh, and a still picture sends no frames. Windows only.
   On macOS these options are refused for now; `--frames` up to 8 works there.
+- **Watching without input (Windows).** `burst --hwnd H --ms 8000 --frames 8 --reason TEXT` watches for 0.5 to 15 seconds with the same `--at`, `--crop`, `--hud`, `--read`, `--listen`, `--record` and `--pacing` as a timed burst, but presses nothing.
+  The window need not be in front, no observation is used up and no action is counted: watch a replay, a cutscene or the person driving. The reply says `input_sent: false`.
 - **Figures without viewing.** A filmed burst also returns `frame_figures`: for each frame its `at_ms` (when it was really taken), `brightness` (0 to 1) and `changed` (the share of the picture that moved since the previous frame, 0 to 1). A `changed` near 0 while you held the throttle means nothing moved: the game is paused, a menu is open, or the car is stuck.
   Read these before deciding to open the sheet.
 - **Burst length.** A timed burst holds keys for up to 15 seconds in total (32 segments, each up to 9,999 ms; for a longer hold repeat the key in the next segment, as in `w:9999,w:5001`, and it stays down). Esc, Win, Alt and Ctrl cannot be held. Every key is released at the end, on Stop or Esc, and when the window loses focus. On macOS Shift, Option, Cmd, Fn and Caps Lock cannot be held either.
@@ -50,7 +52,7 @@ Each image you open costs a model turn, so get the most from each one.
   run from -1 to 1 (`ly=1` is up); triggers `lt rt` run from 0 to 1 (`pad.rt` alone is full).
   They mix with keys, and frames, `--read`, `--record` and the rest work as usual. Each
   segment sets the whole pad: controls not named in a segment return to rest, and the pad
-  rests at the end, on Stop and on Esc. The reply's `pad` gives `slot` and `plugged_now`.
+  rests at the end, on Stop and on Esc. The reply's `pad` gives `slot`, `plugged: true` and `plugged_now`, which is true only on the burst that plugged it in; later bursts reuse the same pad.
   The pad stays plugged in until `end`, so the game does not see it come and go. A game
   may only notice it after `plugged_now: true`; open its controller settings if it ignores it.
 - Gamepad driver: the pad needs the ViGEmBus driver. `gamepad_driver_missing` or
@@ -67,3 +69,6 @@ Each image you open costs a model turn, so get the most from each one.
   saved to disk. Presses that went to another window come back only as a count (`ignored_keys`). It ends at
   `ms`, after `idle_end_ms` (default 2 s, up to 60 s; raise it when the person will pause) without a change (`ended: idle`), on focus loss or Esc. A
   focused password box refuses or discards the recording (`password_field`).
+  To see the same play, add the timed-burst capture options (`--frames`, `--at`, `--crop`, `--hud`, `--read`, `--listen`, `--record`, `--pacing`): times count from the recording's start, so the keys line up with the pictures, read-outs, sound and video.
+  A recording that captures is held to 60 s; the card tells the person what else is taken, and a password box discards the pictures and video too.
+  The person's Esc stops the recording and your task: in a game that pauses on Esc, ask them to pause another way.
