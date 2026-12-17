@@ -1028,6 +1028,7 @@ export class Runtime {
     // With ms, burst watches for that long with the timed-burst capture
     // options (frames, at, crop, read, listen, record, pacing) and no input.
     if(args.ms!=null)return Runtime.prototype.watchBurst.call(this,args);
+    for(const k of ['at','crop','hud','read','listen','record','record_fps','record_width','pacing'])if(args[k]!=null)fail('bad_arguments',`${k} needs ms: add --ms to watch for that long. Nothing was recorded.`);
     const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
     if(w.fullscreen||w.other_desktop||w.minimized||w.hidden)fail('window_capture_unavailable','Recording needs the window visible on this desktop. Bring it forward, then try again.');
     const generation=this.generation,handle=Number(args.hwnd);

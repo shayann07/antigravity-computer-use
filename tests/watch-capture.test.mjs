@@ -78,3 +78,21 @@ test('the burst schema offers the watch options of a timed key burst',()=>{
  assert.equal(props.frames.maximum,16);assert.equal(props.ms.maximum,15000);
  validate('computer_burst',{hwnd:7,reason:'Watch',ms:3000,frames:8,read:[0,0,10,10],listen:true,record:true,pacing:true});
 });
+
+test('burst without ms refuses the watch options instead of ignoring them',async()=>{
+ for(const k of ['at','crop','hud','read','listen','record','record_fps','record_width','pacing']){
+  const s=stub();
+  await assert.rejects(Runtime.prototype.burst.call(s.r,{hwnd:7,frames:3,reason:'check',[k]:k==='listen'||k==='record'||k==='pacing'?true:[0,0,10,10]}),e=>e.code==='bad_arguments'&&/needs ms/.test(e.message),k);
+  assert.equal(s.calls.length,0);
+ }
+});
+
+test('macOS refuses a watch before anything is granted or recorded',async()=>{
+ const real=Object.getOwnPropertyDescriptor(process,'platform');
+ Object.defineProperty(process,'platform',{value:'darwin'});
+ try{
+  const s=stub();
+  await assert.rejects(watch(s.r,{frames:2}),e=>e.code==='frame_options_unsupported'&&/Windows-only/.test(e.message));
+  assert.equal(s.calls.length,0);assert(!s.events.some(e=>e.startsWith('grant')));
+ }finally{Object.defineProperty(process,'platform',real);}
+});
