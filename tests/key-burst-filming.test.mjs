@@ -160,11 +160,15 @@ test('every recording waits for the person on the local card; a denial records n
  assert(!s.events.includes('record_human'),'nothing recorded after a denial');
 });
 
-test('a recording is held to 1 to 15 seconds and 0.5 to 5 seconds of idle',{skip:process.platform==='darwin'},async()=>{
- for(const [args,ms,idle] of [[{ms:999999,idle_end_ms:1},15000,500],[{ms:10,idle_end_ms:99999},1000,5000],[{},10000,2000]]){
-  const s=await withKey(stub());await record(s.r,args);
+// Owner, 17 Dec: the agent chooses the length; 10 minutes and 60 s of idle are only ceilings.
+test('a recording is held to 1 s to 10 minutes and 0.5 to 60 seconds of idle',{skip:process.platform==='darwin'},async()=>{
+ for(const [args,ms,idle] of [[{ms:999999,idle_end_ms:1},600000,500],[{ms:10,idle_end_ms:99999},1000,60000],[{ms:90000},90000,2000],[{},10000,2000]]){
+  const s=await withKey(stub());s.r.deadline=Date.now()+3600000;await record(s.r,args);
   assert.equal(s.r.lastPayload.ms,ms,JSON.stringify(args));assert.equal(s.r.lastPayload.idle_end_ms,idle,JSON.stringify(args));
  }
+ const short=await withKey(stub());short.r.deadline=Date.now()+30000;await record(short.r,{ms:120000});
+ assert(short.r.lastPayload.ms<=29000&&short.r.lastPayload.ms>=27000,'a recording never outlasts the session: '+short.r.lastPayload.ms);
+ const none=await withKey(stub());none.r.deadline=Date.now()+1500;await assert.rejects(record(none.r,{}),e=>e.code==='session_limit');
 });
 
 test('macOS refuses record_human before anything is approved or recorded',async()=>{
@@ -180,6 +184,8 @@ test('the approval card says what will happen in plain words, never the raw requ
  const w={path:'C:\\Windows\\notepad.exe'};
  const rec=approvalText('record_human',{hwnd:7,observation_id:'o1',ms:8000,reason:'Learn the jump'},w);
  assert.match(rec,/Record the keys you press in notepad for up to 8 seconds/);
+ assert.match(String(approvalText('record_human',{ms:120000},w)),/for up to 2 minutes/);
+ assert.match(String(approvalText('record_human',{ms:150000},w)),/for up to 2 min 30 s/);
  assert.match(rec,/nothing is saved/);assert.match(rec,/Why: Learn the jump/);
  for(const [op,args] of [['record_human',{hwnd:7,observation_id:'o1'}],['file_dialog',{hwnd:7,path:'C:\\a.txt',action:'save'}],['launch',{app:'calc.exe'}],['paste',{hwnd:7,text:'x'.repeat(500)}],['mystery_op',{hwnd:7}]]){
   const t=approvalText(op,args,w,'Save');
