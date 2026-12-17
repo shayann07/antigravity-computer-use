@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "b8f2557f02d4c2ce7896a56e486654dd8fcd7b3eaa51249da80ef51d3cc7d3c9",
+      "local_sha256": "eede123fcf8cdbabe1eea6a3e48d93541af8a28a0e01e4ddce884e75fc1bb925",
       "modified": true
     },
     {
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "8edf13d5da3f410edef5a3fb3955f1533a581e48ae308938ebe31c18df5909ed"
+      "sha256": "03e991e1ed757eb295265ca90c3162f48acc30e2354a75455078ae76bab5acad"
     },
     {
       "path": "server/native/CursorSafety.cs",

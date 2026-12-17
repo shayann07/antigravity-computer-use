@@ -40,6 +40,12 @@ export class Driver {
     this.stderr = [];
     this.starting = null;
     this.inputMayBeHeld = false;
+    // hold and reflex press keys through the input ledger that outlive a
+    // single input reply: a hold keeps them down between calls, and a reflex
+    // run holds them until it answers. If the worker dies first, only the
+    // independent release helper can lift them. Unlike inputMayBeHeld this
+    // never refuses a later start; it only makes recovery run the helper.
+    this.keysOwed = false;
     this.retiring = null;
     // A worker that was filming, listening or timing frames can take a few
     // seconds to exit after it is killed (#213); a shorter wait left Stop
@@ -66,7 +72,9 @@ export class Driver {
     // An 'error' event does not prove the process exited. Preserve its handle
     // and require confirmed termination before another worker may start.
     const mayBeLive=Number.isSafeInteger(proc.pid)&&proc.pid>0&&proc.exitCode==null&&proc.signalCode==null;
-    if(this.inputMayBeHeld||mayBeLive){this.retiring=proc;this.inputMayBeHeld=true;this.abort().catch(()=>{});}
+    if(this.inputMayBeHeld||mayBeLive){this.retiring=proc;this.inputMayBeHeld=true;}
+    // A dead worker cannot lift what it held, so recovery must run the helper.
+    if(this.inputMayBeHeld||this.keysOwed||this.holding!=null)this.abort().catch(()=>{});
     this._failAll(err);
   }
 
@@ -143,7 +151,7 @@ export class Driver {
     // A hold between calls ended on its own (deadline, Stop, focus loss) or
     // because another action came. The runtime reports it with the next reply.
     if (msg.event === 'hold_released') {
-      this.holding = null;
+      this.holding = null; this.keysOwed = false;
       this.holdReleased = { reason: String(msg.released || ''), keys: Array.isArray(msg.keys) ? msg.keys : [], held_ms: Number(msg.held_ms) || 0 };
       return;
     }
@@ -167,6 +175,8 @@ export class Driver {
     this.pending.delete(msg.id);
     clearTimeout(entry.timer);
     if (entry.burst) this.burstProgress = null;
+    // A reflex lifts every key before it answers, and a release lifts the hold.
+    if (entry.op === 'reflex' || entry.op === 'release' && msg.ok) this.keysOwed = false;
     if (msg.ok) {
       if (entry.input) this.inputMayBeHeld = false;
       entry.resolve({ result: msg.result, ms: msg.ms });
@@ -220,10 +230,11 @@ export class Driver {
       // it needs the same independent held-input recovery as ordinary typing.
       const input = ['move','click','type','set_value','key','scroll','drag','paste','paste_files','focus','fit_window','resize_window','window_state','file_dialog'].includes(op);
       if (input) this.inputMayBeHeld = true;
+      if (op === 'hold' || op === 'reflex' || op === 'key' && args.hold_after_ms != null) this.keysOwed = true;
       // A timed burst ("w:1200,none:200") streams burst_progress until it ends.
       const burst=op==='key'&&typeof args.keys==='string'&&/:\d/.test(args.keys)?args.keys.replace(/\s+/g,''):null;
       if(burst)this.burstProgress=null;
-      this.pending.set(id, { resolve, reject, timer, input, effectful, burst });
+      this.pending.set(id, { resolve, reject, timer, input, effectful, burst, op });
 
       try {
         this.proc.stdin.write(payload);
@@ -245,9 +256,11 @@ export class Driver {
     try{return await attempt;}finally{if(this.aborting===attempt)this.aborting=null;}
   }
   async _abort() {
+    // Decide before anything is cleared: a live hold or a hold or reflex call
+    // that has not answered may have keys down that only the helper can lift.
+    const recover=this.inputMayBeHeld||this.keysOwed||this.holding!=null;
     this.epoch++; this.holding = null;
     const p=this.retiring||this.proc;
-    const recover=this.inputMayBeHeld;
     this.proc=null; this.info=null; this.ready=null;
     this._failAll(new HostError('control_cancelled','Native worker was cancelled; observe again.',null));
     if(p){
@@ -273,10 +286,11 @@ export class Driver {
     let released=false;
     try{released=await this.releaseHeldInputs();}catch(error){this.onLog('input recovery: '+error.message);}
     if(!released){
+      this.inputMayBeHeld=true;
       try{this.onEvent?.({event:'input_cleanup_failed'});}catch{}
       throw new HostError('input_cleanup_failed','Automation-held input cleanup could not be confirmed. Control must remain stopped.','Use the local controls only after cleanup succeeds; do not repeat the interrupted action.');
     }
-    this.inputMayBeHeld=false;
+    this.inputMayBeHeld=false;this.keysOwed=false;
   }
   async releaseHeldInputs(){
     const {exe}=ensureHost();
