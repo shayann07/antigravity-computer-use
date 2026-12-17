@@ -1,0 +1,15 @@
+{
+  "name": "antigravity-computer-use",
+  "description": "Native Windows and macOS desktop control for Claude Code, from the Antigravity Computer Use project",
+  "owner": {
+    "name": "Shayan Khan",
+    "url": "https://github.com/shayann07"
+  },
+  "plugins": [
+    {
+      "name": "antigravity-computer-use",
+      "source": "./plugins/computer-use",
+      "description": "Operate and verify real Windows and macOS desktop apps through the Antigravity Computer Use runtime"
+    }
+  ]
+}

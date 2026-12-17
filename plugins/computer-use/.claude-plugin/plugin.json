@@ -1,0 +1,21 @@
+{
+  "name": "antigravity-computer-use",
+  "displayName": "Antigravity Computer Use",
+  "version": "1.0.0",
+  "description": "Operate and visually verify real Windows and macOS desktop apps (screenshots, controls, dialogs, canvas gestures) through the Antigravity Computer Use runtime installed on this computer",
+  "author": {
+    "name": "Shayan Khan",
+    "url": "https://github.com/shayann07"
+  },
+  "homepage": "https://github.com/shayann07/antigravity-computer-use#readme",
+  "repository": "https://github.com/shayann07/antigravity-computer-use",
+  "license": "MIT",
+  "keywords": [
+    "computer-use",
+    "desktop",
+    "windows",
+    "macos",
+    "automation",
+    "testing"
+  ]
+}
