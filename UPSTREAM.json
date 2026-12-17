@@ -42,7 +42,7 @@
     {
       "path": "server/render.mjs",
       "upstream_sha256": "5ff0044fd2becc4b2232f6c370a73ff8245aa258a5b82caadcf118cb46f1d3c4",
-      "local_sha256": "2902f7a1e65767587815ff3e9c775d9bd27fec7bff77c12cb64652133628b3d0",
+      "local_sha256": "28c146b4dbc779f6c4701cb65c78095011c4cb9d37d483fc0a77679c7df05c51",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "0b8d6e0b49f08c05740785a6abdd332859a9c33ccc2aa2133a42978b40297740",
+      "local_sha256": "8a775d7ce07bac327a176924558780b81b331f60d55ec40e3c78354b1090fc3f",
       "modified": true
     },
     {
@@ -492,7 +492,7 @@
     },
     {
       "path": "skills/computer-use/references/recovery.md",
-      "sha256": "85176ede562955dca117d9014bb9d179ddedb7bdd15f7860e600d5a3de2674ea"
+      "sha256": "23d340c0540503e99df737cff3159e9b231eba0905a42d3fbed8049c8e82d940"
     },
     {
       "path": "scripts/measure-run.mjs",
@@ -724,7 +724,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "3c54a7ac14bca19194a65cc1a91c7e9908932bad9ef1e992674c113e8b08ce32"
+      "sha256": "3f0234718c82117e6357f2e3012f544c628a58acb98da13fd47e96bc767a0692"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
