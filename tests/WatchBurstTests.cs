@@ -27,10 +27,9 @@ static class WatchBurstTests
             }
         };
 
-        Form target = new Form { Text = "AGCU watch target", Width = 320, Height = 200, StartPosition = FormStartPosition.Manual, Left = 40, Top = 40, ShowInTaskbar = false };
-        Form front = new Form { Text = "AGCU watch front", Width = 320, Height = 200, StartPosition = FormStartPosition.Manual, Left = 400, Top = 40, ShowInTaskbar = false };
-        target.Show(); front.Show(); front.Activate();
-        Application.DoEvents(); Thread.Sleep(300); Application.DoEvents();
+        // Never shown: a watch's refusals need a real window handle, not a
+        // visible one, and a shown window would cover other native tests.
+        Form target = new Form { Text = "AGCU watch target", ShowInTaskbar = false };
         long hwnd = target.Handle.ToInt64();
 
         foreach (string k in new[] { "keys", "first", "then", "hold_after_ms" })
@@ -47,7 +46,7 @@ static class WatchBurstTests
         string watched = fails("watch_burst", new Dictionary<string, object> { { "hwnd", hwnd }, { "ms", 1000 }, { "frames", 4 } });
         Check(watched.StartsWith("no_native_guard"), "a valid watch reaches the Stop guard (" + watched + ")");
 
-        target.Close(); front.Close();
+        target.Dispose();
         Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILED");
         return failures == 0 ? 0 : 1;
     }

@@ -262,8 +262,18 @@ function captureFractions(rt,hwnd,payload){
     payload.read_fractions=regions;delete payload.read;
   }
 }
+// What a recording captures besides the keys, in the card's words (#213).
+export const RECORD_CAPTURE_MAX_MS=60000;
+export function recordCaptures(args={}){
+  const out=[];
+  if(Number(args.frames)>0||args.at!=null)out.push('takes pictures of that window');
+  if(args.record!=null&&args.record!==false||args.__record_path)out.push('films that window');
+  if(args.listen!=null&&args.listen!==false)out.push("hears that app's sound");
+  if(args.pacing!=null&&args.pacing!==false)out.push('times its frames');
+  return out;
+}
 export function actionDeadline(op,payload){
-  if(op==='reflex'||op==='record_human')return {timeoutMs:Math.max(0,Number(payload?.ms)||10000)+15000};
+  if(op==='reflex'||op==='record_human')return {timeoutMs:Math.max(0,Number(payload?.ms)||10000)+(op==='record_human'&&recordCaptures(payload).length?30000:15000)};
   // A timed burst or watch also starts and stops its capture, film and OCR,
   // so it gets its own length plus room for that, never less than the default.
   if(op==='watch_burst')return {timeoutMs:Math.min(15000,Math.max(500,Number(payload?.ms)||3000))+30000};
@@ -281,11 +291,13 @@ export function approvalText(op,args={},w=null,label=''){
   // A path keeps its end, so the file name is always on the card.
   const shortPath=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,24)+'…'+t.slice(t.length-(n-25)):t;};
   const control=label?` “${short(label,60)}”`:'';
-  const secs=Math.round(Math.min(RECORD_MAX_MS,Math.max(1000,Number(args.ms)||10000))/1000);
+  const caught=recordCaptures(args);
+  const secs=Math.round(Math.min(caught.length?RECORD_CAPTURE_MAX_MS:RECORD_MAX_MS,Math.max(1000,Number(args.ms)||10000))/1000);
   const span=secs<90?`${secs} seconds`:secs%60===0?`${secs/60} minutes`:`${Math.floor(secs/60)} min ${secs%60} s`;
   const lines={
     record_human:[`Record the keys you press${where} for up to ${span}, so the agent can repeat them.`,
-      'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
+      caught.length?'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and your keys are not saved.':'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
+      ...(caught.length?[`It also ${caught.length>1?caught.slice(0,-1).join(', ')+' and '+caught.at(-1):caught[0]}; those are kept like the agent's other screenshots.`]:[]),
       'After you allow it, play. Esc stops the recording and the agent\'s task, so do not pause your game with it.'],
     launch:[`Open ${short(args.app)}.`],
     open:[`Open ${shortPath(args.path)}${where}.`],
@@ -933,7 +945,17 @@ export class Runtime {
     // approval fingerprint and the worker all see the same payload.
     // Chosen frame moments, crops, HUD insets and more than 8 frames are
     // Windows-only for now; macOS would ignore them, so they are refused.
-    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(RECORD_MAX_MS,Math.max(1000,Math.floor(Number(payload.ms)||10000)));if(Number.isFinite(this.deadline)){const left=this.deadline-Date.now()-1000;if(left<1000)fail('session_limit','Too little session time is left to record. Nothing was recorded.');payload.ms=Math.min(payload.ms,Math.floor(left));payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}payload.idle_end_ms=Math.min(60000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));}
+    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(RECORD_MAX_MS,Math.max(1000,Math.floor(Number(payload.ms)||10000)));if(Number.isFinite(this.deadline)){const left=this.deadline-Date.now()-1000;if(left<1000)fail('session_limit','Too little session time is left to record. Nothing was recorded.');payload.ms=Math.min(payload.ms,Math.floor(left));payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}payload.idle_end_ms=Math.min(60000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));
+      // The same capture as a timed burst, of the same play (#213); a recording that captures is held to a minute.
+      delete payload.__record_path;
+      if(recordCaptures(payload).length){
+        payload.ms=Math.min(payload.ms,RECORD_CAPTURE_MAX_MS);
+        if(payload.record!=null&&payload.record!==false){const folder=path.join(dataDir(),'observations');fs.mkdirSync(folder,{recursive:true});payload.__record_path=path.join(folder,`record-${randomUUID()}.mp4`);}
+      }
+      else if(payload.record_fps!=null||payload.record_width!=null)fail('bad_arguments','record_fps and record_width need record. Nothing was recorded.');
+      try{captureFractions(this,Number(args.hwnd),payload);}
+      catch(error){if(error.message)error.message=String(error.message).replace('No input was sent.','Nothing was recorded.');throw error;}
+    }
     if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
@@ -951,7 +973,7 @@ export class Runtime {
     if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
     // The video path is chosen here, never by the caller: native writes the
     // file straight into the observation folder, where old files are pruned.
-    delete payload.__record_path;
+    if(op==='key')delete payload.__record_path;
     if(op==='key'&&payload.record!=null&&payload.record!==false){
       if(!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','record needs a timed burst such as w:2000. No input was sent.');
       const folder=path.join(dataDir(),'observations');fs.mkdirSync(folder,{recursive:true});
@@ -990,7 +1012,7 @@ export class Runtime {
       this.guardian.send({op:'activity',action:op,...(w?{hwnd:Number(w.hwnd)}:{}),...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
       // Frames during a timed burst: hide local controls that cannot be excluded
       // from capture, exactly as burst does, and always show them again.
-      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys));
+      const filming=op==='reflex'||op==='key'&&(Number(payload.frames)>0||payload.at!=null)&&TIMED_BURST.test(String(payload.keys))||op==='record_human'&&(Number(payload.frames)>0||payload.at!=null||!!payload.__record_path);
       if(filming)await this.guardian.request({op:'capture'});
       let result;
       try{tInput=performance.now();result=(await this.driver.call(op,payload,actionDeadline(op,payload))).result;tInputEnd=performance.now();}

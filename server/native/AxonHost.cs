@@ -4337,6 +4337,8 @@ namespace Axon
             }
             // Listening, video and pacing take a moment to start; frame moments count from here.
             internal void Begin(long from) { if (recorder != null) recorder.Start(from); }
+            // Removes the video file, for a recording whose content must not be kept.
+            internal void Discard() { if (video != null) { try { System.IO.File.Delete(recordPath); } catch { } } }
             // Stops every part on every exit, so no capture thread outlives the call.
             internal void Stop(bool finished)
             {
@@ -4607,12 +4609,18 @@ namespace Axon
             long sessionLeft = Long(Get(a, "__session_left_ms"), -1);
             if (sessionLeft >= 0) limit = Math.Max(0, Math.Min(limit, sessionLeft - 1000));
             long idleEnd = Math.Max(500, Math.Min(60000, Long(Get(a, "idle_end_ms"), 2000)));
+            // Frames, reading, sound, video and pacing of the same play (#213):
+            // a recording that captures is held to CaptureMaxMs.
+            bool capturing = Get(a, "frames") != null || Get(a, "at") != null || Bool(Get(a, "listen"), false) || !string.IsNullOrEmpty(Str(Get(a, "__record_path"))) || Bool(Get(a, "pacing"), false);
+            if (capturing) limit = Math.Min(limit, HumanRecording.CaptureMaxMs);
             // Our own virtual pad is never recorded as the person's.
             bool padOk = _pad == null;
             var sink = new System.Collections.Concurrent.ConcurrentQueue<long[]>();
             var keys = new List<HumanKeyEvent>();
             var pad = new List<HumanPadSample>();
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            BurstCapture cap = null;
+            bool completed = false;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             string ended = "time", lastPad = null;
@@ -4633,12 +4641,16 @@ namespace Axon
             long lastGuardCheck = 0, nextRefocus = 0;
             int ignoredKeys = 0;
             bool password = false;
+            // Opened after the password check, so a refusal leaves nothing running.
+            if (capturing) cap = BurstCapture.Open(a, window, limit, clock, "Nothing was recorded.");
             Overlay.Status("recording your keys in this window");
             // The worker runs without the presence hook (the guardian owns it),
             // so a recording installs it for its own duration only.
             bool ownHook = !Presence.Running;
             if (ownHook) Presence.Start();
             Presence.HumanSink = sink;
+            // Capture times count from the recording's start, as key times do.
+            if (cap != null) cap.Begin(0);
             try
             {
                 if (!Presence.HooksOk) throw new AxonError("record_unavailable", "Windows did not allow the keyboard hook; nothing was recorded.", null);
@@ -4683,12 +4695,16 @@ namespace Axon
                     if (lastChange >= 0 && heldNow.Count == 0 && padIdle && clock.ElapsedMilliseconds - lastChange >= idleEnd) { ended = "idle"; break; }
                     System.Threading.Thread.Sleep(8);
                 }
+                completed = true;
             }
             finally
             {
                 Presence.HumanSink = null;
                 if (ownHook) Presence.Stop();
                 Overlay.Status("");
+                // Every capture thread stops on every exit; frames are kept
+                // only for a recording that ended normally without a password box.
+                if (cap != null) cap.Stop(completed && !password);
             }
             long end = clock.ElapsedMilliseconds;
             if (ended == "idle") end = lastChange;
@@ -4708,6 +4724,8 @@ namespace Axon
             if (focusLost) res["focus_lost"] = true;
             // How many presses went to another window: a count only, never which keys.
             if (ignoredKeys > 0) res["ignored_keys"] = ignoredKeys;
+            // A password box discards the pictures and video with the keys.
+            if (cap != null) { if (password) cap.Discard(); else cap.Report(res, 0); }
             return res;
         }
 

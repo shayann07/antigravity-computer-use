@@ -69,3 +69,6 @@ Each image you open costs a model turn, so get the most from each one.
   saved to disk. Presses that went to another window come back only as a count (`ignored_keys`). It ends at
   `ms`, after `idle_end_ms` (default 2 s, up to 60 s; raise it when the person will pause) without a change (`ended: idle`), on focus loss or Esc. A
   focused password box refuses or discards the recording (`password_field`).
+  To see the same play, add the timed-burst capture options (`--frames`, `--at`, `--crop`, `--hud`, `--read`, `--listen`, `--record`, `--pacing`): times count from the recording's start, so the keys line up with the pictures, read-outs, sound and video.
+  A recording that captures is held to 60 s; the card tells the person what else is taken, and a password box discards the pictures and video too.
+  The person's Esc stops the recording and your task: in a game that pauses on Esc, ask them to pause another way.
