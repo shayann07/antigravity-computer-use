@@ -151,7 +151,9 @@ export class Driver {
     // A hold between calls ended on its own (deadline, Stop, focus loss) or
     // because another action came. The runtime reports it with the next reply.
     if (msg.event === 'hold_released') {
-      this.holding = null; this.keysOwed = false;
+      // The worker ends an old hold when the next call starts, so a call
+      // still running may have its own keys down.
+      this.holding = null; this.keysOwed = this._callOwesKeys();
       this.holdReleased = { reason: String(msg.released || ''), keys: Array.isArray(msg.keys) ? msg.keys : [], held_ms: Number(msg.held_ms) || 0 };
       return;
     }
@@ -176,7 +178,7 @@ export class Driver {
     clearTimeout(entry.timer);
     if (entry.burst) this.burstProgress = null;
     // A reflex lifts every key before it answers, and a release lifts the hold.
-    if (entry.op === 'reflex' || entry.op === 'release' && msg.ok) this.keysOwed = false;
+    if (entry.op === 'reflex' || entry.op === 'release' && msg.ok) this.keysOwed = this._callOwesKeys();
     if (msg.ok) {
       if (entry.input) this.inputMayBeHeld = false;
       entry.resolve({ result: msg.result, ms: msg.ms });
@@ -195,6 +197,11 @@ export class Driver {
       });
       else entry.reject(error);
     }
+  }
+
+  _callOwesKeys() {
+    for (const entry of this.pending.values()) if (entry.owesKeys) return true;
+    return false;
   }
 
   _failAll(err) {
@@ -230,11 +237,12 @@ export class Driver {
       // it needs the same independent held-input recovery as ordinary typing.
       const input = ['move','click','type','set_value','key','scroll','drag','paste','paste_files','focus','fit_window','resize_window','window_state','file_dialog'].includes(op);
       if (input) this.inputMayBeHeld = true;
-      if (op === 'hold' || op === 'reflex' || op === 'key' && args.hold_after_ms != null) this.keysOwed = true;
+      const owesKeys = op === 'hold' || op === 'reflex' || op === 'key' && args.hold_after_ms != null;
+      if (owesKeys) this.keysOwed = true;
       // A timed burst ("w:1200,none:200") streams burst_progress until it ends.
       const burst=op==='key'&&typeof args.keys==='string'&&/:\d/.test(args.keys)?args.keys.replace(/\s+/g,''):null;
       if(burst)this.burstProgress=null;
-      this.pending.set(id, { resolve, reject, timer, input, effectful, burst, op });
+      this.pending.set(id, { resolve, reject, timer, input, effectful, burst, op, owesKeys });
 
       try {
         this.proc.stdin.write(payload);

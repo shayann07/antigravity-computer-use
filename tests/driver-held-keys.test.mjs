@@ -73,3 +73,14 @@ test('a hold that ended on its own leaves nothing to release',async()=>{
  driver.holding={keys:['w'],hwnd:7};driver._onLine(JSON.stringify({event:'hold_released',released:'deadline',keys:['w'],held_ms:500}));
  died(driver,proc);await settle();assert.equal(releases(),0);
 });
+for(const [op,args] of [['reflex',{hwnd:8,rules:['region 0,0,10,10 changed > 0.99 -> tap x 50'],hold:'w',ms:15000}],['hold',{hwnd:8,keys:'a',ms:20000}]]){
+ test(`an old hold reported ended during a ${op} call does not hide that call's keys`,async()=>{
+  // The worker ends the previous hold when the next call starts and reports
+  // it while that call is still running with its own keys down.
+  const {driver,proc,releases}=attached();driver.holding={keys:['w'],hwnd:7};driver.keysOwed=true;
+  const pending=driver.call(op,args);await settle();assert.equal(proc.written[0]?.op,op);
+  driver._onLine(JSON.stringify({event:'hold_released',released:'next_action',keys:['w'],held_ms:900}));
+  died(driver,proc);await assert.rejects(pending,e=>e.code==='host_exited');await settle();
+  assert.equal(releases(),1);
+ });
+}
