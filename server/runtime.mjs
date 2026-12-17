@@ -20,6 +20,8 @@ import {updateNotice} from './update-notice.mjs';
 import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
+// record_human: the agent chooses the length; this is only a safety ceiling.
+export const RECORD_MAX_MS=600000;
 
 const input=new Set(['move','click','type','set_value','key','hold','look','reflex','record_human','scroll','drag','focus','fit_window','resize_window','window_state','close_window','paste','paste_files','clipboard','open','file_dialog']);
 const fail=(code,message)=>{throw new HostError(code,message,null);};
@@ -249,9 +251,10 @@ export function approvalText(op,args={},w=null,label=''){
   // A path keeps its end, so the file name is always on the card.
   const shortPath=(t,n=80)=>{t=String(t??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,24)+'…'+t.slice(t.length-(n-25)):t;};
   const control=label?` “${short(label,60)}”`:'';
-  const secs=Math.round(Math.min(15000,Math.max(1000,Number(args.ms)||10000))/1000);
+  const secs=Math.round(Math.min(RECORD_MAX_MS,Math.max(1000,Number(args.ms)||10000))/1000);
+  const span=secs<90?`${secs} seconds`:secs%60===0?`${secs/60} minutes`:`${Math.floor(secs/60)} min ${secs%60} s`;
   const lines={
-    record_human:[`Record the keys you press${where} for up to ${secs} seconds, so the agent can repeat them.`,
+    record_human:[`Record the keys you press${where} for up to ${span}, so the agent can repeat them.`,
       'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
       'After you allow it, play. Press Esc to stop early.'],
     launch:[`Open ${short(args.app)}.`],
@@ -906,7 +909,7 @@ export class Runtime {
     // approval fingerprint and the worker all see the same payload.
     // Chosen frame moments, crops, HUD insets and more than 8 frames are
     // Windows-only for now; macOS would ignore them, so they are refused.
-    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(15000,Math.max(1000,Math.floor(Number(payload.ms)||10000)));payload.idle_end_ms=Math.min(5000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));}
+    if(op==='record_human'){if(process.platform==='darwin')fail('frame_options_unsupported','record_human is Windows-only for now. Nothing was recorded.');payload.ms=Math.min(RECORD_MAX_MS,Math.max(1000,Math.floor(Number(payload.ms)||10000)));if(Number.isFinite(this.deadline)){const left=this.deadline-Date.now()-1000;if(left<1000)fail('session_limit','Too little session time is left to record. Nothing was recorded.');payload.ms=Math.min(payload.ms,Math.floor(left));payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}payload.idle_end_ms=Math.min(60000,Math.max(500,Math.floor(Number(payload.idle_end_ms)||2000)));}
     if((op==='hold'||op==='look'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
