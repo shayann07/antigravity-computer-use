@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "b4af887298f9498862ff51f1de7df46dadaea28b274ca357efd2c5574f5382ac",
+      "local_sha256": "85f4b1bce9c24b893e314a6bd15ff9403bc6a00aaecfeba176b000757b755d2b",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "ad3b06580bb45d380abe072eef4aaa16e51a36333d1e2154b8165fc899288e0f"
+      "sha256": "b8f25a56aafef87df3039e8fcb04acb5d40d7b324b48a6f0115fd2c7d6f69715"
     },
     {
       "path": "server/mcp.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "5a987571b9eb6435d371b26c357139ec0c325aeb9a2451a779d6c9ffad07b0b6"
+      "sha256": "7daaea3b2a7501a5acc345cfc118921f26144a87210e6e57e70b584a4f1ec0ec"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",

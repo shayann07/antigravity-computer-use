@@ -55,15 +55,22 @@ test('macOS sends chosen moments and up to 16 frames to native, as Windows does'
  s=await withKey(stub());await key(s.r,{keys:'w:2000',frames:16});
  assert(s.events.includes('key'));assert.equal(Number(s.r.lastPayload.frames),16);
 }));
+test('macOS sends crop and hud to native as fractions of the last full image, as Windows does',()=>onPlatform('darwin',async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',frames:2,crop:[700,394,700,394],hud:'0,0,140,79'});
+ const p=s.r.lastPayload;assert(s.events.includes('key'));
+ assert.deepEqual(p.crop_fractions,[0.5,0.5,0.5,0.5]);assert.deepEqual(p.hud_fractions,[0,0,0.1,0.10025380710659898]);
+ assert.equal(p.crop,undefined);assert.equal(p.hud,undefined);
+}));
 test('macOS sends first and then with a timed burst to native, as Windows does',()=>onPlatform('darwin',async()=>{
  const s=await withKey(stub());await key(s.r,{keys:'w:500',first:'esc',then:'esc',frames:2});
  assert(s.events.includes('key'));assert.equal(s.r.lastPayload.first,'esc');assert.equal(s.r.lastPayload.then,'esc');
 }));
-test('macOS refuses crops, HUD insets, reads, listen, record, pacing and more than 16 frames before any key is sent',async()=>{
+test('macOS refuses reads, listen, record, pacing and more than 16 frames before any key is sent',async()=>{
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{record:true},{pacing:true},{frames:17}]){
+  for(const extra of [{read:'0,0,50,50',frames:4},{listen:true},{record:true},{pacing:true},{frames:17}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));

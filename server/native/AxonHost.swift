@@ -1227,6 +1227,46 @@ func macParseFrameAt(_ value: Any?, totalMs: Int) throws -> [Int]? {
     }
     return at
 }
+// crop/hud: x, y, width, height as fractions of the window (0..1), as the
+// runtime converts them from the pixels of the last full image (ParseFractions).
+func macParseFractions(_ value: Any?, _ name: String) throws -> [Double]? {
+    guard let value = value else { return nil }
+    func bad(_ message: String) -> AxonError { AxonError("bad_arguments", message + " No input was sent.", "Fix the frame options and send the burst again; nothing was pressed.") }
+    guard let list = value as? [Any], list.count == 4 else { throw bad("\(name) is x,y,width,height.") }
+    let f = try list.map { item -> Double in
+        guard let v = (item as? NSNumber)?.doubleValue ?? Double("\(item)"), v.isFinite else { throw bad("\(name) is x,y,width,height.") }
+        return v
+    }
+    if f[0] < 0 || f[1] < 0 || f[2] <= 0 || f[3] <= 0 || f[0] + f[2] > 1.0001 || f[1] + f[3] > 1.0001 { throw bad("\(name) reaches outside the window.") }
+    return f
+}
+// A crop in fractions of an image, in its pixels, top-left origin (CropRect).
+func macCropRect(width: Int, height: Int, _ f: [Double]) -> CGRect {
+    let x = Int(floor(f[0] * Double(width))), y = Int(floor(f[1] * Double(height)))
+    let w = max(1, min(width - x, Int(ceil(f[2] * Double(width))))), h = max(1, min(height - y, Int(ceil(f[3] * Double(height)))))
+    return CGRect(x: x, y: y, width: w, height: h)
+}
+// The cropped part of a frame scaled to width (a small crop is enlarged), with
+// an optional inset of another part (a HUD) in its bottom-right corner (Cut).
+func macCutFrame(_ src: CGImage, crop: [Double]?, hud: [Double]?, width: Int) -> CGImage? {
+    guard let main = crop.map({ src.cropping(to: macCropRect(width: src.width, height: src.height, $0)) }) ?? src else { return nil }
+    let w = width, h = max(1, Int(Double(main.height) * Double(width) / Double(main.width)))
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(main, in: CGRect(x: 0, y: 0, width: w, height: h))
+    if let hud = hud, let part = src.cropping(to: macCropRect(width: src.width, height: src.height, hud)) {
+        var iw = max(16, w / 3), ih = max(8, Int(Double(part.height) * Double(iw) / Double(part.width)))
+        if ih > h / 2 { ih = h / 2; iw = max(16, Int(Double(part.width) * Double(ih) / Double(part.height))) }
+        // Core Graphics counts from the bottom: the inset sits 4 px in from the bottom-right.
+        let x = w - iw - 4, y = 4
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: x - 2, y: y - 2, width: iw + 4, height: ih + 4))
+        ctx.draw(part, in: CGRect(x: x, y: y, width: iw, height: ih))
+    }
+    return ctx.makeImage()
+}
+
 // When frame i is due: a chosen moment (the burst's end itself is taken just
 // before the keys are released), or evenly spaced with the last just before release.
 func macFrameDue(_ i: Int, count: Int, totalMs: Int, at: [Int]?) -> Int {
@@ -1242,11 +1282,11 @@ func macFrameDue(_ i: Int, count: Int, totalMs: Int, at: [Int]?) -> Int {
 // before: a capture takes about 100 ms on a large window, more on a busy Mac,
 // and waiting made that the real spacing and dropped the last frames.
 final class MacBurstRecorder {
-    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]?
+    private let filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]?, crop: [Double]?, hud: [Double]?
     private let lock = NSLock(), finished = DispatchSemaphore(value: 0)
     private var frames: [(Int, CGImage, String)] = [], stopping = false
-    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]? = nil) {
-        self.filter = filter; self.rect = rect; self.at = at; self.count = at?.count ?? max(1, min(macMaxFrames, count)); self.totalMs = totalMs; self.width = width
+    init(filter: SCContentFilter, rect: [Int], count: Int, totalMs: Int, width: Int, at: [Int]? = nil, crop: [Double]? = nil, hud: [Double]? = nil) {
+        self.filter = filter; self.rect = rect; self.at = at; self.crop = crop; self.hud = hud; self.count = at?.count ?? max(1, min(macMaxFrames, count)); self.totalMs = totalMs; self.width = width
     }
     private var isStopping: Bool { lock.lock(); defer { lock.unlock() }; return stopping }
     func start(_ started: UInt64) {
@@ -1260,7 +1300,10 @@ final class MacBurstRecorder {
                 if isStopping { break }
                 let at = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
                 pending.enter()
-                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: width) { [self] image in
+                // A crop or inset is cut from a sharper capture, then scaled to the cell width.
+                let cutting = crop != nil || hud != nil
+                macCaptureFilteredAsync(filter, rect: rect, pixelWidth: cutting ? max(width, 1600) : width) { [self] captured in
+                    let image = cutting ? captured.flatMap { macCutFrame($0, crop: crop, hud: hud, width: width) } : captured
                     if let image = image { lock.lock(); frames.append((i, image, "t=\(at) ms")); lock.unlock() }
                     pending.leave()
                 }
@@ -1295,11 +1338,15 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     let total = segments.reduce(0) { $0 + $1.ms }
     let frameAt = try macParseFrameAt(a["at"], totalMs: total)
     let frameCount = frameAt?.count ?? max(0, min(macMaxFrames, int(a["frames"], 0)))
+    let cropF = try macParseFractions(a["crop_fractions"], "crop"), hudF = try macParseFractions(a["hud_fractions"], "hud")
+    if frameCount == 0 && (cropF != nil || hudF != nil) {
+        throw AxonError("bad_arguments", "crop and hud apply to burst frames: add frames or at. No input was sent.", nil)
+    }
     var recorder: MacBurstRecorder?
     if frameCount > 0 {
         do {
             let target = try macCaptureTarget(a)
-            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))), at: frameAt)
+            recorder = MacBurstRecorder(filter: target.filter, rect: target.rect, count: frameCount, totalMs: total, width: max(160, min(800, int(a["frame_width"], 480))), at: frameAt, crop: cropF, hud: hudF)
         } catch let error as AxonError { res["sheet_error"] = error.message }
     }
     // Between key events only the cheap Stop and control-state checks run;

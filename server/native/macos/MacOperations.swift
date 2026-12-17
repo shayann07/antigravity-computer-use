@@ -890,6 +890,32 @@ func macContractTest() throws {
           macFrameDue(0, count: 4, totalMs: 2000, at: nil) == 500, macFrameDue(3, count: 4, totalMs: 2000, at: nil) == 1960 else {
         throw AxonError("contract_test_failed", "Chosen frame moments are misread or mistimed.")
     }
+    // crop/hud: fractions inside the window; the cut frame is the crop scaled to
+    // the cell width with the HUD inset, framed in white, at the bottom-right.
+    guard try macParseFractions(nil, "crop") == nil, try macParseFractions([0.5, 0.5, 0.5, 0.5], "crop") == [0.5, 0.5, 0.5, 0.5],
+          macCropRect(width: 200, height: 100, [0.5, 0.5, 0.5, 0.5]) == CGRect(x: 100, y: 50, width: 100, height: 50) else {
+        throw AxonError("contract_test_failed", "crop or hud fractions are misread.")
+    }
+    for refused: Any in [[0.5, 0.5, 0.6, 0.1], [-0.1, 0, 0.5, 0.5], [0, 0, 0, 0.5], [0, 0, 0.5], "0,0,1,1", [0, 0, "x", 1]] {
+        do { _ = try macParseFractions(refused, "crop"); throw AxonError("contract_test_failed", "crop fractions that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
+    do {
+        // Left half red, right half blue; the crop is the right half, the HUD the left.
+        let ctx = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        guard let cut = macCutFrame(ctx.makeImage()!, crop: [0.5, 0, 0.5, 1], hud: [0, 0, 0.5, 1], width: 300),
+              cut.width == 300, cut.height == 300,
+              let data = cut.dataProvider?.data as Data? else { throw AxonError("contract_test_failed", "A cut burst frame has the wrong size.") }
+        func pixel(_ x: Int, _ yFromTop: Int) -> (UInt8, UInt8, UInt8) { let o = yFromTop * cut.bytesPerRow + x * 4; return (data[o], data[o + 1], data[o + 2]) }
+        // Top-left is the blue crop; near the bottom-right corner is the red HUD inset.
+        // Colour management shifts exact values (blue reads 4,51,255), so the dominant channel decides.
+        let crop = pixel(10, 10), inset = pixel(300 - 4 - 10, 300 - 4 - 10)
+        guard crop.2 > 200 && crop.0 < 100, inset.0 > 200 && inset.2 < 100 else {
+            throw AxonError("contract_test_failed", "A cut burst frame shows the wrong part, or the HUD inset is misplaced.")
+        }
+    }
     for refused in ["500,400", "500,500", "1001", "a", "-5", "1.5", "500,,600", (1...17).map { String($0) }.joined(separator: ",")] {
         do { _ = try macParseFrameAt(refused, totalMs: 1000); throw AxonError("contract_test_failed", "Frame moments that must be refused were accepted: \(refused)") }
         catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
