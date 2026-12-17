@@ -329,7 +329,8 @@ enum MacFence {
         let riskLabel=label.replacingOccurrences(of:"\\p{Cf}",with:"",options:.regularExpression)
         if str(args["__risk"]) != "routine" { return true }
         if (MacContract.value["sensitive_operations"] as? [String] ?? []).contains(op) { return true }
-        if op == "key" && MacContract.pattern("sensitive_key_pattern", str(args["keys"]) ?? "") { return true }
+        // A first or then tap is checked with the burst, as Guardian.cs does.
+        if op == "key" && MacContract.pattern("sensitive_key_pattern", ([str(args["keys"]) ?? ""] + ["first", "then"].compactMap { str(args[$0])?.lowercased() }).joined(separator: ",")) { return true }
         if op != "focus", let pid = args["__pid"] as? Int,
            let path = try? macProcessPath(pid_t(pid)), MacContract.pattern("sensitive_process_pattern",URL(fileURLWithPath:path).lastPathComponent) { return true }
         if (MacContract.value["ambiguous_target_operations"] as? [String] ?? ["click","drag"]).contains(op) && riskLabel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return true }

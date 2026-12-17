@@ -1194,6 +1194,20 @@ func macParseKeyBurst(_ spec: String) throws -> [MacBurstSegment] {
     return segments
 }
 
+// first/then: one key tapped just before the burst's clock starts or right
+// after its keys are let go (KeyBurstPolicy BurstTapKey). Esc may be tapped,
+// for a game's pause menu: the guardian ignores this runtime's marked events,
+// so it never reads as the person's Esc. Chords and modifiers are refused.
+func macBurstTapKey(_ key: String?, _ name: String) throws -> CGKeyCode? {
+    let k = (key ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+    if k.isEmpty { return nil }
+    if k.contains("+") || k.contains(",") || k.contains(":") {
+        throw AxonError("bad_keys", "\(name) takes one key, such as esc or p. No input was sent.", "Fix the burst and send it again; nothing was pressed.")
+    }
+    if k == "esc" || k == "escape" { return 53 }
+    return try macParseKeyBurst(k + ":1")[0].keys.first
+}
+
 // Takes evenly spaced pictures of the window on a second thread while a burst
 // holds its keys, so the burst's own timing loop is never delayed by a
 // capture. The capture filter is resolved before the burst starts, so this
@@ -1240,7 +1254,7 @@ final class MacBurstRecorder {
 // Holds the keys for each segment in turn. Every held key is recorded in the
 // input ledger before it is pressed and released on every exit: at the end,
 // on Stop, on expiry and when the app loses the foreground.
-func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any]) throws -> [String: Any] {
+func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment], spec: String, into initial: [String: Any], first: CGKeyCode? = nil, then: CGKeyCode? = nil) throws -> [String: Any] {
     var res = initial
     let src = CGEventSource(stateID: .hidSystemState)
     // A .hidSystemState event starts with that source's modifier flags, and
@@ -1272,6 +1286,21 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
             throw AxonError("control_stopped", "Control is paused, stopped or expired. Held keys were released; ask the human before continuing.")
         }
     }
+    // One tap: down, 60 ms, up. A key that cannot be let go normally is let go
+    // from the input ledger; a Stop never leaves it down.
+    func tap(_ key: CGKeyCode) throws {
+        try stillAllowed()
+        do { try post(burstKey(key, true)); Thread.sleep(forTimeInterval: 0.06) }
+        catch { _ = try? post(burstKey(key, false)); if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
+        do { try post(burstKey(key, false)) }
+        catch { if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
+    }
+    // The opening tap comes before the burst's clock starts, so segment and
+    // frame timing are unchanged.
+    if let first = first {
+        try tap(first); Thread.sleep(forTimeInterval: 0.04)
+        res["first_sent"] = (str(a["first"]) ?? "").lowercased()
+    }
     let started = DispatchTime.now().uptimeNanoseconds
     func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
     var down: [CGKeyCode] = [], done = 0, scheduled = 0, misses = 0, focusLost = false, finished = false
@@ -1300,6 +1329,14 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
             }
             if focusLost { break }
             done += 1
+        }
+        // The closing tap: every held key is let go first, and it goes only
+        // to the burst's own app (a pause key sent elsewhere would act there).
+        if let then = then, !focusLost {
+            for key in down.reversed() { try post(burstKey(key, false)) }
+            down.removeAll()
+            if macFrontmostPid() == pid { try tap(then); res["then_sent"] = (str(a["then"]) ?? "").lowercased() }
+            else { res["then_sent"] = false }
         }
         finished = true
     } catch let error as AxonError where error.code == "focus_changed" {
@@ -1351,6 +1388,11 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
         if a["hwnd"] == nil && a["title"] == nil { throw AxonError("bad_keys", "A timed burst needs the target window.", nil) }
         burst = try macParseKeyBurst(chord)
     }
+    // first/then belong to a timed burst and are checked before anything is focused or pressed.
+    let firstKey = try macBurstTapKey(str(a["first"]), "first"), thenKey = try macBurstTapKey(str(a["then"]), "then")
+    if burst == nil && (firstKey != nil || thenKey != nil) {
+        throw AxonError("bad_arguments", "first and then need a timed burst such as w:800. No input was sent.", nil)
+    }
     try macBringToFront(a)
     try macEnsureTyping(a)
     var res: [String: Any] = [:]
@@ -1378,7 +1420,7 @@ func opKey(_ a: [String: Any]) throws -> [String: Any] {
     try checkStop()
     if let burst = burst {
         let (_, pid, _, _) = try resolveWindow(a)
-        return try macRunKeyBurst(a, pid: pid, segments: burst, spec: chord.replacingOccurrences(of: " ", with: ""), into: res)
+        return try macRunKeyBurst(a, pid: pid, segments: burst, spec: chord.replacingOccurrences(of: " ", with: ""), into: res, first: firstKey, then: thenKey)
     }
 
     var parts = chord.split(separator: "+").map { String($0) }

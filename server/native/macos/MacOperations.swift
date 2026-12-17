@@ -871,6 +871,20 @@ func macContractTest() throws {
         do { _ = try macParseKeyBurst(refused); throw AxonError("contract_test_failed", "A key burst that must be refused was accepted: \(refused)") }
         catch let error as AxonError { if error.code != "bad_keys" { throw error } }
     }
+    // first/then: one key each, Esc allowed as a tap, chords and modifiers refused
+    // (BurstTapKey), and a sensitive tap makes the whole burst sensitive.
+    guard try macBurstTapKey(nil, "first") == nil, try macBurstTapKey("", "then") == nil,
+          try macBurstTapKey("esc", "first") == 53, try macBurstTapKey(" Escape ", "then") == 53,
+          try macBurstTapKey("p", "then") == 35, try macBurstTapKey("enter", "first") == 36,
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "enter"], label: ""),
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "then": "Return"], label: ""),
+          !MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "esc", "then": "p"], label: "") else {
+        throw AxonError("contract_test_failed", "A first/then tap key is misread, or a sensitive tap passes unchecked.")
+    }
+    for refused in ["w+a", "cmd", "shift", "w:100", "a,b", "ctrl", "capslock", "nokey"] {
+        do { _ = try macBurstTapKey(refused, "first"); throw AxonError("contract_test_failed", "A first/then tap that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
     // Exercise the actual native fence in isolated project-local storage.
     // Refusals only: no fake live permission, application grant or input event.
     try MacFence.initialize()
