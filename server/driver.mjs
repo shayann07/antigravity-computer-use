@@ -41,7 +41,10 @@ export class Driver {
     this.starting = null;
     this.inputMayBeHeld = false;
     this.retiring = null;
-    this.exitTimeoutMs = 1000;
+    // A worker that was filming, listening or timing frames can take a few
+    // seconds to exit after it is killed (#213); a shorter wait left Stop
+    // unconfirmed although the worker exited soon after.
+    this.exitTimeoutMs = 5000;
     this.aborting = null;
   }
 
@@ -253,7 +256,7 @@ export class Driver {
         if(p.exitCode!=null||p.signalCode!=null){resolve(true);return;}
         let done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);p.removeListener('exit',onExit);p.removeListener('error',onError);resolve(value);};
         const onExit=()=>finish(true),onError=()=>finish(false);p.once('exit',onExit);p.once('error',onError);
-        const timer=setTimeout(()=>finish(p.exitCode!=null||p.signalCode!=null),this.exitTimeoutMs??1000);
+        const timer=setTimeout(()=>finish(p.exitCode!=null||p.signalCode!=null),this.exitTimeoutMs??5000);
         try{p.stdin?.destroy();}catch{}try{p.kill();}catch{}
         if(p.exitCode!=null||p.signalCode!=null)finish(true);
       });
@@ -262,7 +265,7 @@ export class Driver {
         // proof that a possibly live worker cannot send more input.
         this.inputMayBeHeld=true;try{this.onEvent?.({event:'input_cleanup_failed'});}catch{}
         try{await this.releaseHeldInputs();}catch{}
-        throw new HostError('input_cleanup_failed','Native worker exit is unconfirmed. Control must remain stopped.','Do not repeat the interrupted action.');
+        throw new HostError('input_cleanup_failed','Native worker exit is unconfirmed. Control must remain stopped.','Do not repeat the interrupted action. Once the native worker has exited, run stop once: it confirms the cleanup, and the next ready starts a fresh task.');
       }
       this.retiring=null;
     }

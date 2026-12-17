@@ -651,7 +651,7 @@ namespace Axon
                     // so a foreground the action takes can be handed back.
                     bool tracked = BorrowTracked(op, a);
                     IntPtr fgBefore = tracked ? Native.GetForegroundWindow() : IntPtr.Zero;
-                    try { if (op == "snapshot" || op == "screenshot" || op == "describe" || op == "wait_for") ControlFence.Before(op,a,"",true); if (IsActingOp(op) || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") ControlFence.Before(op, a, PreviewLabel(a)); result = Dispatch(op, a); }
+                    try { if (op == "snapshot" || op == "screenshot" || op == "describe" || op == "wait_for" || op == "watch_burst") ControlFence.Before(op,a,"",true); if (IsActingOp(op) || op == "clipboard" || op == "paste_files" || op == "open" || op == "file_dialog" || op == "launch") ControlFence.Before(op, a, PreviewLabel(a)); result = Dispatch(op, a); }
                     finally
                     {
                         _busy = false; sw.Stop();
@@ -706,6 +706,7 @@ namespace Axon
                 case "type": return OpType(a);
                 case "set_value": return OpSetValue(a);
                 case "key": return OpKey(a);
+                case "watch_burst": return OpWatchBurst(a);
                 case "hold": return OpHold(a);
                 case "look": return OpLook(a);
                 case "record_human": return OpRecordHuman(a);
@@ -3983,6 +3984,19 @@ namespace Axon
         // Each segment holds its keys for that many milliseconds; a key present in
         // consecutive segments stays down. Every key is released at the end, on
         // Stop or Esc, and when the target window loses the foreground.
+        // Watching a window for a set time with the burst's frames, read, listen,
+        // record and pacing, under the observation grant only: no keys, no
+        // pad, no foreground change and no input lease (#213).
+        static object OpWatchBurst(Dictionary<string, object> a)
+        {
+            foreach (string k in new[] { "keys", "first", "then", "hold_after_ms" })
+                if (Get(a, k) != null) throw new AxonError("bad_arguments", "A watch sends no input, so it takes no " + k + ". Use key for a burst. Nothing was recorded.", null);
+            if (HwndArg(a) == IntPtr.Zero) throw new AxonError("bad_arguments", "A watch needs the approved window. Nothing was recorded.", null);
+            long ms = Math.Max(500, Math.Min(KeyBurstPolicy.MaxMs, Long(Get(a, "ms"), 3000)));
+            List<string> parts = new List<string>();
+            for (long left = ms; left > 0; left -= 9999) parts.Add("none:" + Math.Min(9999, left).ToString(CultureInfo.InvariantCulture));
+            return OpKeyBurst(a, string.Join(",", parts.ToArray()));
+        }
         static object OpKeyBurst(Dictionary<string, object> a, string spec)
         {
             List<KeyBurstSegment> segments = KeyBurstPolicy.Parse(spec, VkOf);
@@ -4005,7 +4019,12 @@ namespace Axon
             Dictionary<string, object> res = new Dictionary<string, object>();
             IntPtr window = HwndArg(a);
             GuardSameWindow(a, window);
-            RequireForeground(window, a, res);
+            // A watch presses nothing, so it never takes the foreground, never
+            // touches held keys and keeps going when the person switches away;
+            // Stop and Esc still end it.
+            bool watchOnly = KeyBurstPolicy.PressesNothing(segments) && firstVk == 0 && thenVk == 0 && Long(Get(a, "hold_after_ms"), 0) <= 0;
+            if (watchOnly) res["watch_only"] = true;
+            else RequireForeground(window, a, res);
             // A virtual Xbox pad, plugged once and kept for the session so the
             // game never sees it come and go between calls. Plugged before the
             // burst's clock starts, so timing is unchanged.
@@ -4087,6 +4106,7 @@ namespace Axon
             // reports progress as it goes (at most every 100 ms and at each
             // segment end); the controller keeps the last report for a Stop reply.
             long lastProgress = -1000;
+            long lastGuardCheck = -1000;
             Action<bool> progress = delegate(bool force)
             {
                 long now = clock.ElapsedMilliseconds;
@@ -4106,7 +4126,7 @@ namespace Axon
             try
             {
                 // Adopted inside the try, so its finally owns the keys from here.
-                down = _holds.Adopt(window);
+                if (!watchOnly) down = _holds.Adopt(window);
                 if (down.Count > 0) res["adopted_keys"] = keyNames(down);
                 for (int s = 0; s < segments.Count && !focusLost; s++)
                 {
@@ -4130,6 +4150,7 @@ namespace Axon
                     long end = scheduled;
                     while (clock.ElapsedMilliseconds < end)
                     {
+                        if (watchOnly) { if (clock.ElapsedMilliseconds - lastGuardCheck >= 100) { lastGuardCheck = clock.ElapsedMilliseconds; ControlFence.Check(); } progress(false); System.Threading.Thread.Sleep((int)Math.Max(1, Math.Min(15, end - clock.ElapsedMilliseconds))); continue; }
                         ControlFence.CheckKeyboard();
                         IntPtr fg = Native.GetForegroundWindow();
                         // The foreground can read as nothing for an instant while
@@ -4354,6 +4375,9 @@ namespace Axon
                 }
                 r["type"] = "xbox360";
                 r["slot"] = (long)_pad.Serial;
+                // The pad stays plugged for the session: plugged_now is true only
+                // on the burst that plugged it (#213 read false as unplugged).
+                r["plugged"] = true;
                 r["plugged_now"] = fresh;
                 return r;
             }

@@ -64,6 +64,9 @@ namespace Axon {
             return result;
         }
         internal static readonly string[] PadButtons = { "a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "up", "down", "left", "right", "guide" };
+        // A burst of only "none" segments presses nothing: it is a timed watch
+        // (frames, read, listen, record, pacing) that sends no input (#213).
+        internal static bool PressesNothing(List<KeyBurstSegment> segments) { foreach (var s in segments) if (s.Keys.Count > 0 || s.Pad != null) return false; return true; }
         internal static bool UsesPad(List<KeyBurstSegment> segments) { foreach (var s in segments) if (s.Pad != null) return true; return false; }
         static PadFrame ParsePad(List<string> parts) {
             var f = new PadFrame();

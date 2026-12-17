@@ -234,8 +234,38 @@ export function observedIndex(elements,selector){
 // long type can outlast the worker's fixed 30 s deadline and end as an unknown
 // outcome mid-word. Give it time in proportion to its length; the desktop
 // client's own 100 s deadline still bounds the whole request.
+// Frame moments, crops, HUD insets and read regions for a timed burst or a
+// watch, turned into what native takes. Crops and read regions are given in
+// the pixels of the last full image of this window, as zoom is.
+function captureFractions(rt,hwnd,payload){
+  // Frame moments go to native as one list; crops are given in the pixels
+  // of the last full image of this window, as zoom is, and go as fractions.
+  if(payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
+  for(const name of ['crop','hud'])if(payload[name]!=null){
+    const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
+    if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
+    try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(rt,hwnd,rect);}
+    catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
+    delete payload[name];
+  }
+  // Regions to read as text: groups of four numbers, up to four regions.
+  if(payload.read!=null){
+    const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
+    if(!flat.length||flat.length%4||flat.length>16)fail('bad_arguments','read is x,y,width,height for each region (up to 4 regions, 16 numbers) in the pixels of your last full image of this window. No input was sent.');
+    const regions=[];
+    for(let i=0;i<flat.length;i+=4){
+      try{regions.push(Runtime.prototype.zoomFractions.call(rt,hwnd,flat.slice(i,i+4)));}
+      catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,'read').replace('No picture was taken.','No input was sent.'));throw error;}
+    }
+    payload.read_fractions=regions;delete payload.read;
+  }
+}
 export function actionDeadline(op,payload){
   if(op==='reflex'||op==='record_human')return {timeoutMs:Math.max(0,Number(payload?.ms)||10000)+15000};
+  // A timed burst or watch also starts and stops its capture, film and OCR,
+  // so it gets its own length plus room for that, never less than the default.
+  if(op==='watch_burst')return {timeoutMs:Math.min(15000,Math.max(500,Number(payload?.ms)||3000))+30000};
+  if(op==='key'&&typeof payload?.keys==='string'&&TIMED_BURST.test(payload.keys))return {timeoutMs:Math.max(30000,keyBurstBudgetMs(payload.keys)+30000)};
   if(op!=='type'||typeof payload?.text!=='string')return undefined;
   return {timeoutMs:30000+payload.text.length*120};
 }
@@ -253,7 +283,7 @@ export function approvalText(op,args={},w=null,label=''){
   const lines={
     record_human:[`Record the keys you press${where} for up to ${secs} seconds, so the agent can repeat them.`,
       'Only that window counts. Passwords, Esc, Win, Alt and Ctrl are never recorded, and nothing is saved.',
-      'After you allow it, play. Press Esc to stop early.'],
+      'After you allow it, play. Esc stops the recording and the agent\'s task, so do not pause your game with it.'],
     launch:[`Open ${short(args.app)}.`],
     open:[`Open ${shortPath(args.path)}${where}.`],
     close_window:[`Close ${app||'this window'}.`],
@@ -914,16 +944,6 @@ export class Runtime {
     if(op==='hold'||op==='key'&&payload.hold_after_ms!=null){if(op==='key'&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','hold_after_ms needs a timed burst such as w:800. No input was sent.');payload.__session_left_ms=Math.max(0,this.deadline-Date.now());}
     if(op==='key'&&process.platform==='darwin'&&/(^|[+,])pad\./i.test(String(payload.keys).replaceAll(' ','')))fail('frame_options_unsupported','The virtual gamepad (pad. controls) is Windows-only. No input was sent.');
     if(op==='key'&&process.platform==='darwin'&&(payload.at!=null||payload.crop!=null||payload.hud!=null||payload.read!=null||payload.listen!=null||payload.record!=null||payload.record_fps!=null||payload.record_width!=null||payload.pacing!=null||payload.first!=null||payload.then!=null||Number(payload.frames)>8))fail('frame_options_unsupported','at, crop, hud, read, listen, record, pacing, first, then and more than 8 frames are not available on macOS yet. No input was sent.');
-    // Frame moments go to native as one list; crops are given in the pixels
-    // of the last full image of this window, as zoom is, and go as fractions.
-    if(op==='key'&&payload.at!=null){const at=Array.isArray(payload.at)?payload.at:String(payload.at).split(',');payload.at=at.map(v=>String(v).trim()).join(',');}
-    for(const name of ['crop','hud'])if(op==='key'&&payload[name]!=null){
-      const rect=Array.isArray(payload[name])?payload[name]:String(payload[name]).split(',');
-      if(rect.length!==4)fail('bad_arguments',`${name} is x,y,width,height in the pixels of your last full image of this window. No input was sent.`);
-      try{payload[name+'_fractions']=Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),rect);}
-      catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,name).replace('No picture was taken.','No input was sent.'));throw error;}
-      delete payload[name];
-    }
     if(op==='key'&&payload.pacing!=null&&payload.pacing!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','pacing needs a timed burst such as w:2000. No input was sent.');
     if(op==='key'&&payload.listen!=null&&payload.listen!==false&&!TIMED_BURST.test(String(payload.keys)))fail('bad_arguments','listen needs a timed burst such as w:2000. No input was sent.');
     // The video path is chosen here, never by the caller: native writes the
@@ -935,17 +955,7 @@ export class Runtime {
       payload.__record_path=path.join(folder,`burst-${randomUUID()}.mp4`);
     }
     else if(op==='key'&&(payload.record_fps!=null||payload.record_width!=null))fail('bad_arguments','record_fps and record_width need record. No input was sent.');
-    // Regions to read as text: groups of four numbers, up to four regions.
-    if(op==='key'&&payload.read!=null){
-      const flat=(Array.isArray(payload.read)?payload.read:String(payload.read).split(',')).map(v=>String(v).trim());
-      if(!flat.length||flat.length%4||flat.length>16)fail('bad_arguments','read is x,y,width,height for each region (up to 4 regions, 16 numbers) in the pixels of your last full image of this window. No input was sent.');
-      const regions=[];
-      for(let i=0;i<flat.length;i+=4){
-        try{regions.push(Runtime.prototype.zoomFractions.call(this,Number(args.hwnd),flat.slice(i,i+4)));}
-        catch(error){if(error.code==='bad_arguments'||error.code==='no_image')fail(error.code,String(error.message).replace(/zoom/g,'read').replace('No picture was taken.','No input was sent.'));throw error;}
-      }
-      payload.read_fractions=regions;delete payload.read;
-    }
+    if(op==='key')captureFractions(this,Number(args.hwnd),payload);
     // Argument checks end here; a bad_arguments refusal before this point sent nothing.
     checking=false;
     await avoidHud();
@@ -1015,6 +1025,9 @@ export class Runtime {
   // A short series of window pictures for judging motion (#56). It reuses the
   // observation grant and capture guard, sends no input and keeps no frame.
   async burst(args){
+    // With ms, burst watches for that long with the timed-burst capture
+    // options (frames, at, crop, read, listen, record, pacing) and no input.
+    if(args.ms!=null)return Runtime.prototype.watchBurst.call(this,args);
     const w=await this.grant(Number(args.hwnd),args.reason,{observationOnly:true});this.check();
     if(w.fullscreen||w.other_desktop||w.minimized||w.hidden)fail('window_capture_unavailable','Recording needs the window visible on this desktop. Bring it forward, then try again.');
     const generation=this.generation,handle=Number(args.hwnd);
@@ -1037,6 +1050,39 @@ export class Runtime {
     let sheet;
     if(args.sheet!==false&&['win32','darwin'].includes(process.platform)){try{sheet=(await this.driver.call('compose_sheet',{...this.stamp(),images:frames.map(f=>f.data),labels:frames.map(f=>`t=${f.at_ms} ms`),cell_width:Math.min(480,maxWidth)})).result;}catch{sheet=undefined;}}
     return {hwnd:handle,app:w.path,interval_ms:interval,frames:frames.length,images:frames,...(sheet?{sheet}:{})};
+  }
+  async watchBurst(args){
+    const handle=Number(args.hwnd);
+    if(process.platform==='darwin')fail('frame_options_unsupported','Watching with ms is Windows-only for now. Nothing was recorded.');
+    for(const k of ['keys','first','then','hold_after_ms'])if(args[k]!=null)fail('bad_arguments',`A watch sends no input, so it takes no ${k}. Use key for a burst. Nothing was recorded.`);
+    const w=await this.grant(handle,args.reason,{observationOnly:true});this.check();
+    if(w.fullscreen||w.other_desktop||w.minimized||w.hidden)fail('window_capture_unavailable','Watching needs the window visible on this desktop. Bring it forward, then try again.');
+    const generation=this.generation;
+    const ms=Math.min(15000,Math.max(500,Math.floor(Number(args.ms))||3000));
+    if(Date.now()+ms+1000>=this.deadline)fail('session_limit','Too little session time is left for this watch. Nothing was recorded.');
+    const payload={...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started,ms};
+    for(const k of ['frames','at','crop','hud','read','listen','record','record_fps','record_width','pacing','sheet'])if(args[k]!=null)payload[k]=args[k];
+    if(payload.record!=null&&payload.record!==false){const folder=path.join(dataDir(),'observations');fs.mkdirSync(folder,{recursive:true});payload.__record_path=path.join(folder,`watch-${randomUUID()}.mp4`);}
+    else if(payload.record_fps!=null||payload.record_width!=null)fail('bad_arguments','record_fps and record_width need record. Nothing was recorded.');
+    try{captureFractions(this,handle,payload);}
+    catch(error){if(error.message)error.message=String(error.message).replace('No input was sent.','Nothing was recorded.');throw error;}
+    this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
+    const filming=Number(payload.frames)>0||payload.at!=null||payload.record!=null&&payload.record!==false;
+    if(filming){
+      try{await this.guardian.request({op:'capture'});}
+      catch(error){if(error.code==='guardian_request_timeout')fail('capture_preparation_timeout','Capture preparation timed out; Stop was attempted but is unconfirmed. Inspect status.');throw error;}
+    }
+    let result;
+    try{
+      await this.driver.start?.();
+      this.check();if(generation!==this.generation)fail('control_changed','Control changed before the watch. Observe again.');
+      result=(await this.driver.call('watch_burst',payload,actionDeadline('watch_burst',payload))).result;
+    }finally{if(filming)this.guardian.send({op:'capture_end'});}
+    this.check();if(generation!==this.generation)fail('control_changed','Control changed during the watch. Observe again.');
+    // Pictures and sound travel beside the result, as for a burst; the service saves them.
+    const out={hwnd:handle,app:w.path,ms,result,input_sent:false};
+    for(const k of ['sheet','audio_spectrogram','audio_wav','record'])if(result&&typeof result==='object'&&result[k]){out[k]=result[k];delete result[k];}
+    return out;
   }
   zoomFractions(handle,zoom){
     if(zoom==null)return null;

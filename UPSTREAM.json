@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "02b481152fc865ac64dff9e78995a0ba10f152dfc4c6b731f270b92af3645a88",
+      "local_sha256": "b8f2557f02d4c2ce7896a56e486654dd8fcd7b3eaa51249da80ef51d3cc7d3c9",
       "modified": true
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "ed2af316ae76944fda8f6b416c8e20dee44b09b22c3c7bdb5d74c5f6a3e51ee2",
+      "local_sha256": "4cffae0eb942bca89c8b2fbd8ac28a1e4be1610f3de03a10f05ff96aba5ca984",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "8cb8dc28ed43f61aa8953ff25876dad5f617ab301338bc5727d12412195cb87c"
+      "sha256": "43de98932fb6981b474fdc59ea042287ebd29301b7a9b5faa00e117ca532b970"
     },
     {
       "path": "server/mcp.mjs",
@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "95885dd18b273cb18032ceff0f60d5ec3f59291ca8c9644d3df1cab3baed5e3d"
+      "sha256": "9b06d3f05957664da53856a10c6e789df8ad177764f9eace2fe1f45db919e4cd"
     },
     {
       "path": "server/native/Glow.cs",
@@ -312,11 +312,11 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "fec8dc2065dc4ad4c248e10815597028b0cca8194676f6180a2ee64f8bff0fc4"
+      "sha256": "2e0eab94a2baf9d6c08e8eb35ef6d0ac51e8c7e7568931e29fa0de9fac9f1724"
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "a5c8177a11fbefa3604e058f8cda9acf5f87920e33559cd09a0f48902640c487"
+      "sha256": "d84e625f96210500df43b1a19abd841cd07bc3364a8e2655f562645726815a1a"
     },
     {
       "path": "server/version.mjs",
