@@ -5,6 +5,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,6 +23,32 @@ static class BurstReadTests
     struct RECT { public int Left, Top, Right, Bottom; }
 
     [STAThread]
+    static void SaveEvidence(string dir, Assembly host, Form form, IList frames, Type frameType)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            int n = 0;
+            foreach (object f in frames)
+            {
+                Bitmap image = (Bitmap)frameType.GetField("Image", Any).GetValue(f);
+                if (image != null) image.Save(Path.Combine(dir, "frame-" + (++n) + ".png"), ImageFormat.Png);
+            }
+            MethodInfo capture = host.GetType("Axon.FrameSheet", true).GetMethod("Capture", Any);
+            using (Bitmap full = (Bitmap)capture.Invoke(null, new object[] { form.Handle, 1600 }))
+                if (full != null) full.Save(Path.Combine(dir, "capture-1600.png"), ImageFormat.Png);
+            RECT r; GetWindowRect(form.Handle, out r);
+            Rectangle around = Rectangle.FromLTRB(r.Left - 40, r.Top - 40, r.Right + 40, r.Bottom + 40);
+            using (Bitmap screen = new Bitmap(around.Width, around.Height))
+            {
+                using (Graphics g = Graphics.FromImage(screen)) g.CopyFromScreen(around.Left, around.Top, 0, 0, around.Size);
+                screen.Save(Path.Combine(dir, "screen-around-window.png"), ImageFormat.Png);
+            }
+            Console.WriteLine("evidence saved to " + dir);
+        }
+        catch (Exception e) { Console.WriteLine("evidence not saved: " + e.Message); }
+    }
+
     static int Main(string[] args)
     {
         // The host runs DPI-aware; without this, window rectangles and screen
@@ -138,6 +166,7 @@ static class BurstReadTests
             // Reading happens after the burst, so it never makes a frame late.
             Check(at >= due[i] && at < due[i] + 150, "frame " + (i + 1) + " taken on time (" + at + " ms, due " + due[i] + ")");
         }
+        bool emptyMisread = false;
         foreach (object f in frames)
         {
             string[] read = (string[])frameType.GetField("Read", Any).GetValue(f);
@@ -145,7 +174,11 @@ static class BurstReadTests
             if (read == null || read.Length != 2) continue;
             Check(read[0] == "88 km/h", "the readout region reads 88 km/h (got '" + read[0] + "')");
             Check(read[1] == "", "the empty region reads empty (got '" + read[1] + "')");
+            if (read[1] != "") emptyMisread = true;
         }
+        // The empty region has read as "1" now and then on CI only. Keep what
+        // the reader saw so the cause can be found (CI uploads this folder).
+        if (emptyMisread && args.Length > 1) SaveEvidence(args[1], host, form, frames, frameType);
         Check(!(bool)recorderType.GetProperty("ReadUnavailable", Any).GetValue(recorder, null), "OCR was available throughout");
         // Keys go down after listening and video start: frame moments count
         // from the first key, not from when the burst clock started.
