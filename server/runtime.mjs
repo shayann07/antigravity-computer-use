@@ -17,7 +17,7 @@ import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs
 import {Incidents} from './incidents.mjs';
 import {gamepadNotice} from './gamepad-driver.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch} from './recovery.mjs';
+import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 // record_human: the agent chooses the length; this is only a safety ceiling.
@@ -346,7 +346,7 @@ export class Runtime {
     // controller pid apart from this process (recovery.mjs macStopSettles).
     if(!driver&&!guardian&&process.platform==='darwin')try{writeMacControllerMarker(this.guardFile);}catch{}
     const env={AGCU_GUARD_FILE:this.guardFile,AGCU_CONTRACT_FILE:fileURLToPath(new URL('./control-contract.json',import.meta.url)),AGCU_STOP_LATCH:this.latchFile||'',AGCU_PARENT_PID:String(process.pid),AGCU_RECOVERY_LOCKED:priorTask?'1':'0',AGCU_PERMISSION_MODE:permissionMode,AGCU_TAKEOVER_MODE:'manual',AGCU_REAL_CURSOR:'1',CU_OVERLAY:'off',CU_PRESENCE:'off',CU_MODE:'take'};
-    this.driver=driver||new Driver({env,onEvent:event=>{if(event.event==='input_cleanup_failed')this.stop().catch(()=>{});}});this.guardian=guardian||new Guardian(env);
+    this.driver=driver||new Driver({env,onEvent:event=>{if(event.event==='input_cleanup_failed')this.stop().catch(()=>{});}});this.guardian=guardian||new Guardian(env,{healthIntervalMs:process.platform==='darwin'?10000:0});
     this.sessions=sessions||new Sessions({sessionId:randomUUID(),onInputLeaseLost:()=>this.stop().catch(()=>{})});this.sessions.register();
     this.grants=new Map();this.frames=new Map();this.generation=0;this.state='idle';this.token='';this.taskOpen=priorTask;this.recoveredTask=priorTask;this.priorGuard=priorTask?prior.guard:null;this.priorChildren=priorTask?prior.children:null;this.priorDispatched=priorTask?prior.dispatched:null;this.priorWatchdogsComplete=priorTask?prior.watchdogs_complete:null;this.dispatchChildren=[];this.dispatchStarted=false;this.watchdogsComplete=true;this.taskDurable=true;this.remaining=contract.action_budget;
     this.lastControlReason='';
@@ -372,13 +372,19 @@ export class Runtime {
       // to in-flight calls as a renewable session_limit.
       if(previousState==='active'&&s==='idle'&&(!reason||reason==='session_expired')&&this.token)this.sessionExpired=true;
       this.state=s;
-      if((reason==='guardian_exited'&&previousState!=='idle'||reason==='guardian_unresponsive')&&this.latchFile)try{persistRecoveryStop(this.latchFile,this.recoveredTask&&this.priorGuard?this.priorGuard:path.basename(this.guardFile),{unconfirmed:reason==='guardian_unresponsive'||priorStopUnconfirmed});}catch{}
+      // An open task that sent input still needs its Stop on record after its
+      // session went idle at the native deadline (session_expired): without
+      // one, the check below reported stop_persistence_failed, a storage
+      // fault that was not there.
+      const sentInput=this.taskOpen===true&&(this.dispatchStarted===true||this.driver?.inputMayBeHeld===true);
+      if((reason==='guardian_exited'&&(previousState!=='idle'||sentInput)||reason==='guardian_unresponsive')&&this.latchFile)try{persistRecoveryStop(this.latchFile,this.recoveredTask&&this.priorGuard?this.priorGuard:path.basename(this.guardFile),{unconfirmed:reason==='guardian_unresponsive'||priorStopUnconfirmed});}catch{}
       // Native controls that exit while idle with no open task (sleep, a host
       // crash) cannot have input in flight, yet no Stop marker was written, so
       // the check below reported stop_persistence_failed and end, shutdown and
       // the updater then refused forever. Record it as a confirmed Stop, which
       // the next ready clears.
-      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&!this.taskOpen&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
+      // A task opened by ready that has sent no input is the same: nothing to release.
+      if(s==='stopped'&&reason==='guardian_exited'&&previousState==='idle'&&(!this.taskOpen||this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true)&&this.latchFile&&!readStopLatch(this.latchFile))try{persistStopLatch(this.latchFile);}catch{}
       if(s==='stopped'&&this.latchFile){try{const latch=readStopLatch(this.latchFile);if(!latch||latch.value!=='stopped'&&!latch.unconfirmed)throw Error('invalid latch');if(latch.unconfirmed&&!persistenceFailure(reason))this.lastControlReason='guardian_stop_unconfirmed';}catch{this.lastControlReason='stop_persistence_failed';this.diagnosticError='stop_persistence_failed';}}
       if(reason==='guardian_unresponsive'&&!persistenceFailure(this.lastControlReason))this.lastControlReason='guardian_stop_unconfirmed';
       if(reason==='guardian_exited'&&this.privateDataStorage===true)new Incidents(dataDir()).recordSerialized('computer_guardian',{state:s,error:{code:'guardian_exited'},guardian_exit:this.guardian.lastExit}).catch(()=>{this.diagnosticError='private_diagnostic_storage_unavailable';});
@@ -1271,10 +1277,15 @@ export class Runtime {
     // released no input, and nothing was dispatched: there is no native End to
     // confirm. A recovered task keeps its own evidence checks below.
     const neverControlled=this.guardian.everStarted===true&&this.guardian.everInitialized!==true&&!this.guardian.proc&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true&&this.state!=='stopped'&&this.state!=='paused';
+    // Controls that exited (crash, pkill) while this controller's task had
+    // sent no input hold nothing to release and cannot acknowledge an End.
+    // Asking them anyway left end, stop and shutdown refusing forever.
+    const exitedUnsent=this.guardian.everInitialized===true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit!=null&&this.dispatchStarted!==true&&!this.recoveredTask&&this.driver?.inputMayBeHeld!==true;
     try{
       await this.driver.abort?.();
       // The failed start is over once its task closes; the next ready may try again.
       if(neverControlled)this.recoveryFailure=null;
+      else if(exitedUnsent){}
       else if(this.guardian.requiresStopAcknowledgement){
         if(typeof this.guardian.endAcknowledged!=='function')fail('guardian_end_unconfirmed','Native End cleanup acknowledgement is unavailable.');
         // Only a clean End of a task this controller ran asks the guardian to
@@ -1342,6 +1353,20 @@ export class Runtime {
         const after=readStopLatch(this.latchFile);
         if(after?.value==='stopped'&&!after.unconfirmed&&!after.invalid){this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;}
       }catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
+    }
+    // This controller's own Stop that its controls never acknowledged (they
+    // stopped answering, then exited) for a task that sent no input. The Stop
+    // settles only on proof: its context names this guard, the guard file
+    // reads idle or stopped, every recorded native actor but this process is
+    // gone and the input ledger is empty. Otherwise it stays unconfirmed.
+    if(!preserveTask&&exitedUnsent&&process.platform==='darwin'&&this.latchFile&&this.guardFile&&readStopLatch(this.latchFile)?.unconfirmed){
+      try{
+        const guard=path.basename(this.guardFile),directory=path.dirname(this.guardFile),nonce=currentStopNonce(this.latchFile,guard);
+        if(nonce&&macStopSettles(directory,{guard,open:false,children:[],dispatched:false,watchdogs_complete:true},{undispatched:true,self:process.pid})){
+          settleFreshStopLatch(this.latchFile,nonce,fs.lstatSync(path.dirname(this.latchFile),{bigint:true}));
+          this.state='stopped';this.lastControlReason='prior_cleanup_verified';this.priorStopCheck=null;
+        }
+      }catch{}
     }
     if(!preserveTask){
       const stopped=this.latchFile?readStopLatch(this.latchFile):null;
@@ -1555,7 +1580,7 @@ export class Runtime {
     }
     return {task_age_ms:open&&this.taskOpenedAt?Math.max(0,Math.round(now-this.taskOpenedAt)):null,last_activity_ms_ago:open?idle:null,actions_used:this.token&&Number.isFinite(this.remaining)?Math.max(0,contract.action_budget-this.remaining):0,actions_limit:contract.action_budget,held_resources:held,task_origin:!open?'none':recovered?'previous_controller':'this_controller',controller_uptime_ms:Math.round(process.uptime()*1000),task_liveness:liveness,task_liveness_rule:rule};
   }
-  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:{...this.driver.holding,...(this.driver.holding.until?{ms_left:Math.max(0,this.driver.holding.until-Date.now())}:{})}}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
+  status(){return {...Runtime.prototype.taskInfo.call(this),...(this.driver?.holding?{holding:{...this.driver.holding,...(this.driver.holding.until?{ms_left:Math.max(0,this.driver.holding.until-Date.now())}:{})}}:{}),...(this.driver?.holdReleased?{hold_released:this.driver.holdReleased}:{}),state:this.state,task_open:this.taskOpen===true,recovered_task:this.recoveredTask===true,remaining_actions:this.remaining,approved_apps:[...this.grants.values()].map(w=>({pid:w.pid,path:w.path,tier:w.tier??accessTier(w,Runtime.prototype.callerPolicy.call(this))})),runtime:nativePlatform().runtime,build_version:VERSION,build_id:BUILD_ID,private_data_storage:this.privateDataStorage,real_cursor:true,custom_cursor:this.guardian.customCursor??null,permission_mode:this.permissionMode,...(this.approvalsSaved===false?{approvals_saved:false}:{}),takeover_mode:this.guardian.takeoverMode||savedTakeoverMode(path.join(dataDir(),'control-preferences.json'),this.takeoverMode),control_reason:this.lastControlReason,...(this.state==='stopped'&&!this.guardian.proc&&this.guardian.lastExit?.unresponsive===true?{controls_ended_unresponsive:true}:{}),...(this.state==='stopped'&&HUMAN_STOP_REASONS.has(this.lastControlReason)?{stopped_by_human:true}:{}),...Runtime.prototype.callerReport.call(this)};}
   async close(){
     // A Stop still being confirmed decides first: stop() marks the state
     // stopped before its acknowledgement arrives, and a failure there changes
@@ -1569,7 +1594,15 @@ export class Runtime {
     // marker is left exactly as it is; the worker is still aborted and the
     // controls still closed. An unconfirmed Stop is attempted again.
     const confirmedStop=this.state==='stopped'&&(HUMAN_STOP_REASONS.has(this.lastControlReason)||['requested_stop','task_ended_by_stop'].includes(this.lastControlReason));
-    if(!normal&&!confirmedStop)await this.stop();else await this.driver.abort?.();
+    // Controls that already exited, for a task end already closed with its
+    // Stop on record, have nothing left to stop; asking them could only fail,
+    // and that failure wrote an unconfirmed Stop that then blocked ready,
+    // end and shutdown (seen live after a hung helper was ended).
+    let settledExit=false;
+    if((this.platform??process.platform)==='darwin'&&this.state==='stopped'&&this.taskOpen===false&&this.driver?.inputMayBeHeld!==true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
+      try{const latch=readStopLatch(this.latchFile);settledExit=!!latch&&latch.unconfirmed!==true&&latch.invalid!==true;}catch{}
+    }
+    if(!normal&&!confirmedStop&&!settledExit)await this.stop();else await this.driver.abort?.();
     await this.guardian.close({normal});this.sessions.close();
   }
 }

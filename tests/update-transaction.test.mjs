@@ -35,6 +35,7 @@ function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDo
 }
 test('uncertain Stop defers apply, rollback and recovery before service reservation or shutdown',async()=>{
  const f=fixture();try{
+  f.adapters.platform='linux';
   await update(f.target,'check',f);const before=fs.readFileSync(path.join(f.target,'installation.json'),'utf8');
   const pending=path.join(f.target,'data','emergency.stop.unconfirmed');fs.mkdirSync(path.dirname(pending),{recursive:true});fs.writeFileSync(pending,'unconfirmed:update-fixture');
   let reservations=0;f.adapters.prepare=async()=>{reservations++;return {ok:true,prepared:true};};f.calls.length=0;
@@ -45,6 +46,9 @@ test('uncertain Stop defers apply, rollback and recovery before service reservat
   fs.unlinkSync(pending);const cli=f.adapters.cli;
   f.adapters.cli=(record,args)=>args[0]==='status'?{...cli(record,args),state:'stopped',control_reason:'guardian_stop_unconfirmed'}:cli(record,args);
   assert.deepEqual(await update(f.target,'apply',f),{deferred:true,next_action:'inspect_stop_recovery'});
+  // macOS: the deferral says how to clear the Stop, ending with install.sh.
+  f.adapters.platform='darwin';const mac=await update(f.target,'apply',f);f.adapters.platform='linux';
+  assert.equal(mac.deferred,true);assert.equal(mac.next_action,'inspect_stop_recovery');assert.match(mac.hint,/Run end;.*install\.sh/);
   assert.equal(reservations,0);assert(!f.calls.includes('shutdown'));
   f.adapters.cli=cli;fs.writeFileSync(path.join(f.target,'data','emergency.stop'),'owner-stop');
   assert.deepEqual(await update(f.target,'apply',f),{deferred:true,next_action:'inspect_stop_recovery'});
