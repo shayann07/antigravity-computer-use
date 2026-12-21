@@ -69,6 +69,15 @@ curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use
 curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh --also-claude-code --also-codex
 ```
 
+**Claude Code plugin.** In Claude Code, add this repository as a plugin marketplace and install the plugin:
+
+```text
+/plugin marketplace add shayann07/antigravity-computer-use
+/plugin install antigravity-computer-use@antigravity-computer-use
+```
+
+The plugin carries the skill, and the desktop runtime still comes from the one-line installer above. If the runtime is missing, Claude shows you the installer line for your system and runs it only after you say yes. Ask Claude to test or operate an app, or invoke `/antigravity-computer-use:computer-use`. An install made with `--also-claude-code` already gives Claude Code the same skill as `/computer-use`, so use one or the other.
+
 <details>
 <summary><b>Or by hand</b>, checking the SHA-256 yourself</summary>
 
