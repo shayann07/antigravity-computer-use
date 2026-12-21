@@ -59,7 +59,7 @@ export function compact(result,dir){
   return value;
 }
 
-export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shutdown',idleTimeoutMs=15*60000,idleCheckMs=10000,requireTaskOwnership=runtime===undefined,requireGlobalCoordination=runtime===undefined,taskCoordinator}={}){
+export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shutdown',idleTimeoutMs=15*60000,idleCheckMs=10000,requireTaskOwnership=runtime===undefined,requireGlobalCoordination=runtime===undefined,taskCoordinator,signalExit=code=>process.exit(code)}={}){
   if(!['release','shutdown'].includes(idlePolicy))throw Error('Invalid listener idle policy.');
   fs.mkdirSync(directory,{recursive:true});
   const ownership=await acquireServiceLease(directory);let ownershipLost=false,initialized=false;
@@ -139,7 +139,7 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
         if(fs.existsSync(path.join(path.dirname(directory),'update-switching.json'))&&!['computer_status','computer_stop','computer_shutdown','computer_prepare_update'].includes(name))throw Object.assign(Error('Installation update is in progress; no desktop input was accepted.'),{code:'update_in_progress'});
         ticket=receipts.begin(name,request.args);
         if(!closing)try{ownership.assertHeld();}catch{ownershipLost=true;}
-        if(ownershipLost&&!['computer_status','computer_stop','computer_end','computer_shutdown'].includes(name))throw Object.assign(Error('Controller ownership was lost. Control is stopped; do not send or replay input.'),{code:'service_ownership_lost',hint:'End/shutdown for cleanup, then restart the App sidecar. Do not repeat the interrupted action.'});
+        if(ownershipLost&&!['computer_status','computer_stop','computer_end','computer_shutdown'].includes(name))throw Object.assign(Error('Controller ownership was lost. Control is stopped; do not send or replay input.'),{code:'service_ownership_lost',hint:process.platform==='darwin'?'Run end, then shutdown; the next ready starts a fresh controller. Do not repeat the interrupted action.':'End/shutdown for cleanup, then restart the App sidecar. Do not repeat the interrupted action.'});
         if(closing&&!['computer_status','computer_stop','computer_shutdown'].includes(name))throw Error('Desktop service is shutting down; no more actions are accepted.');
         if(humanEnding&&!['computer_status','computer_stop'].includes(name))throw Object.assign(Error('Local End is confirming cleanup. Wait for its result.'),{code:'cleanup_in_progress'});
         const versionMismatch=request.expected_build_id!==BUILD_ID;
@@ -247,7 +247,14 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
   },idleCheckMs);expiry.unref();
   // A failed shutdown is reported, never swallowed: the once-listener is spent,
   // so a silent failure made the first SIGTERM look ignored.
-  const onSignal=()=>shutdown().catch(error=>{try{process.stderr.write(`Desktop service shutdown failed: ${error?.code||'error'}: ${error?.message||error}\n`);}catch{}});
+  // A signal still ends the process when shutdown fails. With the native
+  // controls gone, an unconfirmed Stop can never be confirmed, so the service
+  // used to stay up after SIGTERM, refusing every command, until kill -9. The
+  // persisted Stop and task records stay as a crash would leave them, for the
+  // next controller to recover; this only skips the waiting.
+  const onSignal=()=>shutdown().catch(async error=>{try{process.stderr.write(`Desktop service shutdown failed: ${error?.code||'error'}: ${error?.message||error}; exiting with recovery evidence kept.\n`);}catch{}
+    clearInterval(expiry);for(const socket of sockets)socket.destroy();try{server.close();}catch{}
+    await ownership.release().catch(()=>{});signalExit(1);});
   process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
   server.once('close',()=>{process.removeListener('SIGTERM',onSignal);process.removeListener('SIGINT',onSignal);});
   return {shutdown,server,file,ownership,status:()=>({...runtime.status(),listener_idle_policy:idlePolicy,controller_ownership_lost:ownershipLost})};
