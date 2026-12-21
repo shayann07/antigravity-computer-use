@@ -187,7 +187,11 @@ static class BurstReadTests
         long keysFrom = late.ElapsedMilliseconds;
         object offsetRecorder = Activator.CreateInstance(recorderType, Any, null, new object[] { form.Handle, 2, 600L, 320, late }, null);
         recorderType.GetMethod("Start", Any, null, new[] { typeof(long) }, null).Invoke(offsetRecorder, new object[] { keysFrom });
-        Thread.Sleep(3000); // ample: a loaded test machine captures slowly
+        // Ample: a loaded test machine captures slowly. Messages are pumped:
+        // when another window covers the form, the capture asks the form to
+        // draw itself (PrintWindow), and a sleeping UI thread never answers.
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.ElapsedMilliseconds < 3000) { Application.DoEvents(); Thread.Sleep(10); }
         IList offsetFrames = (IList)recorderType.GetMethod("Stop", Any).Invoke(offsetRecorder, null);
         // A loaded machine can lose the last frame (see the timing check
         // above); the offset shows on whichever frames were taken.
