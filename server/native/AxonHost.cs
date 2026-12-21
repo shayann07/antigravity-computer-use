@@ -5077,17 +5077,33 @@ namespace Axon
             return null;
         }
 
-        static object OpFocus(Dictionary<string, object> a)
+        // A window and its title for operations that only act on the window
+        // itself (focus, close). Given a handle, no accessibility call is made:
+        // a window that answers while its accessibility is stuck (#224: the
+        // Steam store page) can still be brought forward or closed.
+        static IntPtr WindowAndTitle(Dictionary<string, object> a, out string title)
         {
+            if (Long(Get(a, "hwnd"), 0) != 0)
+            {
+                IntPtr wh = RequireWindowHandle(a);
+                System.Text.StringBuilder sb = new System.Text.StringBuilder(512);
+                Native.GetWindowTextW(wh, sb, sb.Capacity);
+                title = sb.ToString();
+                return wh;
+            }
             AutomationElement win = RequireWindow(a);
-            IntPtr h;
-            string title;
             try
             {
-                h = new IntPtr(win.Current.NativeWindowHandle);
                 title = win.Current.Name;
+                return new IntPtr(win.Current.NativeWindowHandle);
             }
             catch { throw new AxonError("window_gone", "The window disappeared while resolving it.", null); }
+        }
+
+        static object OpFocus(Dictionary<string, object> a)
+        {
+            string title;
+            IntPtr h = WindowAndTitle(a, out title);
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             NoteWait(res, GuardDisturb(a));
@@ -5222,15 +5238,8 @@ namespace Axon
         {
             GuardStopped();
             Overlay.MarkActive();
-            AutomationElement win = RequireWindow(a);
-            IntPtr h;
             string title;
-            try
-            {
-                h = new IntPtr(win.Current.NativeWindowHandle);
-                title = win.Current.Name;
-            }
-            catch { throw new AxonError("window_gone", "The window disappeared while resolving it.", null); }
+            IntPtr h = WindowAndTitle(a, out title);
             GuardSameWindow(a, h);
 
             // WM_CLOSE to one specific window. Computer Use has no process-termination
