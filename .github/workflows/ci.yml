@@ -95,6 +95,13 @@ jobs:
           name: AntigravityComputerUse-windows-x64-candidate
           path: .localdata/AntigravityComputerUse-windows-candidate.zip
           retention-days: 14
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: failure()
+        with:
+          name: burst-read-evidence
+          path: .localdata/tests/burst-read-tests/evidence
+          if-no-files-found: ignore
+          retention-days: 14
       # Desktop/input acceptance requires an interactive Windows session.
 
   macos:

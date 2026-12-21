@@ -54,7 +54,7 @@ irm https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/in
 
 ```sh
 # macOS, Terminal (then grant Accessibility and Screen Recording when asked)
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh
 ```
 
 **Using another agent?** Any agent with a local terminal and access to the interactive Windows or macOS desktop can follow the installed skill. From 2.0.0, use `--also-codex`, `--also-claude-code`, or repeat `--skill-root` for other agents that load `SKILL.md`. In Codex, invoke `$antigravity-computer-use`. [Install for your agent](docs/INSTALLATION.md#other-local-agents)
@@ -66,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/
 
 ```sh
 # macOS, also for Claude Code and Codex
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh -s -- --also-claude-code --also-codex
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh --also-claude-code --also-codex
 ```
 
 <details>

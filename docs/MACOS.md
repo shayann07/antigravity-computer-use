@@ -42,7 +42,7 @@ checks its SHA-256 against the digest in the installer script and stops if it di
 runs `install.command`, then opens the permission setup:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh
 ```
 
 To do it by hand instead:
@@ -111,10 +111,10 @@ deleting instead, install in standalone mode:
 ./install.command --permission-mode standalone
 ```
 
-With the one-line installer, pass the same option after `sh -s --`:
+With the one-line installer, pass the same option after `sh install.sh`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh | sh -s -- --permission-mode standalone
+curl -fsSLO https://raw.githubusercontent.com/shayann07/antigravity-computer-use/main/install.sh && sh install.sh --permission-mode standalone
 ```
 
 A later install without `--permission-mode` keeps the mode you chose.
@@ -128,11 +128,21 @@ Developer ID (owner decision), and are not notarized, so `spctl` rejects them.
 Gatekeeper checks only quarantined files, and files fetched with curl carry no
 quarantine flag: the one-line installer and a `curl -LO` download both work.
 
+No paid Apple Developer account is needed. The one-line installer is the
+supported way to install, and it never meets this check.
+
 A browser download is quarantined, and macOS will likely refuse to open
-`install.command` or the helper from it. If that happens, delete the extracted
-folder and download the archive again with curl. Do not disable Gatekeeper or
-system security to run them; any other permission or quarantine refusal needs
-human review.
+`install.command` or the helper from it. Any of these free fixes works:
+
+- Download the archive again with curl and use that copy (simplest).
+- Clear the flag on that one extracted folder only:
+  `xattr -dr com.apple.quarantine "<extracted folder>"`.
+- Try to open it once, then click **Open Anyway** in System Settings →
+  Privacy & Security.
+
+Do not disable Gatekeeper or system security as a whole (`spctl
+--master-disable`). Any other permission or quarantine refusal needs human
+review.
 
 ### Status after Esc
 
@@ -142,11 +152,37 @@ task begins, and that task's `ready` clears it once it has confirmed that every
 key and button was released. An unconfirmed Stop or a storage failure is never
 cleared automatically; `status` then names what to inspect.
 
+### If an install is stuck
+
+Symptoms: the installer or updater says a desktop service is still running,
+or `end` and `shutdown` keep refusing. Quitting Antigravity does not help on
+macOS: the service outlives it.
+
+Run the one-line installer again (download it, then `sh install.sh`; add the
+same `--target` if you installed somewhere else). Before installing, it:
+
+- leaves an idle service to the installer, which shuts it down and holds it
+  off while it installs (the App sidecar would otherwise start it again
+  within seconds); with a release whose installer refuses a running service
+  (2.0.3 and earlier), it shuts the service down normally first;
+- closes a service whose control has stopped, or that does not answer within
+  15 s, when no task is open, or the open task sent no input and its native
+  controls are gone. Its Stop and task records are moved aside as
+  `*.halted-<time>` in the `data` folder, never deleted;
+- otherwise stops without changing anything and prints the exact commands.
+  They are: `end`; if that answers `task_owned`, `ready` and then
+  `end --task` with the token `ready` printed. For a service that does not
+  answer at all, restart the Mac, open Antigravity (its App sidecar starts
+  the service) or run `ready`, then run `end`, then the installer again.
+
+It never closes a running task or an update that is applying.
+
 ### Remove from a Mac
 
-1. End any running task, then quit Antigravity so the Sidecar stops. If the
-   service is still running afterwards, quit its `node` process (from the
-   installation folder) in Activity Monitor.
+1. End any running task, then quit Antigravity so it cannot start the
+   service again. The service keeps running after Antigravity quits, so then
+   run `"<install>/cu-node" "<install>/cu.mjs" shutdown`. If that is refused,
+   see [If an install is stuck](#if-an-install-is-stuck).
 2. In `~/.gemini/config/config.json`, delete only the
    `"antigravity-computer-use"` entry under `"sidecars"`, and keep the rest of
    the file. Then delete `~/.gemini/config/sidecars/antigravity-computer-use/`.
