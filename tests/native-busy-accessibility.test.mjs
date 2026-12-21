@@ -16,3 +16,8 @@ test('an image-only snapshot of a busy window says why it has no tree',()=>{
  const text=renderSnapshot({hwnd:1,title:'CAD',rect:[0,0,800,600],node_count:0,truncated:true,fetch_timeout:true,accessibility_busy:true,nodes:[]},{maxRows:80});
  assert.match(text,/NO TREE - the app answers, but its accessibility is still busy/);assert.match(text,/act by pixels from the image/);
 });
+test('focus and close_window find the window by its handle, without accessibility (#224)',()=>{
+ const src=fs.readFileSync(fileURLToPath(new URL('../server/native/AxonHost.cs',import.meta.url)),'utf8');
+ for(const op of ['OpFocus','OpCloseWindow']){const body=src.slice(src.indexOf('static object '+op+'('),src.indexOf('static object '+op+'(')+900);
+  assert.match(body,/WindowAndTitle\(a, out title\)/,op);assert.doesNotMatch(body,/RequireWindow\(a\)/,op);}
+});

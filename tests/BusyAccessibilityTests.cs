@@ -32,12 +32,20 @@ class BusyAccessibilityTests {
       var shot = (Dictionary<string,object>)Call("screenshot",new Dictionary<string,object>{{"hwnd",hwnd},{"max_width",200}});
       Check(Convert.ToInt32(shot["width"])>0,"the busy window was not captured");
       Call("luma",new Dictionary<string,object>{{"hwnd",hwnd}});
+      // #224: focus and close_window find a busy window by its handle alone.
+      var lookup = dispatch.DeclaringType.GetMethod("WindowAndTitle",BindingFlags.Static|BindingFlags.NonPublic);
+      Check(lookup!=null,"the host has no handle-only window lookup for focus and close_window");
+      var lookupArgs = new object[]{new Dictionary<string,object>{{"hwnd",hwnd}},null};
+      clock.Restart();
+      try { lookup.Invoke(null,lookupArgs); } catch (TargetInvocationException e) { throw new Exception("window lookup refused: "+e.InnerException.Message); }
+      Check(clock.ElapsedMilliseconds < 1000,"the window lookup asked the stuck app ("+clock.ElapsedMilliseconds+" ms)");
+      Check(((string)lookupArgs[1]).StartsWith("AGCU Busy Target"),"the window lookup lost the title");
       Check(!p.HasExited && p.Responding,"the target stopped responding");
       File.Delete(flag);
       Dictionary<string,object> after = null;
       for (int i=0;i<40;i++) { Thread.Sleep(100); after=(Dictionary<string,object>)Call("snapshot",a); if (!after.ContainsKey("accessibility_busy")) break; }
       Check(!after.ContainsKey("accessibility_busy") && Convert.ToInt32(after["node_count"])>0,"the tree did not come back once the app answered");
-      Console.WriteLine("busy window: image-only snapshot, capture and luma passed; tree back with "+after["node_count"]+" nodes; no input sent");
+      Console.WriteLine("busy window: image-only snapshot, capture, luma and window lookup passed; tree back with "+after["node_count"]+" nodes; no input sent");
       return 0;
     } catch (Exception e) { Console.WriteLine("FAIL: "+e.Message); return 1; }
     finally { try { File.Delete(flag); } catch {} try { if (p!=null && !p.HasExited) { p.Kill(); p.WaitForExit(5000); } } catch {} }
