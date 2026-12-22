@@ -30,7 +30,7 @@ test('an id in use belongs to the recorded owner only when that process is older
 });
 
 test('a new controller serves over a record whose id another program now holds',async()=>{
- const dir=folder('serve');let service;try{
+ const dir=folder('serve');storageOperation('data',dir);let service;try{
   stale(path.join(dir,'desktop-session.json'),{pid:process.pid,pipe:endpoint(dir),secret:'old'});
   service=await serveDesktop({directory:dir,runtime:runtime()});
   assert.notEqual(JSON.parse(fs.readFileSync(service.file)).secret,'old');
