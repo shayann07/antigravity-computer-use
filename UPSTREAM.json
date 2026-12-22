@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "c05ede27c8fc59033ccfd158a231a95093e9613aad3083bbec6b56dc1afb40e6",
+      "local_sha256": "af1bceac9b2d12222c1469af297385df36128beb47396506f386ce62acb4b4f1",
       "modified": true
     },
     {
@@ -78,7 +78,7 @@
     {
       "path": "server/native/Presence.cs",
       "upstream_sha256": "b8af4f75a36a1045c8eef0f8af52dd4142c4efb87797c094b913a3da8715fece",
-      "local_sha256": "13fb7369613ff69d0c8c1f52ceb5632b18d0733cbfa8bef703b42238cad7f134",
+      "local_sha256": "00d927abfffbe32f252cbf5dbd6ad814ce6aea927e0743829888a07097665ba9",
       "modified": true
     },
     {

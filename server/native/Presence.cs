@@ -96,16 +96,10 @@ namespace Axon
 
         internal static void NoteSelfInput() { Interlocked.Exchange(ref _lastSelfInject, DateTime.UtcNow.Ticks); }
 
-        // Raised when the user presses Escape. The host wires this to release any
-        // input block and halt the run - the guaranteed way to take the machine
+        // Raised when the user presses Escape. The host wires this to
+        // halt the run - the guaranteed way to take the machine
         // back, whatever else is going on.
         internal static Action OnPanic;
-
-        // Both Ctrl keys held together - the Windows counterpart of the
-        // ChatGPT desktop app's both-Command-keys appshot. Fires once per
-        // press; releasing either key re-arms it.
-        internal static Action OnAppshot;
-        static bool _lctrlDown, _rctrlDown, _appshotFired;
 
         // A freshly compiled, unsigned binary that installs global keyboard
         // hooks looks exactly like a keylogger, and Windows security tooling can
@@ -238,10 +232,7 @@ namespace Axon
                     Interlocked.Increment(ref _realEvents);
                     _lastKind = 2;
                     // Escape is the way out, checked before anything else so it
-                    // works when nothing else does. This still fires while
-                    // physical input is blocked: BlockInput stops input reaching
-                    // other applications, but the thread that blocked it keeps
-                    // seeing it, and that thread is this one.
+                    // works when nothing else does.
                     int vk = Marshal.ReadInt32(lParam, 0);
                     uint km = (uint)wParam;
                     bool keyDown = km == 0x0100 || km == 0x0104;   // WM_KEYDOWN, WM_SYSKEYDOWN
@@ -253,13 +244,6 @@ namespace Axon
                     if (vk == 0x1B && keyDown && OnPanic != null)
                     {
                         try { OnPanic(); } catch { }
-                    }
-                    if (vk == 0xA2) { if (keyDown) _lctrlDown = true; else if (keyUp) { _lctrlDown = false; _appshotFired = false; } }
-                    if (vk == 0xA3) { if (keyDown) _rctrlDown = true; else if (keyUp) { _rctrlDown = false; _appshotFired = false; } }
-                    if (_lctrlDown && _rctrlDown && !_appshotFired && OnAppshot != null)
-                    {
-                        _appshotFired = true;
-                        try { OnAppshot(); } catch { }
                     }
                 }
             }
