@@ -1523,6 +1523,100 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
     return res
 }
 
+// MARK: - Keys held between calls (#203)
+//
+// A hold presses its keys through post() (the fence and the input journal
+// see each one) and a background thread lets them go on its deadline, on
+// Stop or the human's Esc, when the app loses the keyboard or input turns
+// secure, and when the journal no longer has them (another process released
+// them). The read loop lets them go on release, before any other acting
+// operation, when an operation fails, and on shutdown. Read-only operations
+// keep them down. If this worker dies, the controller's release helper and
+// the guardian lift them from the journal.
+let macHolds = MacHoldRunner(
+    monoNow: { MacDeadline.now },
+    wallNow: { Int64(Date().timeIntervalSince1970 * 1000) },
+    release: { MacInputLedger.releaseKeys($0) },
+    // The key-ups went out, but the journal could not be confirmed: stop.
+    releaseFailed: { MacFence.emergency("input_cleanup_failed") },
+    fence: { MacFence.holdFence(session: $0, full: $1) },
+    keysPresent: { keys in
+        guard let held = (try? MacInputLedger.read())?["keys"] as? [Int] else { return false }
+        return keys.allSatisfy { held.contains($0) }
+    },
+    secure: { macSecureInputEnabled() },
+    frontmost: { macFrontmostPid() },
+    reported: { report in var event = report; event["event"] = "hold_released"; emit(event) })
+
+// Presses keys and keeps them down after this call returns.
+func opHold(_ a: [String: Any]) throws -> [String: Any] {
+    let parsed = try MacHoldPolicy.parseKeys(str(a["keys"]) ?? "")
+    let ms = try MacHoldPolicy.duration(requestedMs: int(a["ms"], 0), sessionLeftMs: int(a["__session_left_ms"], -1))
+    if a["index"] != nil || a["point"] != nil {
+        throw AxonError("bad_keys", "A hold goes to the focused window; drop index and point. No input was sent.", nil)
+    }
+    if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "hold needs the approved window. No input was sent.", nil) }
+    try macBringToFront(a)
+    try macEnsureTyping(a)
+    let (win, pid, _, _) = try resolveWindow(a)
+    try guardSameWindow(a, pid)
+    if macFrontmostPid() != pid {
+        let m = modeOf(a)
+        if m == "take" || m == "exclusive" {
+            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+            AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        if macFrontmostPid() != pid {
+            throw AxonError("window_not_focused", "That window's app is not in front, so the keys would go to whatever is.",
+                            "Call focus on it first, or pass mode:\"take\" to bring it forward.")
+        }
+    }
+    var res: [String: Any] = [:]
+    let waited = try guardDisturb(a)
+    if waited > 0 { res["waited_for_user_ms"] = waited }
+    try checkStop()
+    // A new hold replaces the old one: keys both share on the same app stay
+    // down, the rest are let go. If the old hold ended on its own meanwhile,
+    // its keys are already up and every key is pressed again.
+    var kept: Set<Int> = []
+    let old = macHolds.end("replaced", lift: false)
+    // The replaced hold is reported only if the new one fails: then its keys
+    // are let go too, and the controller must hear that the old hold ended.
+    func oldEnded() { if let old = old { var event = macHolds.report(old); event["released"] = "error"; event["event"] = "hold_released"; emit(event) } }
+    if let old = old {
+        if old.pid == pid { kept = Set(old.keys).intersection(parsed.keys) }
+        let lift = old.keys.filter { !kept.contains($0) }
+        if !lift.isEmpty && !MacInputLedger.releaseKeys(lift) {
+            oldEnded()
+            throw AxonError("input_cleanup_failed", "The previous hold's keys could not be confirmed released; inspect before continuing.")
+        }
+    }
+    // As in a burst, every key event says it carries no modifier, so a held
+    // key never turns into a shortcut after an earlier chord.
+    let src = CGEventSource(stateID: .hidSystemState)
+    var pressed: [Int] = []
+    do {
+        for key in parsed.keys where !kept.contains(key) {
+            pressed.append(key)   // tracked before sending, so a failed send is still released
+            let event = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: true)
+            event?.flags = []
+            try post(event)
+        }
+    } catch {
+        // A Stop or a refused send: nothing stays held (the read loop then
+        // also releases everything in the journal).
+        _ = MacInputLedger.releaseKeys(pressed + Array(kept))
+        oldEnded()
+        throw error
+    }
+    let h = macHolds.begin(keys: parsed.keys, names: parsed.names, pid: pid, hwnd: a["hwnd"] ?? a["title"],
+                           session: str(MacFence.current["__session"]) ?? "", ms: ms)
+    macHolds.startThread(h)
+    res["holding"] = macHolds.report(h)
+    return res
+}
+
 func opKey(_ a: [String: Any]) throws -> [String: Any] {
     let chord = (str(a["keys"]) ?? "").lowercased()
     if chord.isEmpty { throw AxonError("bad_keys", "Empty key chord.", nil) }
@@ -1861,7 +1955,7 @@ func opPing(_ a: [String: Any]) throws -> [String: Any] {
 
 // MARK: - Dispatch
 
-let actingOps: Set<String> = ["click", "type", "set_value", "key", "look", "scroll", "focus", "close_window", "drag"]
+let actingOps: Set<String> = ["click", "type", "set_value", "key", "hold", "look", "scroll", "focus", "close_window", "drag"]
 
 func dispatch(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     try MacFence.begin(op, a)
@@ -1904,6 +1998,7 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
     case "type": return try opType(a)
     case "set_value": return try opSetValue(a)
     case "key": return try opKey(a)
+    case "hold": return try opHold(a)
     case "look": return try opLook(a)
     case "scroll": return try macScroll(a)
     case "focus": try macBringToFront(a); return ["focused": true]
@@ -1938,17 +2033,37 @@ func readLoop() {
             let a = req["args"] as? [String: Any] ?? [:]
 
             if op == "shutdown" {
+                macHolds.end("shutdown", lift: true)
                 guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; shutdown was not acknowledged.") }
                 emit(["id": reqId, "ok": true, "result": ["bye": true]])
                 exit(0)
             }
+            // release works in any state, also after a Stop: letting held keys
+            // go is never refused, so it skips the fence (MacFence.begin).
+            if op == "release" {
+                MacFence.didDispatch = false
+                let started = Date()
+                var result: [String: Any] = [:]
+                if let ended = macHolds.end("release", lift: true) { result["released"] = macHolds.report(ended) }
+                else { result["released"] = false; if let last = macHolds.last { result["last_hold"] = macHolds.report(last) } }
+                guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+                emit(["id": reqId, "ok": true, "ms": Int(Date().timeIntervalSince(started) * 1000), "result": result])
+                continue
+            }
+            // Any other action ends a hold before it runs, so it never acts
+            // with the keys still down. A new hold replaces it (opHold).
+            if op != "hold" && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
             let started = Date()
             let result = try dispatch(op, a)
-            guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+            // Read-only operations keep a live hold's keys down; everything
+            // else the journal records is let go.
+            guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
             emit(["id": reqId, "ok": true,
                   "ms": Int(Date().timeIntervalSince(started) * 1000),
                   "result": result])
         } catch let e as AxonError {
+            // A failed operation ends a hold too: the safe direction.
+            macHolds.end("error", lift: true)
             let cleaned = MacInputLedger.recover()
             if !cleaned { MacFence.emergency("input_cleanup_failed") }
             // Details are only attached when the partial outcome is known, so
@@ -1959,6 +2074,7 @@ func readLoop() {
             if known, let d = e.details { err["details"] = d }
             emit(["id": reqId, "ok": false, "error": err])
         } catch {
+            macHolds.end("error", lift: true)
             let cleaned = MacInputLedger.recover()
             if !cleaned { MacFence.emergency("input_cleanup_failed") }
             emit(["id": reqId, "ok": false,
@@ -1967,6 +2083,7 @@ func readLoop() {
     }
     // stdin closed: the server is gone, and so is any reason to keep pumping
     // the event tap. Without this a warm-up run would never exit.
+    macHolds.end("shutdown", lift: true)
     if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }
     exit(0)
 }

@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "5c84240326a4c40eba771bc1a1a489598db122a6020201414973f1e065d88a30",
+      "local_sha256": "1f50b1f1d80453bf067e3411fba6ab34e6eb285f5aa7532dd8434e4a9d0c4699",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "b2450d1505147a51ff5d3d0a37ea7b3de89f11d847452af65e0c03894eb2f328"
+      "sha256": "8db3d2a4aa6ff09709e7fd99dd6e104623c4f0f4ac7983f86d1feb484cd651b6"
     },
     {
       "path": "server/mcp.mjs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "3b843c7df9c3a56f1db2a6995b1bd8286e9dc852a36c5d71425a8db90a10b62a"
+      "sha256": "b0ea0640fdf7478bc6ddece0c11b6e543e35396cb258114f872f71e8ca60d778"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -580,7 +580,7 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "b19e14b8f150e916ef682868e861daff9c58e3bce5cceffe5d77eb4ba3e4af6d"
+      "sha256": "02a9738988ec9c31180b56dc897fe8963cb17ba646d91ed9e2eac3e4e5fb831b"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "e736e19b766b35bb18bd46c94aff73a60f7e7ca83c7f75b296d0360d5a3e34f3"
+      "sha256": "bb654df459ac6d4a3126f81783c7a0b23620a3038adf920fd2c9f4e97df9f4fc"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -956,7 +956,7 @@
     },
     {
       "path": "tests/macos-compiler-lease.test.mjs",
-      "sha256": "0850d754dde72f423f75611e278562a90b20f7a3bee33c35da4b391eae6ac5d7"
+      "sha256": "c6c639c6196c697b7272724abd91f79976f0423982335f0686dab6286efa711d"
     },
     {
       "path": "docs/MACOS-CONSENT-TAKEOVER.md",

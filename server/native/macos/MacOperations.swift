@@ -476,6 +476,126 @@ func macSetup() {
           "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess()])
 }
 
+// Keys held between calls (#203): the post-operation cleanup keeps a live
+// hold's keys, and every release path ends the hold exactly once. Key events
+// are recorded by injected closures; nothing is posted to the desktop.
+func macHoldContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    var posted: [Int] = [], downs = 0
+    let record: (CGEvent) -> Void = { event in
+        if event.type == .keyDown { downs += 1 }
+        posted.append(Int(event.getIntegerValueField(.keyboardEventKeycode)))
+    }
+    func journalKeys() throws -> [Int] { try MacInputLedger.read()["keys"] as? [Int] ?? [-1] }
+    try MacInputLedger.save(["keys": [13, 0], "buttons": [Int]()])
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }), posted == [0], try journalKeys() == [13] else {
+        throw fail("Post-operation cleanup did not keep exactly the held key.")
+    }
+    posted = []
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }), posted.isEmpty, try journalKeys() == [13] else {
+        throw fail("Cleanup posted events for a journal holding only kept keys.")
+    }
+    guard MacInputLedger.recover(poster: record, canPost: { true }), posted == [13], try journalKeys().isEmpty else {
+        throw fail("A full cleanup did not release a held key.")
+    }
+    posted = []
+    try MacInputLedger.save(["keys": [13, 2], "buttons": [Int]()])
+    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }), posted == [13], try journalKeys() == [2] else {
+        throw fail("A hold release lifted keys other than its own.")
+    }
+    posted = []
+    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { false }), posted.isEmpty, try journalKeys() == [2] else {
+        throw fail("A denied hold release changed the journal.")
+    }
+    try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
+    guard downs == 0 else { throw fail("Cleanup produced a key-down.") }
+
+    // Parsing and duration, as HoldPolicy.cs.
+    guard try MacHoldPolicy.parseKeys("w").keys == [13], try MacHoldPolicy.parseKeys("W + a").names == ["w", "a"] else {
+        throw fail("Hold keys parse differently.")
+    }
+    for refused in ["", "w:100", "w,a", "none", "cmd", "shift", "option", "fn", "capslock", "esc", "ctrl+w", "nokey"] {
+        do { _ = try MacHoldPolicy.parseKeys(refused); throw fail("A hold that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
+    guard try MacHoldPolicy.duration(requestedMs: 0, sessionLeftMs: -1) == 20000,
+          try MacHoldPolicy.duration(requestedMs: 60000, sessionLeftMs: -1) == 60000,
+          try MacHoldPolicy.duration(requestedMs: 30000, sessionLeftMs: 5000) == 5000,
+          try MacHoldPolicy.duration(requestedMs: 0, sessionLeftMs: 7000) == 7000 else {
+        throw fail("Hold duration is clamped differently.")
+    }
+    for (requested, left, code) in [(60001, -1, "bad_arguments"), (-1, -1, "bad_arguments"), (100, 0, "session_limit")] {
+        do { _ = try MacHoldPolicy.duration(requestedMs: requested, sessionLeftMs: left); throw fail("A hold duration that must be refused was accepted.") }
+        catch let error as AxonError { if error.code != code { throw error } }
+    }
+
+    // One tick's reason, with an injected clock: the deadline needs no
+    // foreground read; one focus miss is not enough, two are.
+    func state(_ ms: Int) -> MacHoldState {
+        MacHoldState(keys: [13], names: ["w"], pid: 42, hwnd: 7, session: "s", startedMono: 1000, untilMono: 1000 + UInt64(ms), untilWall: 5000 + Int64(ms))
+    }
+    var asked = 0
+    let allowed: () -> String? = { nil }, present = { true }, nonsecure = { false }
+    let same: () -> Bool = { asked += 1; return true }, other: () -> Bool = { asked += 1; return false }
+    let s = state(100)
+    guard MacHoldPolicy.check(s, monoNow: 1100, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5100, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          MacHoldPolicy.check(s, monoNow: 0, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          asked == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: { "control_stopped" }, keysPresent: present, secure: nonsecure, samePid: same) == "stopped",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: { "unavailable" }, keysPresent: present, secure: nonsecure, samePid: same) == "fence_unavailable",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: { false }, secure: nonsecure, samePid: same) == "cleanup",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: { true }, samePid: same) == "secure_input",
+          asked == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == nil,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == nil, s.misses == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == nil,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == "focus_lost" else {
+        throw fail("A hold ends for the wrong reason.")
+    }
+
+    // The runner: ended once, keys lifted once, reported once (not when
+    // replaced), a release failure escalates, and the journal is read only on
+    // the fence's full ticks.
+    var mono: UInt64 = 1000, lifted: [[Int]] = [], reasons: [String] = [], failures = 0
+    var fenceCode: String? = nil, inJournal = true, journalReads = 0, front: pid_t = 42, releaseWorks = true
+    let runner = MacHoldRunner(monoNow: { mono }, wallNow: { Int64(mono) + 4000 },
+                               release: { lifted.append($0); return releaseWorks }, releaseFailed: { failures += 1 },
+                               fence: { _, _ in fenceCode }, keysPresent: { _ in journalReads += 1; return inJournal },
+                               secure: { false }, frontmost: { front },
+                               reported: { reasons.append($0["released"] as? String ?? "?") })
+    func hold(_ ms: Int = 100) -> MacHoldState { runner.begin(keys: [13], names: ["w"], pid: 42, hwnd: 7, session: "s", ms: ms) }
+    var h = hold()
+    guard runner.liveKeys == [13], runner.tick(h, full: true), journalReads == 1, runner.tick(h, full: false), journalReads == 1,
+          (runner.report(h)["ms_left"] as? Int) == 100 else { throw fail("A live hold did not keep its keys.") }
+    mono = 1100
+    guard !runner.tick(h, full: false), lifted == [[13]], reasons == ["deadline"], runner.current == nil, runner.liveKeys.isEmpty,
+          runner.end("release", lift: true) == nil, !runner.tick(h, full: true), lifted.count == 1, reasons.count == 1,
+          (runner.report(h)["held_ms"] as? Int) == 100 else { throw fail("A hold past its deadline was not released exactly once.") }
+    h = hold()
+    guard runner.end("release", lift: true) === h, runner.end("release", lift: true) == nil, lifted.count == 2, reasons == ["deadline", "release"],
+          runner.last === h else { throw fail("Ending a hold is not idempotent.") }
+    h = hold()
+    guard runner.end("replaced", lift: false) === h, lifted.count == 2, reasons.count == 2 else { throw fail("A replaced hold lifted or reported its keys.") }
+    h = hold(); let stale = state(100)
+    guard runner.end("release", lift: true, only: stale) == nil, runner.current === h else { throw fail("A stale tick ended a newer hold.") }
+    front = 1
+    guard runner.tick(h, full: false), !runner.tick(h, full: false), reasons.last == "focus_lost", lifted.count == 3 else {
+        throw fail("A hold did not end after two focus misses.")
+    }
+    front = 42; h = hold(); fenceCode = "control_stopped"
+    guard !runner.tick(h, full: false), reasons.last == "stopped" else { throw fail("A hold outlived Stop.") }
+    fenceCode = nil; h = hold(); inJournal = false
+    guard runner.tick(h, full: false), !runner.tick(h, full: true), reasons.last == "cleanup" else {
+        throw fail("A hold whose keys left the journal was not ended.")
+    }
+    inJournal = true; h = hold(); releaseWorks = false
+    guard runner.end("next_action", lift: true) === h, failures == 1, runner.current == nil, reasons.last == "next_action" else {
+        throw fail("A failed hold release did not escalate.")
+    }
+    guard lifted.count == 6, failures == 1 else { throw fail("Hold releases were miscounted.") }
+}
+
 func macContractTest() throws {
     try MacContract.load()
     guard !macSettingsOnlyGrants(major: 26, minor: 6), !macSettingsOnlyGrants(major: 27, minor: 2),
@@ -1031,6 +1151,7 @@ func macContractTest() throws {
         guard !MacInputLedger.recover() else { throw AxonError("contract_test_failed","Concurrent input cleanup bypassed the held lock.") }
     }
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed","Input lock was not released.") }
+    try macHoldContractTest()
     // Exercise the kernel lock across actual native processes, including owner
     // death. The child posts no desktop events and holds the lock until killed.
     let holder = Process(), output = Pipe(), input = Pipe()
@@ -1046,6 +1167,18 @@ func macContractTest() throws {
         throw AxonError("contract_test_failed", "Native input-lock holder did not start.")
     }
     guard !MacInputLedger.recover() else { throw AxonError("contract_test_failed", "Cleanup overlapped another process's input lock.") }
+    // The hold thread's release honours another process's lock: its key-ups
+    // still go out (recorded here, never posted), and the journal is left for
+    // a confirmed cleanup.
+    do {
+        var lifted: [Int] = []
+        try MacInputLedger.save(["keys": [13], "buttons": [Int]()])
+        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }),
+              lifted == [13], (try MacInputLedger.read()["keys"] as? [Int]) == [13] else {
+            throw AxonError("contract_test_failed", "A hold release ignored another process's input lock.")
+        }
+        try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
+    }
     guard MacWorkers.terminateBeforeRetry(holder, expectedBirth: try macProcessStart(holder.processIdentifier)) else { throw AxonError("contract_test_failed", "Lock-holder exit was not confirmed.") }
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed", "Cleanup did not recover after lock-owner death.") }
     // The guardian's worker registry must also confirm a real child has exited
@@ -1330,7 +1463,7 @@ func macContractTest() throws {
           MacBarPlacement.avoid(hud: barAtTop, target: CGRect(x: 700, y: 830, width: 0, height: 4), work: barWork) == nil else {
         throw AxonError("contract_test_failed", "Bar avoidance differs from WindowGeometry.AvoidHud.")
     }
-    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
+    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
 }
 
 func macMoveCursor(_ point: CGPoint, _ args: [String: Any]) throws -> [String: Any] {

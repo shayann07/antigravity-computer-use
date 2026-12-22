@@ -747,6 +747,9 @@ export class Runtime {
     const current=await this.app(hwnd);if(appKey(current)!==key)fail('identity_changed','Application restarted during approval.');
     if(!this.token){this.sessionExpired=false;this.token=randomUUID();this.deadline=Date.now()+contract.session_ms;this.remaining=contract.action_budget;}
     const activationGeneration=this.generation;
+    // Activation lifts every held input natively. On macOS a live hold is let
+    // go first, so its end is reported instead of vanishing silently.
+    if(process.platform==='darwin'&&this.driver?.holding){try{await Runtime.prototype.release.call(this);}catch{}}
     const active=await this.guardian.request({op:'activate',token:this.token,deadline:(BigInt(this.deadline)*10000n+621355968000000000n).toString()});
     if(!active.allowed||this.state==='stopped'||this.state==='paused'||this.generation!==activationGeneration)fail('control_inactive','Control changed during activation. Use local controls and observe again.');
     this.state='active';this.check();this.grants.set(key,{...current,purpose,tier});
@@ -962,7 +965,7 @@ export class Runtime {
       try{captureFractions(this,Number(args.hwnd),payload);}
       catch(error){if(error.message)error.message=String(error.message).replace('No input was sent.','Nothing was recorded.');throw error;}
     }
-    if((op==='hold'||op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
+    if((op==='reflex'||op==='key'&&payload.hold_after_ms!=null)&&process.platform==='darwin')fail('frame_options_unsupported',op+(op==='key'?' with hold_after_ms':'')+' is not available on macOS yet. No input was sent.');
     // A hold never outlasts the session: native clamps it to what is left.
     // Not part of the approval fingerprint (leading __).
     if(op==='reflex'){
@@ -1402,6 +1405,9 @@ export class Runtime {
     if(this.state==='stopped'||this.state==='paused')this.check();
     if(!this.token){this.sessionExpired=false;this.token=randomUUID();this.deadline=Date.now()+contract.session_ms;this.remaining=contract.action_budget;}
     const activationGeneration=this.generation;
+    // Activation lifts every held input natively. On macOS a live hold is let
+    // go first, so its end is reported instead of vanishing silently.
+    if(process.platform==='darwin'&&this.driver?.holding){try{await Runtime.prototype.release.call(this);}catch{}}
     const active=await this.guardian.request({op:'activate',token:this.token,deadline:(BigInt(this.deadline)*10000n+621355968000000000n).toString()});
     if(!active.allowed||this.state==='stopped'||this.state==='paused'||this.generation!==activationGeneration)fail('control_inactive','Control changed during activation. Use local controls and observe again.');this.state='active';this.check();
     if(Date.now()>=this.deadline||this.remaining<=0)fail('session_limit','Session expired or action budget exhausted. Renew the task (end, then ready) and continue from a fresh observation.');
@@ -1499,8 +1505,6 @@ export class Runtime {
   }
   async release(){
     if(!this.driver?.proc)return {released:false,reason:'no_worker'};
-    // macOS has no hold, so nothing can be held there.
-    if(process.platform==='darwin')return {released:false,reason:'nothing_held'};
     try{const result=(await this.driver.call('release',{},{timeoutMs:3000})).result;this.driver.holding=null;return result;}
     catch(error){
       if(!['op_timeout','host_timeout','input_outcome_unknown'].includes(error?.code))return {released:false,reason:error?.code||'release_failed'};
