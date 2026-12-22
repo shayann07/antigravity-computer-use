@@ -10,9 +10,52 @@ export function readConfigFile(file){
 }
 import {acquireServiceLease} from '../server/service-lease.mjs';
 import {readStopLatch,serviceStopHint} from '../server/recovery.mjs';
-export function rollbackPlan(file){
+// The backup's copy of the launcher's Node runtime. install-cleanup.mjs removes
+// it from older backups and keeps their small text files.
+export const RUNTIME_COPY='prior-cu-node.exe';
+export const BACKUP_NAME=/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-[0-9a-f]{8})?$/;
+// Every release folder that restoring this journal would put back into use.
+export function rollbackReferences(data){
+ const read=record=>JSON.parse(fs.readFileSync(record.saved,'utf8').replace(/^\uFEFF/,'')),releases=[];
+ for(const record of data.records){
+  if(!record.existed)continue;
+  if(record.kind==='installation'||record.kind==='deployment')releases.push(read(record).release);
+  else if(record.kind==='deployment-registry')for(const scope of Object.values(read(record)))releases.push(scope.release);
+ }
+ return releases;
+}
+// Why this journal can no longer be restored in full, or null.
+function rollbackProblem(data,{recovery=false}={}){
+ const missing=data.records.find(record=>record.existed&&!fs.existsSync(record.saved));
+ if(missing)return path.basename(missing.saved)===RUNTIME_COPY
+  ?{code:'rollback_backup_trimmed',text:'the runtime copy in this older backup was removed to save disk space'}
+  :{code:'rollback_backup_incomplete',text:'this backup is missing '+path.basename(missing.saved)};
+ // An automatic recovery restores the state from before a failed install,
+ // even one whose release folder had already been moved or deleted.
+ if(recovery)return null;
+ const gone=rollbackReferences(data).find(release=>typeof release==='string'&&!fs.existsSync(path.join(release,'bundle-manifest.json')));
+ return gone?{code:'rollback_release_missing',text:'the release it needs is no longer installed: '+gone}:null;
+}
+// The rollback.json files that can still be restored, newest first. The first
+// install's backup holds no earlier version; restoring it would uninstall, so
+// it is not suggested here.
+function workingBackups(file){
+ const backups=path.dirname(path.dirname(file));let entries=[];
+ try{entries=fs.readdirSync(backups).filter(name=>BACKUP_NAME.test(name)).sort().reverse();}catch{}
+ return entries.map(name=>path.join(backups,name,'rollback.json')).filter(candidate=>{
+  if(candidate===file)return false;
+  try{const data=JSON.parse(fs.readFileSync(candidate,'utf8'));return rollbackReferences(data).length>0&&!rollbackProblem(data);}catch{return false;}
+ });
+}
+export function rollbackPlan(file,{recovery=false}={}){
 if(!file)throw new Error('Pass the exact backups/<timestamp>/rollback.json to restore.');
-const data=JSON.parse(fs.readFileSync(path.resolve(file),'utf8'));
+file=path.resolve(file);
+const data=JSON.parse(fs.readFileSync(file,'utf8'));
+const problem=rollbackProblem(data,{recovery});
+if(problem){
+ const working=workingBackups(file);
+ throw Object.assign(Error(`${problem.code}: ${problem.text}. Nothing was changed. ${working.length?'Backups that still work: '+working.join(', '):'No other backup can be restored.'}`),{code:problem.code,working_backups:working});
+}
 const target=path.resolve(data.release,'..','..'),roots=new Set([target]);
 // A cross-folder installation may restore a skill pointing to a previous root.
 // Check both sides before touching configuration; either may own a live task.
@@ -40,7 +83,7 @@ export function restoreFile(saved,file,{io=fs,sleep=ms=>Atomics.wait(new Int32Ar
   }
  }
 }
-export function rollback(file,{guard=()=>{}}={}){return restoreRollback(rollbackPlan(file),guard);}
+export function rollback(file,{guard=()=>{},recovery=false}={}){return restoreRollback(rollbackPlan(file,{recovery}),guard);}
 function restoreRollback({data,roots},guard){
 guard();
 for(const root of roots){
@@ -81,8 +124,8 @@ for(const r of data.records){
 guard();
 return {restored:true};
 }
-export async function rollbackGuarded(file,{held=new Map(),acquire=acquireServiceLease}={}){
- const plan=rollbackPlan(file),acquired=[];const leases=[];
+export async function rollbackGuarded(file,{held=new Map(),acquire=acquireServiceLease,recovery=false}={}){
+ const plan=rollbackPlan(file,{recovery}),acquired=[];const leases=[];
  const identity=directory=>process.platform==='win32'?path.resolve(directory).toLowerCase():path.resolve(directory);
  const preheld=new Map([...held].map(([directory,lease])=>[identity(directory),lease]));
  try{
@@ -91,4 +134,5 @@ export async function rollbackGuarded(file,{held=new Map(),acquire=acquireServic
   return restoreRollback(plan,guard);
  }finally{let failure;for(const lease of acquired.reverse())try{await lease.release();}catch(error){failure??=error;}if(failure)throw failure;}
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){rollbackGuarded(process.argv[2]).then(()=>console.log('Prior configuration and skill files restored. Installed release folders were preserved.')).catch(error=>{console.error(error.message);process.exitCode=1;});}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){// The installer passes --recovery when it undoes its own failed install.
+ rollbackGuarded(process.argv[2],{recovery:process.argv[3]==='--recovery'}).then(()=>console.log('Prior configuration and skill files restored. Installed release folders were preserved.')).catch(error=>{console.error(error.message);process.exitCode=1;});}

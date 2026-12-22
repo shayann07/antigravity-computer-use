@@ -322,6 +322,13 @@ test('isolated-desktop guardian errors survive startup and never report visible 
  const runtime={guardian,state:'idle',status:()=>({state:'idle'}),async showControls(){return {controls_visible:false,error:{code:'desktop_context_unavailable',message:'Hidden desktop'}};}};
  const result=await Runtime.prototype.ready.call(runtime);assert.equal(result.ready,false);assert.equal(result.controls_visible,false);assert.equal(result.error.code,'desktop_context_unavailable');
 });
+test('a controller off the visible desktop never claims a Stop that is not there',async()=>{
+ const runtime={state:'idle',status:()=>({state:'idle'}),guardian:{proc:null},async showControls(){throw Object.assign(Error('Isolated desktop'),{code:'desktop_context_unavailable'});}};
+ const result=await Runtime.prototype.ready.call(runtime);
+ assert.equal(result.next_action,'human_start_on_visible_desktop');
+ assert.doesNotMatch(result.error.message,/latched/i);
+ assert.match(result.error.message,/normal desktop/);assert.match(result.error.message,/then run ready again/);assert.match(result.error.message,/No input was sent/);
+});
 test('streamed release metadata refuses oversized bodies before buffering all chunks',async()=>{
  let chunks=0;const reply={ok:true,body:(async function*(){for(let i=0;i<20;i++){chunks++;yield Buffer.alloc(8);}})()};await assert.rejects(readBoundedJSON(reply,12),/update_metadata_size/);assert.equal(chunks,2);
  assert.deepEqual(await readBoundedJSON({ok:true,body:(async function*(){yield Buffer.from('{"ok":');yield Buffer.from('true}');})()},100),{ok:true});

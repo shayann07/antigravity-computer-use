@@ -28,9 +28,14 @@ export const helpText=(platform=process.platform)=>{
   const text='\nAntigravity: reuse the installed App sidecar; isolated exebox terminals cannot start visible-desktop control. The human starter runs on the normal Windows desktop. Interactive external terminals may use start or foreground serve. Start with ready --apps for an open window, or ready --launch APP for the first observed frame of a new app. Fast path: snapshot --hwnd 123; click --hwnd 123 --observation-id FRAME --index 7 --reason "Open settings". Named action flags return a compact tree without a new image unless --image is requested. Read the tree first; open the actual image.path only for pixel targets or visual checks. Use --text-file for generated bulk text. Fast batches: run --hwnd 123 --observation-id FRAME --reason "Import sample" --step click --index 7 --risk routine --step file_dialog --path "D:/sample.png" --action open --entry-method clipboard. Owner/frame/reason precede all --step groups. No JSON/plan file is needed; the final step returns an image by default. No per-action request/result files or JPEG copies are needed. One describe call can fetch multiple schemas; do not interrogate every command at startup. JSON inline and --request FILE remain supported; --json retains full output. Esc stops and ends the task; report and wait for the human, then ready starts fresh.';
   return platform==='darwin'?text.replace('; isolated exebox terminals cannot start visible-desktop control. The human starter runs on the normal Windows desktop.',', or start it with "Start Computer Use.command" in the install folder; macOS Accessibility and Screen Recording grants are required.').replaceAll('D:/sample.png','~/Desktop/sample.png'):text;
 };
-export const sessionUnavailableMessage=(platform=process.platform)=>platform==='darwin'
-  ?'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar from Antigravity, or start it with "Start Computer Use.command" in the install folder, then discover apps and observe again. Do not bypass macOS privacy controls. Emergency Stop remains latched.'
-  :'The saved desktop service is unreachable. Inspect/restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop, then discover apps and observe again. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security. Emergency Stop remains latched.';
+// `ready` starts a controller itself in most terminals, so these texts send the
+// agent there first and name a person only for what `ready` cannot do.
+const readyFirst='Run `ready` yourself first: when it can, it starts a controller or waits for the App sidecar\'s. Then discover apps and observe again; never replay the interrupted action. If a person stopped the last task, do not resume until they ask. `ready` can clear a confirmed Stop; one it cannot clear comes back as ready:false. If `ready` returns ready:false or an error, follow that reply; only when it needs a person, ask them to ';
+const personSteps=platform=>platform==='darwin'
+  ?'restart the installed Computer Use App sidecar from Antigravity, or start it with "Start Computer Use.command" in the install folder. Do not bypass macOS privacy controls.'
+  :'restart the installed Computer Use App sidecar or use its human starter from the normal Windows desktop. Isolated exebox terminals cannot start visible-desktop control. Do not use WMI or bypass host security.';
+export const sessionUnavailableMessage=(platform=process.platform)=>'The saved desktop service is unreachable. '+readyFirst+personSteps(platform);
+export const noSessionMessage=(platform=process.platform)=>'No desktop session is running (it may have expired after 15 idle minutes). '+readyFirst+personSteps(platform)+' Antigravity does not need to restart.';
 export const commandList=()=>[...LIFECYCLE.map(entry=>entry.command==='describe'?'describe [COMMAND...] | describe --all':entry.command),...TOOLS.map(tool=>tool.name.replace(/^computer_/,''))].join(' | ');
 const LIFECYCLE=[
   {command:'start',description:'Start or reconnect to this exact installed build. No arguments. Never clears emergency Stop or changes the installed permission policy.',inputSchema:EMPTY_INPUT},
@@ -360,7 +365,7 @@ export async function main(){
   }
   if(!fs.existsSync(file)){
     if(command==='status'){const latch=readStopLatch(path.join(dataDir(),'emergency.stop'));printReply({ok:true,state:latch?'stopped':'not_running',...(latch?.unconfirmed?{control_reason:'guardian_stop_unconfirmed'}:{}),...(latch?.invalid?{control_reason:'stop_persistence_failed'}:{}),build_version:VERSION,build_id:BUILD_ID,reconnect_required:true});return;}
-    throw Object.assign(Error('No desktop session is running (it may have expired after15 idle minutes). Restart the installed App sidecar (or use its human starter on the normal Windows desktop), then discover apps and take a fresh observation. Antigravity does not need to restart.'),{code:'no_session'});
+    throw Object.assign(Error(noSessionMessage()),{code:'no_session'});
   }
   const session=JSON.parse(fs.readFileSync(file));session.task_token=taskToken;
   if(command==='plan'){

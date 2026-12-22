@@ -120,6 +120,31 @@ static class BurstReadTests
                     string got = Convert.ToString(readText.Invoke(null, new object[] { frame, 3000 }));
                     Check(got == "", "a window " + (corner == 1 ? "corner" : "edge") + " (" + line.R + ") in an empty region reads empty (got '" + got + "')");
                 }
+        // A window's border is see-through: over text it is a row of dashes of
+        // changing brightness, not one line. None of them is a digit.
+        int dashMisreads = 0; string dashRead = "";
+        for (int seed = 0; seed < 12; seed++)
+            using (Bitmap frame = new Bitmap(313, 145))
+            {
+                Random random = new Random(seed);
+                using (Graphics g = Graphics.FromImage(frame)) g.Clear(Color.Black);
+                for (int at = 0; at < 145 + 313; )
+                {
+                    int length = random.Next(2, 14), light = random.Next(3) == 0 ? random.Next(97, 205) : 54;
+                    for (int i = 0; i < length && at < 145 + 313; i++, at++)
+                        if (at < 145) frame.SetPixel(312, at, Color.FromArgb(light, light, light)); else frame.SetPixel(at - 145, 144, Color.FromArgb(light, light, light));
+                }
+                string got = Convert.ToString(readText.Invoke(null, new object[] { frame, 3000 }));
+                if (got != "") { dashMisreads++; dashRead = got; }
+            }
+        Check(dashMisreads == 0, "a window border with text showing through reads empty (" + dashMisreads + " of 12 misread, last '" + dashRead + "')");
+        // A digit close to the region's edge is still read.
+        using (Bitmap tight = new Bitmap(60, 40))
+        {
+            using (Graphics g = Graphics.FromImage(tight)) { g.Clear(Color.Black); g.DrawString("7", new Font("Segoe UI", 30, FontStyle.Bold, GraphicsUnit.Pixel), Brushes.White, 30, 0); }
+            string got = Convert.ToString(readText.Invoke(null, new object[] { tight, 3000 }));
+            Check(got == "7", "a digit near the region's edge is still read (got '" + got + "')");
+        }
 
         Func<object, string> refusal = value => { try { regions.Invoke(null, new object[] { value, "read" }); return null; } catch (TargetInvocationException e) { return e.InnerException.Message; } };
         Check(regions.Invoke(null, new object[] { null, "read" }) == null, "no regions is no reading");

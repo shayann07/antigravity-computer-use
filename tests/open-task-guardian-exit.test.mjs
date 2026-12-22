@@ -1,7 +1,8 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+import fs from 'node:fs';import path from 'node:path';
 import {EventEmitter} from 'node:events';
+import {testDirectory} from './paths.mjs';
 import {Runtime} from '../server/runtime.mjs';
 import {readStopLatch,macProcessStartSeconds} from '../server/recovery.mjs';
 
@@ -9,8 +10,10 @@ import {readStopLatch,macProcessStartSeconds} from '../server/recovery.mjs';
 // (pkill AxonHost). End could not get the exited controls to acknowledge,
 // Stop could not verify a cleanup of input that was never sent, and shutdown
 // demanded End first: end, stop, shutdown and updates all refused forever.
+const made=[];
+after(()=>{for(const dir of made)fs.rmSync(dir,{recursive:true,force:true});});
 const make=()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agcu-open-exit-'));
+  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-open-exit-'));made.push(dir);
   const guardian=new EventEmitter();
   guardian.everStarted=true;guardian.everInitialized=true;guardian.requiresStopAcknowledgement=true;
   guardian.request=async()=>({});guardian.close=async()=>{};guardian.send=()=>{};
