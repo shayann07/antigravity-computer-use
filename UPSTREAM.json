@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "2a245ff90f59a12873914206eba28dc295b56be00b16c0e460d148f7414f1460"
+      "sha256": "e7caa05117007f0e59fe1c03f64d57cce40217eed706d25d9fd0de5ce5d89729"
     },
     {
       "path": "server/mcp.mjs",
@@ -648,7 +648,7 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "711db37df6a862089a85fcc36b697f672ffa3459afccb92f47472c36d7f4530a"
+      "sha256": "7c53fd96bb6014750a61c1cb7ad2cb64cfeea2efced903052d1f82f058eec13c"
     },
     {
       "path": "tests/update-transaction.test.mjs",
