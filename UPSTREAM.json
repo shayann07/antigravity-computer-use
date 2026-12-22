@@ -444,7 +444,7 @@
     },
     {
       "path": "tests/service-lease.test.mjs",
-      "sha256": "712a549c13f1a6572352bf9937e47397437584a769a32ad34f606c4d000cf6db"
+      "sha256": "a43fb1b06298aec63c77583fdc208dfc4772f5c8092cfc07eaffa0b9a547483f"
     },
     {
       "path": "server/native/WindowGeometry.cs",
@@ -636,7 +636,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "17be58ea457d86efd0a735e8165baa8fe44d612b9f7c57c98dc2b088db0e1f32"
+      "sha256": "694681a48f543cc91d3c4c5a3fd4a272acd67887234b8038030960057d231df2"
     },
     {
       "path": "scripts/sign-update.mjs",

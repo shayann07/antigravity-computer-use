@@ -222,3 +222,11 @@ test('macOS: ps that never answers still fails closed',{skip:process.platform!==
  let calls=0;const lease=await acknowledgedLease(()=>calls++===0?{status:0,stdout:'S\n'}:timedOut);
  assert.throws(()=>lease.assertHeld(),e=>e.code==='service_ownership_lost');assert.equal(lease.lost,true);
 });
+// The updater locks the whole installation, and the helper secures every file
+// in it before it answers. With 71 releases that took longer than 5 seconds,
+// so the update stopped with service_lease_timeout.
+test('the updater gives a full installation longer than a controller start to be locked',async()=>{
+ const {update}=await import('../scripts/update.mjs');const asked=[];
+ await assert.rejects(update(path.join(testDirectory('tmp'),'never-created'),'check',{adapters:{storage(){},acquireInstallationLease:async(directory,options)=>{asked.push(options);throw Object.assign(Error('stop here'),{code:'test_stop'});}}}),e=>e.code==='test_stop');
+ assert.equal(asked.length,1);assert(asked[0]?.startupTimeout>=30000,JSON.stringify(asked[0]));
+});
