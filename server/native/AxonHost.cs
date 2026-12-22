@@ -138,7 +138,6 @@ namespace Axon
         [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
         [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int DwmGetWindowRect(IntPtr h, int attr, out RECT val, int size);
-        [DllImport("gdi32.dll")] internal static extern bool SetViewportOrgEx(IntPtr hdc, int x, int y, IntPtr prev);
         [DllImport("user32.dll", EntryPoint = "GetClientRect")] internal static extern bool ClientRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] internal static extern bool ClientToScreen(IntPtr h, ref POINT p);
         // The visible frame: the window rect minus the invisible resize border,
@@ -148,6 +147,46 @@ namespace Axon
             if (DwmGetWindowRect(h, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out frame, Marshal.SizeOf(typeof(RECT))) != 0) return window;
             RECT r = new RECT { Left = Math.Max(frame.Left, window.Left), Top = Math.Max(frame.Top, window.Top), Right = Math.Min(frame.Right, window.Right), Bottom = Math.Min(frame.Bottom, window.Bottom) };
             return r.Right > r.Left && r.Bottom > r.Top ? r : window;
+        }
+        [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")] static extern uint WindowDpi(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint x, out uint y);
+        // How large a window prints compared with how it shows. Windows stretches
+        // an app that is not DPI aware, but prints it at its unstretched size.
+        internal static double PrintScale(uint windowDpi, uint monitorDpi) {
+            return windowDpi == 0 || monitorDpi == 0 ? 1.0 : windowDpi / (double)monitorDpi;
+        }
+        static double PrintScaleOf(IntPtr h) {
+            try {
+                uint x, y;
+                return GetDpiForMonitor(MonitorFromWindow(h, 2 /* nearest */), 0, out x, out y) == 0 ? PrintScale(WindowDpi(h), x) : 1.0;
+            } catch { return 1.0; }
+        }
+        // Asks a window to draw itself into target, a picture of its visible
+        // frame. PrintWindow draws from the window rect's corner and ignores a
+        // shifted origin for another process, so the print goes to its own
+        // bitmap first and is then placed so the invisible border falls outside.
+        internal static bool PrintVisible(IntPtr h, RECT window, RECT visible, System.Drawing.Bitmap target) {
+            int w = window.Right - window.Left, ht = window.Bottom - window.Top;
+            if (w <= 0 || ht <= 0) return false;
+            double scale = PrintScaleOf(h);
+            int pw = Math.Max(1, (int)Math.Round(w * scale)), ph = Math.Max(1, (int)Math.Round(ht * scale));
+            using (System.Drawing.Bitmap raw = new System.Drawing.Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(raw)) {
+                    IntPtr hdc = g.GetHdc();
+                    try { if (!PrintWindow(h, hdc, 0x00000002 /* PW_RENDERFULLCONTENT */)) return false; }
+                    finally { g.ReleaseHdc(hdc); }
+                }
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(target)) {
+                    // Drop any screen-grab pixels first, so a window that
+                    // renders nothing reads as blank, not as its cover.
+                    g.Clear(System.Drawing.Color.Black);
+                    g.InterpolationMode = pw == w && ph == ht ? System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor : System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                    g.DrawImage(raw, new System.Drawing.Rectangle(window.Left - visible.Left, window.Top - visible.Top, w, ht), 0, 0, pw, ph, System.Drawing.GraphicsUnit.Pixel);
+                }
+            }
+            return true;
         }
         [DllImport("user32.dll", SetLastError = true)] internal static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] internal static extern bool BlockInput(bool block);
@@ -5367,18 +5406,7 @@ namespace Axon
                     // way; never substitute pixels from the covering window.
                     try
                     {
-                        using (Graphics g = Graphics.FromImage(full))
-                        {
-                            // Drop any screen-grab pixels first, so a window that
-                            // renders nothing reads as blank, not as its cover.
-                            g.Clear(Color.Black);
-                            IntPtr hdc = g.GetHdc();
-                            // PrintWindow draws from the window rect's corner; shift it so the
-                            // invisible border falls outside the cropped frame.
-                            Native.SetViewportOrgEx(hdc, windowRect.Left - region.X, windowRect.Top - region.Y, IntPtr.Zero);
-                            try { printed = Native.PrintWindow(captureHwnd, hdc, 0x00000002 /* PW_RENDERFULLCONTENT */); }
-                            finally { g.ReleaseHdc(hdc); }
-                        }
+                        printed = Native.PrintVisible(captureHwnd, windowRect, captureRect, full);
                         if (printed && IsBlank(full)) printed = false;
                     }
                     catch { printed = false; }

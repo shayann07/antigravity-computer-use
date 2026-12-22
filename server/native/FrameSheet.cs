@@ -123,16 +123,7 @@ namespace Axon
                     ok = Native.IsUnobscured(h, vr);
                 }
                 if (!ok)
-                {
-                    using (Graphics g = Graphics.FromImage(full))
-                    {
-                        g.Clear(Color.Black);
-                        IntPtr hdc = g.GetHdc();
-                        Native.SetViewportOrgEx(hdc, wr.Left - vr.Left, wr.Top - vr.Top, IntPtr.Zero);
-                        try { ok = Native.PrintWindow(h, hdc, 0x00000002); }
-                        finally { g.ReleaseHdc(hdc); }
-                    }
-                }
+                    ok = Native.PrintVisible(h, wr, vr, full);
                 if (!ok) { full.Dispose(); return null; }
                 return full;
             }
