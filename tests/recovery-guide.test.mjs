@@ -24,7 +24,7 @@ test('every next_action has a recovery entry with actor, command or reason, and 
  const actions=[...nextActions()].filter(value=>!STATE_WORDS.has(value));
  assert(actions.length>=30,`scanner found only ${actions.length} values`);
  const missing=actions.filter(value=>!RECOVERY_GUIDE[value]);assert.deepEqual(missing,[]);
- const commands=new Set(['start','serve','shutdown','describe','diagnostics','update',...TOOLS.map(tool=>tool.name.replace(/^computer_/,''))]);
+ const commands=new Set(['start','serve','restart','shutdown','describe','diagnostics','update',...TOOLS.map(tool=>tool.name.replace(/^computer_/,''))]);
  for(const [name,entry] of Object.entries(RECOVERY_GUIDE)){
   assert(['agent','human','operator'].includes(entry.actor),name);
   assert(typeof entry.safe_when==='string'&&entry.safe_when.length>10,name);

@@ -15,7 +15,7 @@ test('flag, policy, update, busy and unlock refusals name who acts and the comma
   ['needs_confirmation', 'await_user_decision', 'human', false], ['model_approval_forbidden', 'await_user_decision', 'human', false],
   ['control_stopped', 'report_and_wait_for_human', 'human', false], ['session_limit', 'renew_task_and_continue', 'agent', false], ['app_tier_click', 'choose_permitted_target', 'agent', false], ['desktop_locked', 'await_human_unlock', 'human', false],
   ['update_in_progress', 'wait_for_update', 'agent', false], ['operation_pending', 'wait_for_pending_operation', 'agent', false],
-  ['session_unavailable', 'human_restart_controller', 'human', false], ['launch_failed', 'fix_app_path', 'agent', false],
+  ['session_unavailable', 'ready_to_restart_controller', 'agent', false], ['session_unresponsive', 'ask_then_restart_controller', 'agent', false], ['desktop_context_unavailable', 'start_on_visible_desktop', 'agent', false], ['launch_failed', 'fix_app_path', 'agent', false],
   ['launch_timeout', 'discover_apps_then_observe', 'agent', false], ['index_out_of_range', 'observe_again', 'agent', false],
   ['task_owned', 'wait_for_controller_then_observe', 'agent', false], ['control_inactive', 'inspect_status_then_human_controls', 'agent', false]
  ];

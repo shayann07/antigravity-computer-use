@@ -352,6 +352,29 @@ function windowsActorGone(pid,{started=null,namedIn=null},{probe,ticksOf,io}){
   const live=ticksOf(pid);return typeof live==='bigint'&&live>known+REUSE_MARGIN_TICKS;
  }catch{return false;}
 }
+// Whether the process a saved record names may still be running. An id in use
+// is not enough: after a crash the record stays behind and the system can give
+// its id to an unrelated program, which used to block every start, install and
+// sidecar for as long as that program ran. The owner wrote the record, so a
+// holder that started after the record's last write is someone else. Without a
+// readable start or record the answer stays yes.
+export function recordedProcessAlive(pid,file,{platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,startOf=macProcessStartSeconds,io=fs}={}){
+ if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;
+ try{probe(pid,0);}catch(error){if(error.code==='ESRCH')return false;}
+ if(file===undefined)return true;
+ if(platform==='win32')return !windowsActorGone(pid,{namedIn:file},{probe,ticksOf,io});
+ try{const start=startOf(pid);return !(typeof start==='number'&&Number.isFinite(start)&&start>io.lstatSync(file).mtimeMs/1000+START_TOLERANCE_S);}catch{return true;}
+}
+// The stricter question asked before ending a process: is it provably the one
+// that wrote this record? Its start must be readable and not after the write.
+export function recordedProcessConfirmed(pid,file,{platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,startOf=macProcessStartSeconds,io=fs}={}){
+ if(!recordedProcessAlive(pid,file,{platform,probe,ticksOf,startOf,io}))return false;
+ try{
+  const written=io.lstatSync(file).mtimeMs;
+  if(platform==='win32'){const live=ticksOf(pid);return typeof live==='bigint'&&live<=BigInt(Math.ceil(written))*10000n+TICKS_AT_UNIX_EPOCH;}
+  const start=startOf(pid);return typeof start==='number'&&Number.isFinite(start)&&start<=written/1000+START_TOLERANCE_S;
+ }catch{return false;}
+}
 // Start times the old guard recorded, by pid (its watchdog and workers).
 function windowsRecordedStarts(guard,io){
  const starts=new Map(),read=(suffix,limit)=>{try{io.lstatSync(guard+suffix);}catch(error){if(error.code==='ENOENT')return '';throw error;}return readRecoveryFile(guard+suffix,limit,io);};
@@ -461,7 +484,7 @@ export function recoveryAdvice(result,operation){
  if(code==='window_fullscreen')return {...extra,next_action:'await_human_fullscreen_exit',replay_allowed:false};
  if(['identity_changed','window_not_found','ambiguous_selector'].includes(code))return {...extra,next_action:'discover_apps_then_observe',replay_allowed:false};
  if(['mac_permissions_required','accessibility_denied'].includes(code))return {...extra,next_action:'await_human_permission_grant',replay_allowed:false};
- if(code==='desktop_context_unavailable'||code==='input_monitoring_unavailable')return {...extra,next_action:'human_start_on_visible_desktop',replay_allowed:false};
+ if(code==='desktop_context_unavailable'||code==='input_monitoring_unavailable')return {...extra,next_action:'start_on_visible_desktop',replay_allowed:false};
  if(code==='stop_hotkey_unavailable')return {...extra,next_action:'human_free_stop_hotkey',replay_allowed:false};
  if(code==='input_lease_held')return {...extra,next_action:'human_close_other_copy',replay_allowed:false};
  if(code==='version_mismatch')return {...extra,next_action:'resolve_version_mismatch',replay_allowed:false};
@@ -503,7 +526,8 @@ export function recoveryAdvice(result,operation){
  if(code==='desktop_locked')return {...extra,next_action:'await_human_unlock',replay_allowed:false};
  if(code==='update_in_progress')return {...extra,next_action:'wait_for_update',replay_allowed:false};
  if(code==='operation_pending')return {...extra,next_action:'wait_for_pending_operation',replay_allowed:false};
- if(code==='session_unavailable')return {...extra,next_action:'human_restart_controller',replay_allowed:false};
+ if(code==='session_unavailable')return {...extra,next_action:'ready_to_restart_controller',replay_allowed:false};
+ if(code==='session_unresponsive')return {...extra,next_action:'ask_then_restart_controller',replay_allowed:false};
  if(code==='launch_failed')return {...extra,next_action:'fix_app_path',replay_allowed:false};
  if(['launch_timeout','no_foreground'].includes(code))return {...extra,next_action:'discover_apps_then_observe',replay_allowed:false};
  if(['index_out_of_range','bad_observed_target','invalid_observation'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};

@@ -6,6 +6,7 @@
 // ends with the command (seen as repeated session_unavailable).
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';
 import {SIDECAR_ID} from './sidecar.mjs';
+import {recordedProcessAlive} from '../server/recovery.mjs';
 
 const sameFile=(a,b)=>{const x=path.resolve(a),y=path.resolve(b);return process.platform==='win32'?x.toLowerCase()===y.toLowerCase():x===y;};
 const readJson=(file,io)=>JSON.parse(io.readFileSync(file,'utf8').replace(/^﻿/,''));
@@ -32,13 +33,13 @@ export function releaseSuperseded(installRoot,releaseRoot,{io=fs}={}){
 
 // Why the sidecar must wait before serving, or null when it may serve now.
 // probe() asks the saved controller for status (resolves a reply, or throws
-// when nothing answers); alive(pid) tests a process. An unresponsive live
+// when nothing answers); alive(pid,file) tests the process a record names. An unresponsive live
 // controller may still hold input, so it is waited out, never replaced.
-export async function sidecarWaitReason(installRoot,{probe,alive,io=fs}){
+export async function sidecarWaitReason(installRoot,{probe,alive=recordedProcessAlive,io=fs}){
  if(io.existsSync(path.join(installRoot,'update-switching.json')))return 'update_switching';
- let saved;try{saved=readJson(path.join(installRoot,'data','desktop-session.json'),io);}catch{return null;}
+ const file=path.join(installRoot,'data','desktop-session.json');let saved;try{saved=readJson(file,io);}catch{return null;}
  try{const reply=await probe(saved);if(reply?.ok)return 'controller_running';}catch{}
- if(Number.isSafeInteger(saved?.pid)&&saved.pid>0&&saved.pid!==process.pid&&alive(saved.pid))return 'controller_unresponsive';
+ if(Number.isSafeInteger(saved?.pid)&&saved.pid>0&&saved.pid!==process.pid&&alive(saved.pid,file))return 'controller_unresponsive';
  return null;
 }
 
@@ -73,10 +74,10 @@ export function markSupervisor(installRoot,{pid=process.pid,io=fs}={}){
 // sidecar waits for the switch to end. A live supervisor serves within
 // seconds; one that ran here before is restarted by the App within about two.
 // No record (Antigravity never ran it, or another host) means no wait.
-export function sidecarWaitMs(installRoot,{alive,io=fs}){
+export function sidecarWaitMs(installRoot,{alive=recordedProcessAlive,io=fs}={}){
  if(io.existsSync(path.join(installRoot,'update-switching.json')))return 0;
- let pid;try{pid=readJson(path.join(installRoot,'data',SUPERVISOR_FILE),io)?.pid;}catch{return 0;}
- return Number.isSafeInteger(pid)&&pid>0&&pid!==process.pid&&alive(pid)?10000:5000;
+ const file=path.join(installRoot,'data',SUPERVISOR_FILE);let pid;try{pid=readJson(file,io)?.pid;}catch{return 0;}
+ return Number.isSafeInteger(pid)&&pid>0&&pid!==process.pid&&alive(pid,file)?10000:5000;
 }
 
 // With the sidecar enabled, start/ready wait for the sidecar's controller

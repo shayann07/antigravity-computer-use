@@ -20,7 +20,7 @@ test('Low integrity is read from the caller token on Windows only',()=>{
 
 test('connection failures from a Low caller become caller_low_integrity with a human next step',()=>{
  for(const code of ['session_unavailable','session_unresponsive','session_disconnected']){
-  const reply=withRecovery(withCallerIntegrity({ok:false,error:{code,message:'unreachable'},next_action:'human_restart_controller'},()=>true));
+  const reply=withRecovery(withCallerIntegrity({ok:false,error:{code,message:'unreachable'},next_action:'ready_to_restart_controller'},()=>true));
   assert.equal(reply.error.code,'caller_low_integrity');
   assert.equal(reply.error.cause,code);
   assert.match(reply.error.message,/Low integrity/);

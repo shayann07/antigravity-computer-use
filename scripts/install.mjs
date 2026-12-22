@@ -12,7 +12,7 @@ import {holdIdleController} from './controller-hold.mjs';
 import {acquireServiceLease} from '../server/service-lease.mjs';
 import {RUNTIME_COPY} from './rollback.mjs';
 import {cleanAfterInstall,emptyReport} from './install-cleanup.mjs';
-import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,priorWindowsCleanupVerified} from '../server/recovery.mjs';
+import {recordedProcessAlive,preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,priorWindowsCleanupVerified} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
  for(let attempt=1;;attempt++){
@@ -92,11 +92,11 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
   const ownPid=Number.isSafeInteger(owner?.pid)&&owner.pid>0?owner.pid:null;
   if(!stagedUpdate||ownPid!==process.pid){
    // A lock whose update worker has exited (crash, reboot, killed process) is
-   // stale; the updater clears it the same way under its own lease. A reused
-   // PID only keeps the refusal. An interrupted file switch, or a lock that was
+   // stale, also when another program has its id by now; the updater clears it
+   // the same way under its own lease. An interrupted file switch, or a lock that was
    // never written out and is still fresh, stays the updater's to settle.
    let alive=true;
-   if(ownPid)try{process.kill(ownPid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
+   if(ownPid)alive=recordedProcessAlive(ownPid,updateLockFile);
    else alive=Date.now()-fs.statSync(updateLockFile).mtimeMs<60000;
    if(alive||fs.existsSync(path.join(target,'update-switching.json')))throw Error('An update owns this installation. Wait for its result before running the installer.');
    fs.unlinkSync(updateLockFile);
@@ -149,8 +149,7 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  for(const root of new Set([target,...previousRoots])){const sessionFile=path.join(root,'data','desktop-session.json');if(fs.existsSync(sessionFile)){
   const live=JSON.parse(fs.readFileSync(sessionFile,'utf8'));
   if(!Number.isSafeInteger(live.pid)||live.pid<=0)throw new Error('Existing session metadata is invalid. Inspect it before installing.');
-  let alive=true;try{process.kill(live.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-  if(alive)throw new Error(`A desktop service is still running; no installation files were changed. ${serviceStopHint(root)}`);
+  if(recordedProcessAlive(live.pid,sessionFile))throw new Error(`A desktop service is still running; no installation files were changed. ${serviceStopHint(root)}`);
  }}
  const release=path.join(target,'releases',version+'-'+stamp);
  // A project-local update must not repoint an already installed global skill.
@@ -269,9 +268,8 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  prepareStorage(target,storageHelper);
  preserveControl(); // Never lose a Stop that appeared while the update was staged.
  if(fs.existsSync(liveFile)){
-  const live=JSON.parse(fs.readFileSync(liveFile,'utf8'));let alive=true;
-  try{process.kill(live.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-  if(alive)throw new Error('A desktop task began during staging. Its installed launcher/configuration were not replaced. Finish and shutdown before updating.');
+  const live=JSON.parse(fs.readFileSync(liveFile,'utf8'));
+  if(recordedProcessAlive(live.pid,liveFile))throw new Error('A desktop task began during staging. Its installed launcher/configuration were not replaced. Finish and shutdown before updating.');
  }
  switching=true;
  flushPreparedTree(release);
@@ -324,7 +322,7 @@ export function launcherSource(release){return `import {main,encodeReply,recorde
 export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease,cleanup=cleanAfterInstall}={}){
  const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
  let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
- const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
+ const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(error=>{if(error?.code==='controller_lease_held')throw error;return null;}):null;
  try{
   const installed=install(options);
   // The install is committed; clearing out older ones is best effort only.

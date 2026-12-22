@@ -5,6 +5,7 @@
 import fs from 'node:fs';import path from 'node:path';import {spawnSync} from 'node:child_process';
 import {rollbackReferences,RUNTIME_COPY,BACKUP_NAME} from './rollback.mjs';
 import {newerVersion} from '../server/update-core.mjs';
+import {recordedProcessAlive} from '../server/recovery.mjs';
 
 // The folder names install.mjs and update.mjs create. Installs before 2.0.0
 // had no random suffix after the time stamp.
@@ -41,7 +42,7 @@ function updateRunning(file){
  let owner;try{owner=JSON.parse(fs.readFileSync(file,'utf8'));}catch(error){return error.code!=='ENOENT';}
  if(!Number.isSafeInteger(owner?.pid)||owner.pid<=0)return true;
  if(owner.pid===process.pid)return false;
- try{process.kill(owner.pid,0);return true;}catch(error){return error.code!=='ESRCH';}
+ return recordedProcessAlive(owner.pid,file);
 }
 
 // Backups that must stay complete: the one the current installation names, the
@@ -104,8 +105,7 @@ export function readInstallation(target){
  let session=null;const sessionFile=path.join(target,'data','desktop-session.json');
  if(fs.existsSync(sessionFile)){
   const pid=readRecord(sessionFile,'desktop-session.json').pid;if(!Number.isSafeInteger(pid)||pid<=0)refuse('record_invalid: desktop-session.json');
-  let alive=true;try{process.kill(pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-  if(alive)session=pid;
+  if(recordedProcessAlive(pid,sessionFile))session=pid;
  }
  return {used,launchers,keptBackups:kept,session,staged,stagedVersion,installedVersion:manifest.version,
   releases:names(releases),updates:updateEntries,

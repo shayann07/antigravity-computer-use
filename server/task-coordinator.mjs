@@ -1,9 +1,8 @@
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomBytes} from 'node:crypto';
-import {acquireServiceLease} from './service-lease.mjs';import {storageOperationAsync} from './storage.mjs';import {readTaskRecord} from './atomic-json.mjs';import {readStopLatch,readRecoveryFile} from './recovery.mjs';
+import {acquireServiceLease} from './service-lease.mjs';import {storageOperationAsync} from './storage.mjs';import {readTaskRecord} from './atomic-json.mjs';import {readStopLatch,readRecoveryFile,recordedProcessAlive} from './recovery.mjs';
 const refuse=(code,message)=>{throw Object.assign(Error(message),{code});};
-const alive=pid=>{try{process.kill(pid,0);return true;}catch(e){return e.code!=='ESRCH';}};
 export class TaskCoordinator {
- constructor(directory,{root=path.join(os.homedir(),'.gemini','computer-use-control','desktop-task-lease'),acquire=acquireServiceLease,verify=storageOperationAsync,isAlive=alive,onLost=()=>{},legacyRoots}={}){Object.assign(this,{directory:path.resolve(directory),root:path.resolve(root),acquire,verify,isAlive,onLost,legacyRoots});this.file=path.join(this.root,'task-owner.json');this.held=null;this.record=null;}
+ constructor(directory,{root=path.join(os.homedir(),'.gemini','computer-use-control','desktop-task-lease'),acquire=acquireServiceLease,verify=storageOperationAsync,isAlive=recordedProcessAlive,onLost=()=>{},legacyRoots}={}){Object.assign(this,{directory:path.resolve(directory),root:path.resolve(root),acquire,verify,isAlive,onLost,legacyRoots});this.file=path.join(this.root,'task-owner.json');this.held=null;this.record=null;}
  readOwner(){try{const r=JSON.parse(readRecoveryFile(this.file,4096));if(r?.schema!==1||!Number.isSafeInteger(r.pid)||r.pid<=0||typeof r.closed!=='boolean'||typeof r.directory!=='string'||!path.isAbsolute(r.directory)||typeof r.nonce!=='string'||!/^[a-f0-9]{32}$/.test(r.nonce))throw Error('Invalid owner record');return r;}catch(e){if(e.code==='ENOENT')return null;refuse('global_owner_unverified','Shared desktop ownership is unverified. Inspect diagnostics without taking over.');}}
  async checkLegacy(){
   let roots=this.legacyRoots;
@@ -11,7 +10,7 @@ export class TaskCoordinator {
    const pin=JSON.parse(readRecoveryFile(pointer,4096));if(typeof pin.target!=='string'||!path.isAbsolute(pin.target))refuse('global_owner_unverified','Registered installation is invalid.');roots.push(pin.target);
    const registry=path.join(pin.target,'deployments.json');if(fs.existsSync(registry)){const entries=Object.values(JSON.parse(readRecoveryFile(registry,65536)));if(entries.length>64)refuse('global_owner_unverified','Too many registered deployments to verify safely.');for(const entry of entries)if(entry.workspace){const project=path.join(entry.workspace,'.agents/skills/computer-use/deployment.json');if(fs.existsSync(project)){const p=JSON.parse(readRecoveryFile(project,4096));if(typeof p.target!=='string'||!path.isAbsolute(p.target))refuse('global_owner_unverified','Registered project installation is invalid.');roots.push(p.target);}}}
   }}
-  for(const root of new Set(roots)){const directory=path.join(root,'data');if(path.resolve(directory)===this.directory)continue;const file=path.join(directory,'desktop-session.json');if(!fs.existsSync(file))continue;await this.verify('verify-tree',directory);const session=JSON.parse(readRecoveryFile(file,4096));if(!Number.isSafeInteger(session.pid)||session.pid<=0)refuse('global_owner_unverified','Registered legacy controller identity is invalid.');if(this.isAlive(session.pid)&&session.global_task_protocol!==1)refuse('legacy_controller_running','A registered older controller at '+root+' is running. Its owner must end and shut it down before this installation can take control.');}
+  for(const root of new Set(roots)){const directory=path.join(root,'data');if(path.resolve(directory)===this.directory)continue;const file=path.join(directory,'desktop-session.json');if(!fs.existsSync(file))continue;await this.verify('verify-tree',directory);const session=JSON.parse(readRecoveryFile(file,4096));if(!Number.isSafeInteger(session.pid)||session.pid<=0)refuse('global_owner_unverified','Registered legacy controller identity is invalid.');if(this.isAlive(session.pid,file)&&session.global_task_protocol!==1)refuse('legacy_controller_running','A registered older controller at '+root+' is running. Its owner must end and shut it down before this installation can take control.');}
  }
  async ensure(){
   if(this.releasing)refuse('cleanup_in_progress','Shared task cleanup is still pending.');
@@ -25,7 +24,7 @@ export class TaskCoordinator {
     // unreadable one may still hold input, so other installations must not
     // evade it by changing data roots.
     if(stop&&(stop.unconfirmed||stop.invalid)&&path.resolve(prior.directory)!==this.directory)refuse('global_stop_latched','The owning installation at '+path.dirname(prior.directory)+' has an unconfirmed Stop. Inspect it from its local launcher; this installation cannot clear it.');
-    if(task.open||!prior.closed&&this.isAlive(prior.pid))refuse('global_owner_unverified','The previous installation has not confirmed task cleanup. Recover its task before taking control.');
+    if(task.open||!prior.closed&&this.isAlive(prior.pid,this.file))refuse('global_owner_unverified','The previous installation has not confirmed task cleanup. Recover its task before taking control.');
    }
    this.record={schema:1,pid:process.pid,directory:this.directory,nonce:randomBytes(16).toString('hex'),closed:false};
    await lease.publishTaskOwner(Buffer.from(JSON.stringify(this.record)));lease.assertHeld();
