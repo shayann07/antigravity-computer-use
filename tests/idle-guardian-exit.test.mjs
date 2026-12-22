@@ -1,15 +1,18 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+import fs from 'node:fs';import path from 'node:path';
 import {EventEmitter} from 'node:events';
+import {testDirectory} from './paths.mjs';
 import {Runtime} from '../server/runtime.mjs';
 import {readStopLatch} from '../server/recovery.mjs';
 
 // An idle controller whose native controls exited (Mac sleep, host crash)
 // went to state=stopped without a Stop marker; the next ready then reported
 // stop_persistence_failed and end/shutdown/update all refused forever.
+const made=[];
+after(()=>{for(const dir of made)fs.rmSync(dir,{recursive:true,force:true});});
 const make=()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agcu-idle-'));
+  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-idle-'));made.push(dir);
   const guardian=new EventEmitter();guardian.request=async()=>({});guardian.close=async()=>{};
   const runtime=new Runtime({driver:{abort:async()=>{}},guardian,sessions:{register(){},release(){}},latchFile:path.join(dir,'emergency.stop'),taskFile:null});
   return {runtime,guardian,latch:path.join(dir,'emergency.stop')};
