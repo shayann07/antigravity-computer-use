@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "d2f95be4f72873443f5dd232d7bc94dca6c9b110c47952cc590132a3f3fef8ca",
+      "local_sha256": "d01e13dcf4ebba7621906bed0b1c802974ed5a3dbe434583dabdbf0094e16f4c",
       "modified": true
     },
     {
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "b0ea0640fdf7478bc6ddece0c11b6e543e35396cb258114f872f71e8ca60d778"
+      "sha256": "bfc1379f0df7f1d5044174cd81e49ca8a16d897408b709a848dfc170c83c8f88"
     },
     {
       "path": "scripts/desktop.mjs",
@@ -580,7 +580,7 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "02a9738988ec9c31180b56dc897fe8963cb17ba646d91ed9e2eac3e4e5fb831b"
+      "sha256": "eda12d6cf4151f6e73beb66729e44880dc636231466673661a3592431cbc3fc1"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "c7148ab2c7fd7c39542991540dcc20a7fd3e3182db0f4bdb2a37056dcf20d797"
+      "sha256": "7ea0b0c04667d27b867c167edc2fc47d08699e9f9cca6f0c33c8e175b2a6751f"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",

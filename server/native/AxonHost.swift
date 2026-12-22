@@ -1386,6 +1386,12 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
     func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
     var down: [CGKeyCode] = [], done = 0, scheduled = 0, misses = 0, focusLost = false, finished = false
     var failure: Error?
+    // Keys held on this window are taken over still down; the burst lifts
+    // each when a segment leaves it out, and every key at its end.
+    let adopted = macHolds.adopt(pid: pid, hwnd: a["hwnd"] ?? a["title"])
+    if let held = macHolds.last, held.released == "adopted", !adopted.isEmpty {
+        down = adopted.map { CGKeyCode($0) }; res["adopted_keys"] = held.names
+    }
     recorder?.start(started)
     do {
         for segment in segments {
@@ -1527,6 +1533,8 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
         do { try macCheckTargetPoint(at, a) } catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" { res["stopped"] = "pointer_left_window" }
     }
     res["moved"] = [sentX, sentY]; res["steps"] = steps.count; res["steps_sent"] = done; res["ms"] = elapsed()
+    // Keys held with hold stay down through look; say so, as Windows does.
+    if let h = macHolds.current, h.released == nil { res["holding"] = macHolds.report(h) }
     return res
 }
 
@@ -2059,7 +2067,10 @@ func readLoop() {
             }
             // Any other action ends a hold before it runs, so it never acts
             // with the keys still down. A new hold replaces it (opHold).
-            if op != "hold" && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
+            // As on Windows, look keeps them down and a timed burst adopts them
+            // (macRunKeyBurst), so a car keeps driving while the camera turns.
+            let burst = op == "key" && (str(a["keys"]) ?? "").range(of: ":[0-9]", options: .regularExpression) != nil
+            if op != "hold" && op != "look" && !burst && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
             let started = Date()
             let result = try dispatch(op, a)
             // Read-only operations keep a live hold's keys down; everything

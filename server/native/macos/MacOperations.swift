@@ -637,6 +637,17 @@ func macHoldContractTest() throws {
         throw fail("A failed hold release did not escalate.")
     }
     guard lifted.count == 6, failures == 1 else { throw fail("Hold releases were miscounted.") }
+    // A timed burst on the same window takes the keys over without lifting or
+    // reporting them (Windows HoldPolicy.Adopt); on another window, or with no
+    // live hold, nothing is adopted and the hold ends as any next action.
+    releaseWorks = true; h = hold(); let reported = reasons.count
+    guard runner.adopt(pid: 42, hwnd: 7) == [13], lifted.count == 6, reasons.count == reported, runner.current == nil,
+          runner.last?.released == "adopted" else { throw fail("A burst on the held window did not adopt its keys.") }
+    h = hold()
+    guard runner.adopt(pid: 42, hwnd: 8).isEmpty, lifted.count == 7, reasons.last == "next_action", runner.current == nil else {
+        throw fail("A burst on another window adopted the held keys.")
+    }
+    guard runner.adopt(pid: 42, hwnd: 7).isEmpty, lifted.count == 7 else { throw fail("A burst adopted keys with no live hold.") }
 }
 
 func macContractTest() throws {

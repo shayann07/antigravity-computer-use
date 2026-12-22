@@ -776,8 +776,18 @@ final class MacHoldRunner {
         lastHold = ended; currentHold = nil
         gate.unlock()
         if !lifted { releaseFailed() }
-        if why != "replaced" { reported(report(ended)) }
+        if why != "replaced" && why != "adopted" { reported(report(ended)) }
         return ended
+    }
+    // A timed burst on the held window takes the keys over, still down and
+    // unreported (Windows HoldPolicy.Adopt). Any other burst ends the hold
+    // as a next action. Returns the keys the burst now owns.
+    func adopt(pid: pid_t, hwnd: Any?) -> [Int] {
+        gate.lock(); let h = currentHold; gate.unlock()
+        guard let held = h, held.released == nil else { return [] }
+        let same = held.pid == pid && "\(held.hwnd ?? "")" == "\(hwnd ?? "")"
+        end(same ? "adopted" : "next_action", lift: !same, only: held)
+        return same ? held.keys : []
     }
     // One tick: false once the hold has ended. The fence's identity checks run
     // when full is set (every 7th tick, about every 105 ms); so does the

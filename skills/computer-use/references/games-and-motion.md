@@ -34,12 +34,11 @@ Each image you open costs a model turn, so get the most from each one.
   while you read a sheet. It ends on its deadline, `release`, any other action, Stop,
   Esc, focus loss or `end`; the next reply carries `hold_released` with the reason
   (`stopped` also covers a paused or expired session).
-  On Windows a timed burst on the same window adopts held keys without lifting them, and
-  `--hold-after-ms 3000` lets a burst end holding its last keys (Windows only).
-  On macOS every other action, `look` and timed bursts included, ends the hold first; a failed call ends it too.
-  Cmd, Option, Control, Shift, Fn and Caps Lock cannot be held there.
+  `look` keeps held keys down, and a timed burst on the same window adopts them without
+  lifting them. `--hold-after-ms 3000` lets a burst end holding its last keys (Windows only).
+  A failed call ends it too. On macOS Cmd, Option, Control, Shift, Fn and Caps Lock cannot be held.
 - Looking around: `look --dx 300 --dy 0 --ms 250` turns a game camera by
-  relative mouse units in smooth 8 ms steps; on Windows a hold stays down through it, so you can
+  relative mouse units in smooth 8 ms steps; a hold stays down through it, so you can
   steer while driving. The reply's `moved` says how far it got if focus was lost.
   On macOS the pointer must start over the window and stops at its edge (`stopped: pointer_left_window`), and a hold ends before the turn.
 - Macros: `run --save lap-start --steps ...` keeps a plan that validated, by name;
