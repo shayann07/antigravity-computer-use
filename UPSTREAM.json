@@ -364,11 +364,19 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "228318b3ce808f70c45d692b6dce3c6e911ddeaa29637a252e5bd904f5f1b35e"
+      "sha256": "9234b22b7a1227540db2a802ba67c1252818c6f6339f80042702563cd82749b7"
+    },
+    {
+      "path": "scripts/install-cleanup.mjs",
+      "sha256": "33e17d0f37044adcb641e9ef18a6377d86cb9cd32ba5307a695000f2870a5763"
+    },
+    {
+      "path": "tests/install-cleanup.test.mjs",
+      "sha256": "391c827e32ea1d8e4b496888d5c573b10121806812e88af74ba1ebad5f7be53e"
     },
     {
       "path": "scripts/rollback.mjs",
-      "sha256": "0b37f6fb9e8a4c09d9bf7f97fa94a4b35caf5f72d15ed1f3c07c17c8d01e586e"
+      "sha256": "964399a4cf685a5c7eb57df1741a813f190aff55f8d25cd4eaaa2744d864f022"
     },
     {
       "path": "scripts/verify-install.mjs",
@@ -636,7 +644,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "17be58ea457d86efd0a735e8165baa8fe44d612b9f7c57c98dc2b088db0e1f32"
+      "sha256": "42d37ad4fb69397a21768c4701f7eef341fcc75076580afa0d29d4f25495a0c5"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -652,7 +660,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "574fd867e77f9a406b557c516820f1cdd482a2d61536df3a245819a8eb973710"
+      "sha256": "fa2b838776aa81381290f2628c0a0f8a385609aab90c9dff7924c028b9c0746c"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",

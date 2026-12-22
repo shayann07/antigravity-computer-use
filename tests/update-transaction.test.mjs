@@ -4,6 +4,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {updateNotice} from '../server/update-notice.mjs';
+import {cleanInstallation} from '../scripts/install-cleanup.mjs';
 import {install} from '../scripts/install.mjs';import {rollback} from '../scripts/rollback.mjs';import {update} from '../scripts/update.mjs';
 import {sha256,newerVersion,updateSettings} from '../server/update-core.mjs';import {HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';import {nativePlatform} from '../server/platform.mjs';import {testDirectory} from './paths.mjs';
 function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDownload=false}={}){
@@ -637,5 +638,45 @@ test('repeated checks reuse the verified stage and a newer note retires the old 
   fs.writeFileSync(path.join(third.staged,'server/runtime.mjs'),'tampered');
   await update(f.target,'check',f);const fourth=JSON.parse(fs.readFileSync(path.join(f.target,'update-state.json')));
   assert.notEqual(fourth.staged,third.staged,'a stage that no longer verifies is replaced by a fresh download');
+ }finally{f.cleanup();}
+});
+test('an update removes old versions only after its health check, keeping what rollback needs',async()=>{
+ const f=fixture();try{
+  const old=[1,2,3].map(()=>f.adapters.install({bundle:f.old.bundle,target:f.target,sidecar:true}));
+  const folders=name=>fs.readdirSync(path.join(f.target,name)).sort(),releases=folders('releases');assert.equal(releases.length,4);
+  await update(f.target,'check',f);const staged=folders('updates');assert.equal(staged.length,1);
+  // While the new version has not proved itself nothing may go, even when
+  // cleanup is asked for directly.
+  const cli=f.adapters.cli;let during;
+  f.adapters.cli=(record,args)=>{if(args[0]==='start'&&!during){during=cleanInstallation(f.target,{processes:()=>[{pid:process.pid,text:''}]});assert.equal(folders('releases').length,5);assert.deepEqual(folders('updates'),staged);}return cli(record,args);};
+  f.adapters.cleanup=target=>{assert(!fs.existsSync(path.join(target,'update-switching.json')));return cleanInstallation(target,{processes:()=>[{pid:process.pid,text:''}]});};
+  assert((await update(f.target,'apply',f)).applied);assert.equal(during.skipped_reason,'update_in_progress');
+  const current=JSON.parse(fs.readFileSync(path.join(f.target,'installation.json'))).release;
+  assert.deepEqual(folders('releases'),[old[1],old[2],{release:current}].map(item=>path.basename(item.release)).sort());assert.deepEqual(folders('updates'),[]);
+  const status=await update(f.target,'status',f);assert.equal(status.last_cleanup.removed_releases,2);assert.equal(status.last_cleanup.removed_updates,1);assert(status.rollback_available);
+  assert((await update(f.target,'rollback',f)).rolled_back);assert.equal(JSON.parse(fs.readFileSync(path.join(f.target,'installation.json'))).release,old[2].release);
+ }finally{f.cleanup();}
+});
+test('a failed health check rolls back with every older version still present',async()=>{
+ const f=fixture();try{
+  for(let i=0;i<3;i++)f.adapters.install({bundle:f.old.bundle,target:f.target,sidecar:true});
+  const releases=()=>fs.readdirSync(path.join(f.target,'releases')),before=releases();let cleaned=0;f.adapters.cleanup=()=>{cleaned++;return {};};
+  await update(f.target,'check',f);f.setFailHealth();await assert.rejects(update(f.target,'apply',f),/native health fixture failure/);
+  assert.equal(cleaned,0);for(const name of before)assert(releases().includes(name));
+ }finally{f.cleanup();}
+});
+test('cleanup that throws leaves an applied update successful',async()=>{
+ const f=fixture();try{
+  f.adapters.cleanup=()=>{throw Error('cleanup fixture');};await update(f.target,'check',f);assert((await update(f.target,'apply',f)).applied);
+  const status=await update(f.target,'status',f);assert.equal(status.last_cleanup.skipped_reason,'cleanup_failed');assert.equal(status.applied_version,'1.1.0');assert(status.rollback_available);
+ }finally{f.cleanup();}
+});
+test('update rollback refuses a missing release before stopping the controller',async()=>{
+ const f=fixture();try{
+  const previous=JSON.parse(fs.readFileSync(path.join(f.target,'installation.json'))).release;
+  await update(f.target,'check',f);await update(f.target,'apply',f);fs.rmSync(previous,{recursive:true});f.calls.length=0;
+  const before=fs.readFileSync(path.join(f.target,'installation.json'),'utf8');
+  await assert.rejects(update(f.target,'rollback',f),error=>error.message==='rollback_release_missing');
+  assert(!f.calls.includes('shutdown'));assert(!fs.existsSync(path.join(f.target,'update-switching.json')));assert.equal(fs.readFileSync(path.join(f.target,'installation.json'),'utf8'),before);
  }finally{f.cleanup();}
 });
