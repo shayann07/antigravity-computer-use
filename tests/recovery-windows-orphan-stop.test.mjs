@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import {testDirectory} from './paths.mjs';
-import {settleOrphanWindowsStop,priorUndispatchedActorsGone,persistRecoveryStop,readStopLatch} from '../server/recovery.mjs';
+import {settleOrphanWindowsStop,priorUndispatchedActorsGone,persistRecoveryStop,readStopLatch,priorWindowsCleanupVerified,priorWindowsCrashActorsGone,priorUndispatchedCleanupVerified} from '../server/recovery.mjs';
 import {checkKeyBurst} from '../server/runtime.mjs';
 
 // Pids far above any Windows assigns in practice, so the real probe sees them
@@ -24,7 +24,7 @@ function fixture(){
  return {dir,state,file};
 }
 // boot:0 means the boot time is unknown, so only the process probe counts.
-const options=(extra={})=>({currentGuard:current,platform:'win32',probe:gone,boot:0,...extra});
+const options=(extra={})=>({currentGuard:current,platform:'win32',probe:gone,boot:0,ticksOf:()=>null,...extra});
 
 test('windows orphan Stop: refuses on another platform, its own guard, or live actors',()=>{
  const {dir,file}=fixture();
@@ -70,14 +70,67 @@ test('windows orphan Stop: ids reused after a restart do not block settlement',(
   // the parent gone.
   const children=liveOnly([2147483628,2147483624]),lateBoot=ticksToMs('639314909183676709')+30000;
   assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483628]),boot:ticksToMs('639314893564519174')+30000})),/actors/,'watchdog inside the margin');
-  assert.doesNotThrow(()=>priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children,boot})||assert.fail('boot proof applies'));
-  assert.equal(priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children}),false,'boot proof is opt-in');
+  assert.doesNotThrow(()=>priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children,boot,ticksOf:()=>null})||assert.fail('boot proof applies'));
+  assert.equal(priorUndispatchedActorsGone(path.dirname(file),{guard},{probe:children,ticksOf:()=>null}),false,'boot proof is opt-in');
   assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483624]),boot:lateBoot})),/actors/,'worker inside the margin');
   fs.utimesSync(state,new Date(boot-120000),new Date(boot-120000));
   assert(readStopLatch(file).unconfirmed);
   const result=settleOrphanWindowsStop(file,options({probe:all,boot}));
   assert.equal(result.prior_cleanup_verified,true);assert.equal(readStopLatch(file).value,'stopped');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+// Windows also reuses an id within one boot: a worker's number went to an
+// unrelated program three hours later and the Stop could never settle.
+const alive=ticks=>({probe:()=>true,ticksOf:()=>ticks});
+const msToTicks=ms=>BigInt(Math.round(ms))*10000n+621355968000000000n;
+test('windows orphan Stop: an id reused within this boot does not block settlement',()=>{
+ const {dir,file}=fixture();
+ try{
+  const reused=options({probe:liveOnly([2147483624]),ticksOf:pid=>pid===2147483624?639335391293943582n:null});
+  assert.equal(settleOrphanWindowsStop(file,reused).prior_cleanup_verified,true);
+  assert.equal(readStopLatch(file).value,'stopped');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('windows orphan Stop: the recorded worker, an unreadable start or a near start still refuses',()=>{
+ const {dir,file}=fixture(),worker=639314909183676709n;
+ try{
+  for(const ticks of [worker,worker-1n,worker+10000000n,null,undefined,'639335391293943582'])
+   assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483624]),ticksOf:()=>ticks})),/actors/,String(ticks));
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:liveOnly([2147483624]),ticksOf:()=>{throw Error('denied');}})),/actors/);
+  assert(readStopLatch(file).unconfirmed);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('windows orphan Stop: a controller id is reused only by a process newer than its guard file',()=>{
+ const {dir,state,file}=fixture(),written=fs.statSync(state).mtimeMs,only=liveOnly([2147483632]);
+ try{
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:only,ticksOf:()=>msToTicks(written-5000)})),/actors/,'older than its last write');
+  assert.throws(()=>settleOrphanWindowsStop(file,options({probe:only,ticksOf:()=>msToTicks(written+1000)})),/actors/,'inside the margin');
+  assert.equal(settleOrphanWindowsStop(file,options({probe:only,ticksOf:()=>msToTicks(written+60000)})).prior_cleanup_verified,true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('every Windows recovery proof tells a reused id from the recorded process',()=>{
+ const {dir,state}=fixture(),children=[2147483628,2147483624,2147483620];
+ const record={guard,children,dispatched:true,watchdogs_complete:true,open:true},unsent={guard,children:[],dispatched:false,open:true};
+ const later=msToTicks(Date.now()+3600000);
+ try{
+  // A child without a recorded start is dated by the task record naming it.
+  const check=(proof,rec)=>{
+   assert.equal(proof(dir,rec,{platform:'win32',...alive(null)}),false,proof.name+' unreadable start');
+   assert.equal(proof(dir,rec,{platform:'win32',...alive(639314893564519174n)}),false,proof.name+' recorded process');
+   assert.equal(proof(dir,rec,{platform:'win32',...alive(later)}),true,proof.name+' reused ids');
+  };
+  assert.equal(priorWindowsCleanupVerified(dir,record,{platform:'win32',...alive(later)}),false,'no task record, no date for a child');
+  fs.writeFileSync(path.join(dir,'task-state.json'),'{}');
+  check(priorWindowsCleanupVerified,record);check(priorWindowsCrashActorsGone,record);check(priorUndispatchedCleanupVerified,unsent);
+  fs.writeFileSync(state+'.inputs','k:87');assert.equal(priorWindowsCleanupVerified(dir,record,{platform:'win32',...alive(later)}),false,'a held key still refuses');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('the storage helper reads a real start time and refuses anything else',{skip:process.platform!=='win32'},async()=>{
+ const {windowsProcessStartTicks}=await import('../server/recovery.mjs');
+ const own=windowsProcessStartTicks(process.pid),expected=msToTicks(performance.timeOrigin);
+ assert.equal(typeof own,'bigint');assert(own<=expected+10000000n&&own>expected-300000000n,own+' vs '+expected);
+ for(const pid of [0,-4,1.5,'4',2147483632])assert.equal(windowsProcessStartTicks(pid),null,String(pid));
 });
 
 test('key bursts are checked before dispatch so the observation survives a refusal',()=>{

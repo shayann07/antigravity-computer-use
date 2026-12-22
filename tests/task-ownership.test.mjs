@@ -123,10 +123,10 @@ test('settleReady keeps an owner whose task is open',()=>{
  owner.settleReady({state:'idle',task_open:false,approved_apps:['x']});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'self');
  owner.settleReady({state:'idle',task_open:false});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'none');
 });
-// #222 on macOS: after the host app restarts, the service can lose its lease
+// #222: after the host app restarts, the service can lose its lease
 // while the agent holding the task token is gone too. The reply tells every
 // caller to run end, then shutdown, so a caller without the token must be able to.
-test('macOS: once ownership is lost, end and shutdown are accepted without the old token',{skip:process.platform!=='darwin'},async()=>{
+test('once ownership is lost, end and shutdown are accepted without the old token',async()=>{
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'lost-owner-'));let open=false,state='idle',ends=0;
  const runtime={status:()=>({state,task_open:open,build_id:BUILD_ID,build_version:VERSION,permission_mode:'standalone'}),async ready(){open=true;state='active';return {ready:true};},async finish(){ends++;open=false;return {ended:true,state};},async stop(){state='stopped';return {stopped:true};},async close(){}};
  const service=await serveDesktop({directory:dir,runtime,requireTaskOwnership:true});
@@ -134,6 +134,7 @@ test('macOS: once ownership is lost, end and shutdown are accepted without the o
  try{
   const saved=JSON.parse(fs.readFileSync(service.file)),a={...saved},b={...saved};
   assert.equal((await request(a,'ready')).ready,true);
+  const held=await request(b,'end');assert.equal(held.error?.code,'task_owned','while ownership holds, only the token ends the task');assert.equal(ends,0);
   process.kill(service.ownership.pid,'SIGKILL');
   for(let i=0;i<100&&!service.ownership.lost;i++)await new Promise(r=>setTimeout(r,20));
   const refused=await request(b,'ready');assert.equal(refused.error?.code,'service_ownership_lost');

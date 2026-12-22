@@ -17,8 +17,10 @@ export async function update(target,command,{fetcher=fetch,adapters={}}={}){
  const storage=adapters.storage||storageOperation;storage('verify',target);
  if(command==='status')return updateLocked(target,command,{fetcher,adapters});
  let ownership;
- if(!adapters.storage){
-  ownership=await acquireServiceLease(target);
+ const acquireInstallation=adapters.acquireInstallationLease||(!adapters.storage?acquireServiceLease:null);
+ if(acquireInstallation){
+  // The helper secures every file of every kept release before it answers.
+  ownership=await acquireInstallation(target,{startupTimeout:30000});
   // The kernel lease is authoritative; a dead worker's marker is stale even
   // when its PID has since been reused by an unrelated process.
   try{const file=path.join(target,'update.lock');if(fs.existsSync(file))fs.unlinkSync(file);}catch(error){await ownership.release();throw error;}

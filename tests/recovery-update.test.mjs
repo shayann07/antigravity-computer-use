@@ -22,7 +22,7 @@ test('prior Windows cleanup requires dead recorded processes and an empty exact 
  const record={guard,children:[102,103,104,105],dispatched:true,watchdogs_complete:true},dead=()=>{throw Object.assign(Error('gone'),{code:'ESRCH'});};
  try{
   fs.writeFileSync(file,'stopped||0|');fs.writeFileSync(file+'.watchdog','104|123456');fs.writeFileSync(file+'.inputs','');
-  const verify=(r=record,probe=dead,platform='win32')=>priorWindowsCleanupVerified(dir,r,{platform,probe});
+  const verify=(r=record,probe=dead,platform='win32')=>priorWindowsCleanupVerified(dir,r,{platform,probe,ticksOf:()=>null});
   assert.equal(verify(),true);assert.equal(verify(record,()=>{},'win32'),false);assert.equal(verify(record,dead,'darwin'),false);
   for(const pid of [101,102,103,104,105])assert.equal(verify(record,n=>{if(n===pid)return;return dead();}),false);
   assert.equal(verify({...record,guard:'../escape'}),false);assert.equal(verify({...record,dispatched:false}),false);assert.equal(verify({...record,watchdogs_complete:false}),false);assert.equal(verify({...record,children:[102,103,105]}),false);assert.equal(verify({...record,children:[]}),false);
@@ -356,7 +356,7 @@ test('a crashed Windows guardian settles only after its ledger is replayed empty
  const record={guard,children:[102,103,104],dispatched:true,watchdogs_complete:true},dead=()=>{throw Object.assign(Error('gone'),{code:'ESRCH'});};
  try{
   fs.writeFileSync(file,'active|x|0|y');fs.writeFileSync(file+'.watchdog','104|123456');fs.writeFileSync(file+'.inputs','k:87:17:0');
-  const gone=(r=record,probe=dead,platform='win32')=>priorWindowsCrashActorsGone(dir,r,{platform,probe});
+  const gone=(r=record,probe=dead,platform='win32')=>priorWindowsCrashActorsGone(dir,r,{platform,probe,ticksOf:()=>null});
   // The ordinary proof refuses an active guardian; the crash proof is read-only and accepts it.
   assert.equal(priorWindowsCleanupVerified(dir,record,{platform:'win32',probe:dead}),false);
   assert.equal(gone(),true);

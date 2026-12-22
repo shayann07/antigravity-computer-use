@@ -31,7 +31,6 @@ namespace Axon
         [DllImport("user32.dll")] internal static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
         [DllImport("shcore.dll")] internal static extern int SetProcessDpiAwareness(int value);
 
-        [DllImport("user32.dll", EntryPoint="SetCursorPos")] static extern bool RawSetCursorPos(int x, int y);
         internal static bool SetCursorPos(int x,int y) {
             ControlFence.Check();
             Point absolute=CursorPath.Normalize(new Point(x,y),SystemInformation.VirtualScreen);
@@ -124,7 +123,6 @@ namespace Axon
         }
         [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr h);
-        [DllImport("user32.dll")] internal static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
         // Which window, if any, currently has the clipboard open. An app reading
         // the clipboard during a paste holds it for those few milliseconds, which
         // is the only observable sign that the paste has actually been read.
@@ -189,27 +187,9 @@ namespace Axon
             return true;
         }
         [DllImport("user32.dll", SetLastError = true)] internal static extern uint SendInput(uint n, INPUT[] inputs, int size);
-        [DllImport("user32.dll")] internal static extern bool BlockInput(bool block);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] internal static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
         [DllImport("user32.dll")] internal static extern bool ScreenToClient(IntPtr h, ref POINT p);
-        // The console a process is attached to, and through it the terminal
-        // window that shows this Claude Code session (see ConsoleWindowOf).
-        [DllImport("kernel32.dll")] internal static extern bool AttachConsole(uint pid);
-        [DllImport("kernel32.dll")] internal static extern bool FreeConsole();
-        [DllImport("kernel32.dll")] internal static extern IntPtr GetConsoleWindow();
-        [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W e);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W e);
-        [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr h);
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        internal struct PROCESSENTRY32W
-        {
-            public uint dwSize; public uint cntUsage; public uint th32ProcessID; public IntPtr th32DefaultHeapID;
-            public uint th32ModuleID; public uint cntThreads; public uint th32ParentProcessID; public int pcPriClassBase;
-            public uint dwFlags;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
-        }
         // Which executable the shell would run for a file type's "open" verb -
         // the same association lookup ShellExecute makes, asked without running it.
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] internal static extern int AssocQueryStringW(uint flags, int str, string assoc, string extra, System.Text.StringBuilder outBuf, ref uint outLen);
@@ -220,75 +200,6 @@ namespace Axon
             public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture;
             public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret;
             public RECT rcCaret;
-        }
-
-        // Exclusive mode: hold off the user's physical mouse and keyboard for the
-        // length of a single action, so their hand cannot land in the middle of
-        // one. BlockInput stops physical input only - synthetic input still goes
-        // through, which is what makes this usable at all.
-        //
-        // Four independent ways out, because a tool that can lock you out of your
-        // own machine must never be able to do so permanently:
-        //   1. Esc. The keyboard hook lives in this same process, and the blocking
-        //      thread still receives input, so Esc reaches us and releases.
-        //   2. A watchdog releases unconditionally after ReleaseAfterMs.
-        //   3. Scope is one action - milliseconds - never a whole run.
-        //   4. Windows releases it by itself the moment this process exits, and
-        //      Ctrl+Alt+Del can never be blocked by anything.
-        const int ReleaseAfterMs = 4000;
-        static readonly object _blockLock = new object();
-        static bool _blocked;
-        static DateTime _blockedAt;
-        // Only the thread that blocked input can unblock it, so one thread
-        // does both: it blocks, waits to be told to let go (an action ending,
-        // Escape, or the deadline), and unblocks.
-        static readonly System.Threading.ManualResetEvent _release = new System.Threading.ManualResetEvent(false);
-
-        internal static bool BeginExclusive()
-        {
-            lock (_blockLock)
-            {
-                if (_blocked) return true;
-                bool ok = false;
-                _release.Reset();
-                using (System.Threading.ManualResetEvent started = new System.Threading.ManualResetEvent(false))
-                {
-                    System.Threading.Thread holder = new System.Threading.Thread(delegate()
-                    {
-                        try
-                        {
-                            ok = BlockInput(true);
-                            try { started.Set(); } catch { }
-                            if (!ok) return;
-                            // Nothing about a stuck action may leave the machine
-                            // unusable: the hold ends by itself after ReleaseAfterMs.
-                            _release.WaitOne(ReleaseAfterMs);
-                            BlockInput(false);
-                        }
-                        catch { try { BlockInput(false); } catch { } }
-                        finally { lock (_blockLock) { _blocked = false; } }
-                    });
-                    holder.IsBackground = true;
-                    holder.Name = "computer-use-input-hold";
-                    holder.Start();
-                    started.WaitOne(2000);
-                }
-                if (ok) { _blocked = true; _blockedAt = DateTime.UtcNow; }
-                return ok;
-            }
-        }
-
-        internal static void EndExclusive()
-        {
-            lock (_blockLock) { if (!_blocked) return; }
-            try { _release.Set(); } catch { }
-        }
-
-        internal static bool InputBlocked { get { lock (_blockLock) { return _blocked; } } }
-
-        static void StartWatchdog()
-        {
-            // Kept for callers; the hold thread now releases itself.
         }
 
         [StructLayout(LayoutKind.Sequential)] internal struct RECT { public int Left, Top, Right, Bottom; }
@@ -566,10 +477,6 @@ namespace Axon
             // on a call, then leave.
             bool warmup = false;
             foreach (string s in argv) if (s == "--warmup") warmup = true;
-            // A one-shot helper run, never the long-lived host: which terminal
-            // window shows the Claude Code session that started this server.
-            for (int ai = 0; ai + 1 < argv.Length; ai++)
-                if (argv[ai] == "--console-window") return ConsoleWindowOf(argv[ai + 1]);
             if (warmup)
             {
                 try
@@ -590,27 +497,9 @@ namespace Axon
             // means that while Computer Use is actually doing something -
             // otherwise every Escape the user presses in their own apps would
             // arm a stop that fails Claude's next action minutes later, and
-            // withdraws every grant with it. Releasing any input hold is
-            // unconditional, because that is never the wrong thing to do.
-            // Both Ctrl keys pressed together: an appshot. The host only says
-            // which window is in front; the server reads it the way it reads
-            // anything and files it for the next prompt (see index.mjs).
-            Presence.OnAppshot = delegate
-            {
-                try
-                {
-                    IntPtr fg = Native.GetForegroundWindow();
-                    if (fg == IntPtr.Zero || Overlay.IsAnyOverlayWindow(fg)) return;
-                    Dictionary<string, object> ev = new Dictionary<string, object>();
-                    ev["event"] = "appshot";
-                    ev["hwnd"] = Hwnd(fg);
-                    WriteLine(ev);
-                }
-                catch { }
-            };
+            // withdraws every grant with it.
             Presence.OnPanic = delegate
             {
-                Native.EndExclusive();
                 if (_busy || _taskActive || Overlay.ActiveWithin(3000)) Overlay.RequestStop();
             };
             Overlay.Configure(
@@ -675,7 +564,6 @@ namespace Axon
                         UnplugPad();
                         Dictionary<string, object> bye = new Dictionary<string, object>();
                         bye["bye"] = true;
-                        Native.EndExclusive();
                         Respond(reqId, bye, 0);
                         return 0;
                     }
@@ -2912,7 +2800,7 @@ namespace Axon
         {
             if (string.IsNullOrEmpty(m)) return null;
             string t = m.Trim().ToLowerInvariant();
-            if (t == "share" || t == "yield" || t == "take" || t == "exclusive") return t;
+            if (t == "share" || t == "yield" || t == "take") return t;
             return null;
         }
 
@@ -2940,10 +2828,8 @@ namespace Axon
         {
             GuardStopped();
             Overlay.MarkActive();
-            // take and exclusive both mean "go now". exclusive additionally
-            // holds the user off, so waiting for a gap would defeat its purpose.
-            string m0 = ModeOf(a);
-            if (m0 == "take" || m0 == "exclusive") return;
+            // take means "go now".
+            if (ModeOf(a) == "take") return;
             if (!Presence.HooksOk || target == IntPtr.Zero) return;
             if (!Presence.Busy(_idleMs)) return;
             // Only their own window counts. Being busy elsewhere is exactly the
@@ -2963,7 +2849,7 @@ namespace Axon
             GuardStopped();
             Overlay.MarkActive();
             string mode = ModeOf(a);
-            if (mode == "take" || mode == "exclusive") return -1;
+            if (mode == "take") return -1;
             if (!Presence.Available) return -1;
             if (!Presence.Active(_idleMs)) return -1;
 
@@ -3052,7 +2938,6 @@ namespace Axon
 
             Native.POINT saved;
             bool haveSaved = Native.GetCursorPos(out saved);
-            bool held = Exclusive(a) && Native.BeginExclusive();
             // Bound the time the button is held: about 8 px per hop, at most
             // MaxStrokeHops hops in total (roughly 6 s), whatever the point count.
             const int MaxStrokeHops = 1500;
@@ -3102,15 +2987,13 @@ namespace Axon
                 // A Stop or Esc mid-stroke throws from the cursor fence; never
                 // leave the button held. Releasing skips the fence by design.
                 if (pressed && !released) { try { Native.MouseButton(button, false); } catch { } }
-                if (held) Native.EndExclusive();
                 if (steppedAside) Overlay.EndClickThrough();
             }
-            if (haveSaved && !held && ModeOf(a) != "take")
+            if (haveSaved && ModeOf(a) != "take")
             {
                 Native.SetCursorPos(saved.X, saved.Y);
                 res["cursor_restored"] = true;
             }
-            if (held) res["input_held"] = true;
             if (chained) res["chained"] = true;
             res["from"] = from;
             res["to"] = to;
@@ -3162,7 +3045,7 @@ namespace Axon
             r["user_busy"] = Presence.Busy(_idleMs);
             r["idle_threshold_ms"] = _idleMs;
             r["stop_requested"] = Overlay.StopRequested;
-            r["input_blocked"] = Native.InputBlocked;
+            r["input_blocked"] = false;
             r["mode"] = _mode;
             // Whether this Windows can answer "is that window on the desktop the
             // user is looking at". Reported rather than assumed, because the
@@ -3287,8 +3170,6 @@ namespace Axon
             return fallback;
         }
 
-        static bool Exclusive(Dictionary<string, object> a) { return ModeOf(a) == "exclusive"; }
-
         static void PhysicalClick(Dictionary<string, object> a, int[] point, string button, int clicks, IntPtr expectWindow, Dictionary<string, object> res)
         {
             // This is one of only two things Computer Use does that the user can feel.
@@ -3313,13 +3194,13 @@ namespace Axon
                         "Move that controller away or end its session, then observe again. Do not click through another controller.");
                 if (owner != IntPtr.Zero && owner != expectWindow)
                 {
-                    // Only take/exclusive may raise a covered window - those are
+                    // Only take may raise a covered window - those are
                     // the modes where the user has said to drive. In share and
                     // yield, raising it would yank the user away from whatever
                     // they are doing in front, so instead refuse and let Claude
                     // use the pattern path, which needs no foreground at all.
                     string m = ModeOf(a);
-                    bool mayRaise = (m == "take" || m == "exclusive");
+                    bool mayRaise = m == "take";
                     if (mayRaise)
                     {
                         Native.ForceForeground(expectWindow);
@@ -3332,7 +3213,6 @@ namespace Axon
                             "Target it by index or selector instead - the pattern path clicks it where it sits, without raising it over what the user is doing.");
                 }
             }
-            bool held = Exclusive(a) && Native.BeginExclusive();
             // The banner accepts clicks, so it would swallow one aimed at a
             // control underneath it - or worse, press its own Stop button.
             bool steppedAside = Overlay.BeginClickThrough(point[0], point[1]);
@@ -3354,17 +3234,14 @@ namespace Axon
             }
             finally
             {
-                if (held) Native.EndExclusive();
                 if (steppedAside) Overlay.EndClickThrough();
             }
-            if (held) res["input_held"] = true;
             if (steppedAside) res["banner_stepped_aside"] = true;
             // Always put the pointer back. The click is the action; leaving the
             // cursor parked on the control just makes the user's own pointer
             // appear to jump away. Even in take mode, snapping it back the moment
             // the click lands is what the user expects - a brief flick, not a
-            // relocation. Only skip when input is being held (exclusive), where
-            // the user's pointer is frozen anyway and cannot be confused.
+            // relocation.
             //
             // The short settle is load-bearing: the mouse-up above is a queued
             // SendInput event, while SetCursorPos moves the cursor immediately.
@@ -3374,7 +3251,7 @@ namespace Axon
             // lets the button-up dispatch first; it is imperceptible.
             // park_cursor asks for the same return in real-cursor mode, so hover UI
             // opened by the pointer closes before the next screenshot (#49).
-            if (haveSaved && !held && (Environment.GetEnvironmentVariable("AGCU_REAL_CURSOR") != "1" || Bool(Get(a, "park_cursor"), false)))
+            if (haveSaved && (Environment.GetEnvironmentVariable("AGCU_REAL_CURSOR") != "1" || Bool(Get(a, "park_cursor"), false)))
             {
                 System.Threading.Thread.Sleep(12);
                 Native.SetCursorPos(saved.X, saved.Y);
@@ -4016,7 +3893,7 @@ namespace Axon
                     bool force = Bool(Get(a, "background"), false);
                     string m = ModeOf(a);
                     bool inFront = top != IntPtr.Zero && ControlFence.SameKeyboardWindow(top,Native.GetForegroundWindow());
-                    if (top != IntPtr.Zero && (force || (!inFront && m != "take" && m != "exclusive")))
+                    if (top != IntPtr.Zero && (force || (!inFront && m != "take")))
                     {
                         string how = TryPostText(t.El, top, text, force);
                         if (how != null)
@@ -4060,11 +3937,8 @@ namespace Axon
                 editor = FocusedTextTarget(HwndArg(a));
             }
             string before = ReadElementText(editor);
-            bool held = Exclusive(a) && Native.BeginExclusive();
-            try { Native.TypeUnicode(text); }
-            finally { if (held) Native.EndExclusive(); }
+            Native.TypeUnicode(text);
             if (!VerifyTextEdit(editor, before, text)) res["text_verified"] = false;
-            if (held) res["input_held"] = true;
             res["typed"] = text.Length;
             return res;
         }
@@ -5022,7 +4896,7 @@ namespace Axon
                     if (under != IntPtr.Zero && under != topRoot && !Overlay.IsAnyOverlayWindow(under))
                     {
                         string m = ModeOf(a);
-                        if (m != "take" && m != "exclusive")
+                        if (m != "take")
                             throw new AxonError("obscured", "That spot is covered by another window, so a wheel event there would scroll the wrong window.",
                                 "Use the element's Scroll pattern if it has one, computer_focus the window first, or pass mode:\"take\".");
                         NoteWait(res, GuardDisturb(a));
@@ -5043,15 +4917,9 @@ namespace Axon
             Native.POINT scrollSaved;
             bool scrollHaveSaved = Native.GetCursorPos(out scrollSaved);
 
-            bool held = Exclusive(a) && Native.BeginExclusive();
-            try
-            {
-                res["motion"]=Native.MoveCursorTo(wheelPoint[0], wheelPoint[1]);
-                System.Threading.Thread.Sleep(16);
-                Native.MouseWheel(amount * 120, horizontal);
-            }
-            finally { if (held) Native.EndExclusive(); }
-            if (held) res["input_held"] = true;
+            res["motion"]=Native.MoveCursorTo(wheelPoint[0], wheelPoint[1]);
+            System.Threading.Thread.Sleep(16);
+            Native.MouseWheel(amount * 120, horizontal);
             res["method"] = "wheel";
             res["delta"] = amount * 120;
             // Put the pointer back where the user left it, the same courtesy the
@@ -6221,20 +6089,12 @@ namespace Axon
                 ClipboardSTA(setClipboard);
                 mine = Native.GetClipboardSequenceNumber();
 
-                bool held = Exclusive(a) && Native.BeginExclusive();
-                try
-                {
-                    System.Threading.Thread.Sleep(30);
-                    Native.KeyDown(VkOf("ctrl"));
-                    System.Threading.Thread.Sleep(8);
-                    Native.KeyTap(VkOf("v"));
-                    System.Threading.Thread.Sleep(8);
-                    Native.KeyUp(VkOf("ctrl"));
-                }
-                // Released before the wait below, so the user's own keyboard is
-                // held for the length of one keystroke and not for however long
-                // the target app takes to react to it.
-                finally { if (held) Native.EndExclusive(); }
+                System.Threading.Thread.Sleep(30);
+                Native.KeyDown(VkOf("ctrl"));
+                System.Threading.Thread.Sleep(8);
+                Native.KeyTap(VkOf("v"));
+                System.Threading.Thread.Sleep(8);
+                Native.KeyUp(VkOf("ctrl"));
 
                 // Restoring before the target has read the clipboard makes it
                 // paste the user's old contents instead - a wrong-content bug that
@@ -6349,8 +6209,8 @@ namespace Axon
         // choice stands), when something unrelated is in front now, while a
         // menu or dropdown the target opened is still showing (it would close
         // the moment its app lost the foreground; the record is kept and the
-        // next give_back tries again), or when the action ran in take or
-        // exclusive mode, where the user has said to drive. computer_focus is
+        // next give_back tries again), or when the action ran in take
+        // mode, where the user has said to drive. computer_focus is
         // not tracked at all: raising a window is what it was asked to do.
         static IntPtr _fgHome = IntPtr.Zero;
         static readonly HashSet<uint> _fgOurPids = new HashSet<uint>();
@@ -6368,7 +6228,7 @@ namespace Axon
                     return false;
             }
             string m = ModeOf(a);
-            return m != "take" && m != "exclusive";
+            return m != "take";
         }
 
         static uint PidOf(IntPtr h)
@@ -6491,93 +6351,6 @@ namespace Axon
             if (!ok) res["reason"] = "refused";
             ClearBorrow();
             return res;
-        }
-
-        // ---- which terminal shows this session ------------------------------
-        //
-        // Run as `AxonHost.exe --console-window <pid>`: a separate short-lived
-        // process, never the host itself, because it has to give up its own
-        // console to borrow another's. Starting at <pid> (the server's parent,
-        // Claude Code) and walking up its parents, it attaches to each one's
-        // console and asks for the console window. Windows Terminal owns the
-        // hidden pseudo-console window of each of its panes, so the root owner of
-        // that window is the terminal window the session is drawn in; a classic
-        // console window is itself visible. A process started without a console
-        // window answers nothing and the walk moves on to its parent. Prints
-        // {"hwnd":N,"via_pid":P}, hwnd 0 when nothing was found.
-        static int ConsoleWindowOf(string arg)
-        {
-            // Bound to the pipe before any console is touched.
-            System.IO.TextWriter outw = Console.Out;
-            outw.Flush();
-            int pid;
-            if (!int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out pid)) pid = 0;
-            long hwnd = 0;
-            int via = 0;
-            Dictionary<int, int> parents = ParentMap();
-            HashSet<int> seen = new HashSet<int>();
-            int cur = pid;
-            for (int depth = 0; depth < 8 && cur > 4 && seen.Add(cur); depth++)
-            {
-                try
-                {
-                    Native.FreeConsole();
-                    if (Native.AttachConsole((uint)cur))
-                    {
-                        IntPtr cw = Native.GetConsoleWindow();
-                        Native.FreeConsole();
-                        if (cw != IntPtr.Zero)
-                        {
-                            IntPtr owner = Native.GetAncestor(cw, 3 /* GA_ROOTOWNER */);
-                            IntPtr pick = IntPtr.Zero;
-                            if (owner != IntPtr.Zero && owner != cw && Native.IsWindowVisible(owner)) pick = owner;
-                            else if (Native.IsWindowVisible(cw)) pick = cw;
-                            if (pick != IntPtr.Zero) { hwnd = Hwnd(pick); via = cur; break; }
-                        }
-                    }
-                }
-                catch { }
-                int pp;
-                if (!parents.TryGetValue(cur, out pp) || pp <= 4) break;
-                // A parent id Windows has since given to a younger process is not
-                // this process's parent any more.
-                if (!StartedBefore(pp, cur)) break;
-                cur = pp;
-            }
-            outw.WriteLine("{\"hwnd\":" + hwnd.ToString(CultureInfo.InvariantCulture) + ",\"via_pid\":" + via.ToString(CultureInfo.InvariantCulture) + "}");
-            outw.Flush();
-            return 0;
-        }
-
-        static Dictionary<int, int> ParentMap()
-        {
-            Dictionary<int, int> map = new Dictionary<int, int>();
-            IntPtr snap = Native.CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
-            if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return map;
-            try
-            {
-                Native.PROCESSENTRY32W e = new Native.PROCESSENTRY32W();
-                e.dwSize = (uint)Marshal.SizeOf(typeof(Native.PROCESSENTRY32W));
-                if (Native.Process32FirstW(snap, ref e))
-                {
-                    do { map[(int)e.th32ProcessID] = (int)e.th32ParentProcessID; }
-                    while (Native.Process32NextW(snap, ref e));
-                }
-            }
-            finally { Native.CloseHandle(snap); }
-            return map;
-        }
-
-        static bool StartedBefore(int parent, int child)
-        {
-            try
-            {
-                DateTime p = System.Diagnostics.Process.GetProcessById(parent).StartTime;
-                DateTime c = System.Diagnostics.Process.GetProcessById(child).StartTime;
-                return p <= c;
-            }
-            catch (ArgumentException) { return false; }   // the parent is gone
-            catch { return true; }                        // not ours to inspect: assume it is the parent
         }
 
         static object OpPing()

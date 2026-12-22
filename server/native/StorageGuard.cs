@@ -11,6 +11,16 @@ using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Reflection;
+
+[assembly: AssemblyTitle("StorageGuard - private storage helper")]
+[assembly: AssemblyDescription("Checks and sets who may read the private data folder of the open-source antigravity-computer-use agent skill. It has no desktop, input or network access.")]
+[assembly: AssemblyCompany("antigravity-computer-use (github.com/shayann07/antigravity-computer-use)")]
+[assembly: AssemblyProduct("antigravity-computer-use")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Antigravity Computer Use contributors. MIT License.")]
+[assembly: AssemblyVersion("2.0.3.0")]
+[assembly: AssemblyFileVersion("2.0.3.0")]
+[assembly: AssemblyInformationalVersion("2.0.3")]
 
 internal static class StorageGuard {
     static readonly SecurityIdentifier Me=WindowsIdentity.GetCurrent().User;
@@ -31,6 +41,17 @@ internal static class StorageGuard {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string path,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetFileInformationByHandle(IntPtr file,out FileIdentity info);
     [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetProcessTimes(IntPtr process,out long created,out long exited,out long kernel,out long user);
+    // Read-only: when the process now holding this id started (UTC .NET ticks),
+    // so recovery can tell a reused id from the process it recorded.
+    static int ProcessStart(string text) {
+        int pid;if(!Int32.TryParse(text,out pid)||pid<=0)return 2;
+        IntPtr process=OpenProcess(0x1000,false,pid);if(process==IntPtr.Zero)return 2; // PROCESS_QUERY_LIMITED_INFORMATION
+        try{long created,exited,kernel,user;if(!GetProcessTimes(process,out created,out exited,out kernel,out user)||created<=0)return 2;
+            Console.WriteLine(DateTime.FromFileTimeUtc(created).Ticks);return 0;}
+        finally{CloseHandle(process);}
+    }
     // Kernel ownership disappears on process death; no stale lock-file deletion
     // race. Global scope also covers another Windows session using this profile.
     static int Lease(string root){
@@ -289,6 +310,7 @@ internal static class StorageGuard {
         Console.OutputEncoding=new UTF8Encoding(false);
         try {
             if(args.Length==1&&args[0]=="identity"){Console.WriteLine(new JavaScriptSerializer().Serialize(new {ok=true,owner_sid=Me.Value,d_drive_usable=DriveDUsable()}));return 0;}
+            if(args.Length==2&&args[0]=="process-start")return ProcessStart(args[1]);
             if(args.Length!=2)throw new ArgumentException("Pass install/data/legacy/verify/verify-tree/verify-data-tree and one dedicated folder.");
             string mode=args[0],root=Canonical(args[1]);
             if(mode=="lease")return Lease(root);

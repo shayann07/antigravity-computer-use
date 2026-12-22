@@ -118,7 +118,7 @@ test('installer: Windows settles an earlier controller\'s orphan Stop that no op
 // every installer refused it. Only proof that nothing can still be held lets
 // the install carry it over; anything less keeps refusing and changes nothing.
 test('installer: Windows carries over a crashed task only when its controller, actors and ledger prove nothing is held',{skip:process.platform!=='win32'},async()=>{
- const {persistRecoveryStop,readStopLatch}=await import('../server/recovery.mjs');
+ const {persistRecoveryStop,readStopLatch,windowsProcessStartTicks}=await import('../server/recovery.mjs');
  const f=fixture();try{
   const data=path.join(f.target,'data');fs.mkdirSync(data,{recursive:true});
   const latch=path.join(data,'emergency.stop'),taskFile=path.join(data,'task-state.json');
@@ -138,7 +138,7 @@ test('installer: Windows carries over a crashed task only when its controller, a
   stuck(2147483630,{ledger:'k:87'});refuses('a key is recorded as held');
   stuck(2147483630,{state:'active'});refuses('the controls were mid-action');
   stuck(2147483630,{dispatched:true,children:[2147483629,2147483628,2147483627]});refuses('input was sent and the watchdog record is missing');
-  const guard=stuck(2147483630);fs.writeFileSync(path.join(data,guard)+'.watchdog',`${process.pid}|1`);refuses('a recorded watchdog is still running');
+  const guard=stuck(2147483630);fs.writeFileSync(path.join(data,guard)+'.watchdog',`${process.pid}|${windowsProcessStartTicks(process.pid)}`);refuses('a recorded watchdog is still running');
   stuck(2147483630);
   const before=fs.readFileSync(taskFile,'utf8');
   f.adapters.install({bundle:f.fresh.bundle,target:f.target});
