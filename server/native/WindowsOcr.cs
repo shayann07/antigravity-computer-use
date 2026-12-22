@@ -275,10 +275,14 @@ namespace Axon
             // spreads across the middle, so cut close to the text's end.
             int cut = textBright ? hi - (hi - lo) / 5 : lo + (hi - lo) / 5;
             int margin = Math.Max(8, h / 4), sw = (int)Math.Round(w * 1.5);
+            // A window's see-through border at the region's edge shows whatever
+            // is behind it, so over text it is a row of dashes, and one dash
+            // read as "1". A digit survives losing two pixels.
+            int edge = Math.Min(w, h) >= 24 ? 2 : 0;
             Bitmap ink = new Bitmap(w, h, PixelFormat.Format32bppArgb);
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
-                    ink.SetPixel(x, y, (textBright ? lum[y * w + x] >= cut : lum[y * w + x] <= cut) ? Color.Black : Color.White);
+                    ink.SetPixel(x, y, x >= edge && y >= edge && x < w - edge && y < h - edge && (textBright ? lum[y * w + x] >= cut : lum[y * w + x] <= cut) ? Color.Black : Color.White);
             Bitmap result = new Bitmap(sw + 2 * margin, h + 2 * margin, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(result))
             {
