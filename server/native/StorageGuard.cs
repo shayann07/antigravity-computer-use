@@ -11,6 +11,16 @@ using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Reflection;
+
+[assembly: AssemblyTitle("StorageGuard - private storage helper")]
+[assembly: AssemblyDescription("Checks and sets who may read the private data folder of the open-source antigravity-computer-use agent skill. It has no desktop, input or network access.")]
+[assembly: AssemblyCompany("antigravity-computer-use (github.com/shayann07/antigravity-computer-use)")]
+[assembly: AssemblyProduct("antigravity-computer-use")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Antigravity Computer Use contributors. MIT License.")]
+[assembly: AssemblyVersion("2.0.3.0")]
+[assembly: AssemblyFileVersion("2.0.3.0")]
+[assembly: AssemblyInformationalVersion("2.0.3")]
 
 internal static class StorageGuard {
     static readonly SecurityIdentifier Me=WindowsIdentity.GetCurrent().User;

@@ -135,11 +135,31 @@ function findGacAssembly(name) {
   return null;
 }
 
+// Without this, csc embeds a manifest naming the program "MyApplication.app".
+// asInvoker: neither program ever asks for more rights than the caller has.
+export function windowsManifest(name, description) {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" name="antigravity-computer-use.${name}" type="win32"/>
+  <description>${description}</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
+`;
+}
+const HOST_MANIFEST = windowsManifest('AxonHost', 'antigravity-computer-use native desktop control host');
+
 function computeStamp(csc, refs, sources = SOURCES) {
   const h = createHash('sha256');
   for (const f of sources) h.update(fs.readFileSync(f));
   h.update('\0' + csc);
   for (const r of refs) h.update('\0' + r);
+  h.update('\0' + HOST_MANIFEST);
   h.update('\0v2');
   return h.digest('hex');
 }
@@ -257,12 +277,15 @@ export function compileWindowsHost({ sources, force = false, log = () => {}, dir
   // their own file and then try to claim the shared name, so neither can ever
   // write into a binary the other is executing.
   const temp = path.join(dir, `.build-${process.pid}-${Date.now()}.exe`);
+  const manifest = temp + '.manifest';
+  fs.writeFileSync(manifest, HOST_MANIFEST);
 
   const args = [
     '-nologo',
     '-optimize+',
     '-target:exe',
     '-platform:anycpu',
+    '-win32manifest:' + manifest,
     '-out:' + temp,
     ...refs.map((r) => '-r:' + r),
     ...(ocrRefs ? ['-define:WINRT_OCR'] : []),
@@ -274,6 +297,7 @@ export function compileWindowsHost({ sources, force = false, log = () => {}, dir
 
   // Run from the source folder, never from wherever the caller happens to be.
   const res = spawnSync(csc, args, { encoding: 'utf8', windowsHide: true, cwd: path.dirname(sources[0]) });
+  try { fs.unlinkSync(manifest); } catch {}
   if (res.error) {
     throw new BuildError('Could not run the C# compiler: ' + res.error.message, null);
   }

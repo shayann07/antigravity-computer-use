@@ -3,6 +3,8 @@
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';import {spawnSync,execFile} from 'node:child_process';import {promisify} from 'node:util';
 import {buildMacStorage} from './macos-build.mjs';
+import {windowsManifest} from './build.mjs';
+const MANIFEST=windowsManifest('StorageGuard','antigravity-computer-use private storage helper');
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function ensureStorageGuard(){
  if(process.platform==='darwin')return buildMacStorage();
@@ -10,12 +12,14 @@ export function ensureStorageGuard(){
  const prebuilt=path.join(root,'bin/StorageGuard.exe'),source=path.join(root,'server/native/StorageGuard.cs');
  if(fs.existsSync(prebuilt)&&!fs.existsSync(source))return prebuilt;
  const compiler=path.join(process.env.WINDIR||'C:/Windows','Microsoft.NET/Framework64/v4.0.30319/csc.exe');
- const stamp=createHash('sha256').update(fs.readFileSync(source)).update(compiler).digest('hex').slice(0,16);
+ const stamp=createHash('sha256').update(fs.readFileSync(source)).update(compiler).update(MANIFEST).digest('hex').slice(0,16);
  const cache=path.join(root,'.localdata/storage-bin'),exe=path.join(cache,'StorageGuard-'+stamp+'.exe');
  if(!fs.existsSync(exe)){
   fs.mkdirSync(cache,{recursive:true});
   const temporary=path.join(cache,'StorageGuard-'+stamp+'-'+process.pid+'-'+randomUUID()+'.exe');
-  const result=spawnSync(compiler,['-nologo','-target:exe','-r:System.Web.Extensions.dll','-out:'+temporary,source],{windowsHide:true,encoding:'utf8',timeout:30000});
+  const manifest=temporary+'.manifest';fs.writeFileSync(manifest,MANIFEST);
+  const result=spawnSync(compiler,['-nologo','-target:exe','-r:System.Web.Extensions.dll','-win32manifest:'+manifest,'-out:'+temporary,source],{windowsHide:true,encoding:'utf8',timeout:30000});
+  try{fs.unlinkSync(manifest);}catch{}
   if(result.status!==0)throw Object.assign(Error('Storage helper compilation failed: '+(result.stdout||result.stderr||result.error?.message)),{code:'storage_build_failed'});
   try{fs.linkSync(temporary,exe);}catch(error){if(error.code!=='EEXIST')throw error;}
   fs.unlinkSync(temporary);

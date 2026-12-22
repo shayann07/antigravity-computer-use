@@ -29,3 +29,13 @@ test('the compiled host does not carry the removed imports',{skip:process.platfo
  assert(image.includes('SendInput'),'import names are readable in the compiled host');
  for(const name of Object.keys(REMOVED))assert(!image.includes('\0'+name+'\0'),`the compiled host still imports ${name}`);
 });
+test('both Windows programs say what they are instead of the compiler\'s placeholder',{skip:process.platform!=='win32'},async()=>{
+ const {ensureStorageGuard}=await import('../server/storage.mjs');
+ for(const [name,file] of [['AxonHost',ensureHost().exe],['StorageGuard',ensureStorageGuard()]]){
+  const bytes=fs.readFileSync(file),image=bytes.toString('latin1');
+  assert(!image.includes('MyApplication.app'),`${name} still carries the placeholder name`);
+  assert(image.includes(`name="antigravity-computer-use.${name}"`),`${name} is not named in its manifest`);
+  assert(image.includes('level="asInvoker" uiAccess="false"'),`${name} must never ask for more rights`);
+  assert(bytes.includes(Buffer.from('github.com/shayann07/antigravity-computer-use','utf16le')),`${name} does not name its publisher`);
+ }
+});
