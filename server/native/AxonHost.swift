@@ -913,8 +913,15 @@ func opClick(_ a: [String: Any]) throws -> [String: Any] {
             }
             throw AxonError("input_outcome_unknown", "The provider did not confirm invocation; no physical fallback was sent.")
         }
-        guard let rect = axRect(el) else {
+        guard let full = axRect(el) else {
             throw AxonError("no_click_point", "Element has no on-screen rectangle.", "Scroll it into view first.")
+        }
+        // #223: the middle of a control scrolled out of view lies on whatever
+        // is drawn there now (another control in the same window), which a
+        // window-level target check cannot tell apart. Click only where it shows.
+        guard let rect = macVisibleRect(full, clips: macClipRects(el)) else {
+            throw AxonError("no_click_point", "That control is scrolled out of view, so a real click would land on something else. No click was sent.",
+                            "Scroll the pane around it until it shows (into_view where the control supports it), observe again, then click. A semantic click (physical false) presses it without the pointer.")
         }
         point = CGPoint(x: Double(rect[0] + rect[2] / 2), y: Double(rect[1] + rect[3] / 2))
     }

@@ -476,6 +476,49 @@ func macSetup() {
           "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess()])
 }
 
+// #223: a real click on an indexed control goes to the middle of the part of
+// it that shows. Its rectangle is cut by every scroll area around it and by
+// the window; a control scrolled wholly out of view has no such part (nil),
+// and its middle would land on whatever is drawn there instead.
+func macVisibleRect(_ rect: [Int], clips: [[Int]]) -> [Int]? {
+    guard rect.count == 4 else { return nil }
+    var x0 = rect[0], y0 = rect[1], x1 = rect[0] + rect[2], y1 = rect[1] + rect[3]
+    for c in clips where c.count == 4 {
+        x0 = max(x0, c[0]); y0 = max(y0, c[1]); x1 = min(x1, c[0] + c[2]); y1 = min(y1, c[1] + c[3])
+    }
+    guard x1 > x0, y1 > y0 else { return nil }
+    return [x0, y0, x1 - x0, y1 - y0]
+}
+
+// The rectangles that cut what shows of an element: every scroll area around
+// it, up to and including its window.
+func macClipRects(_ element: AXUIElement) -> [[Int]] {
+    var clips: [[Int]] = []
+    var cursor = axAttr(element, kAXParentAttribute as String)
+    for _ in 0..<256 {
+        guard let raw = cursor, CFGetTypeID(raw) == AXUIElementGetTypeID() else { break }
+        let node = raw as! AXUIElement
+        let role = axString(node, kAXRoleAttribute as String) ?? ""
+        if role == "AXScrollArea" || role == "AXWindow", let r = axRect(node) { clips.append(r) }
+        if role == "AXWindow" { break }
+        cursor = axAttr(node, kAXParentAttribute as String)
+    }
+    return clips
+}
+
+// #223 contract: the clipping above, with fixed rectangles.
+func macVisibleRectContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    let scroll = [0, 0, 420, 220], window = [0, -28, 420, 368]
+    guard macVisibleRect([20, 20, 120, 30], clips: [scroll, window]) == [20, 20, 120, 30] else { throw fail("A control in view was cut.") }
+    guard macVisibleRect([20, 300, 120, 30], clips: [scroll, window]) == nil else { throw fail("A control below the fold was given a click point.") }
+    guard macVisibleRect([20, 200, 120, 30], clips: [scroll, window]) == [20, 200, 120, 20] else { throw fail("A partly shown control was not cut to its shown part.") }
+    guard macVisibleRect([20, 219, 120, 30], clips: [scroll]) == [20, 219, 120, 1] else { throw fail("A one-pixel sliver was lost.") }
+    guard macVisibleRect([20, 220, 120, 30], clips: [scroll]) == nil else { throw fail("A control touching only the edge was given a click point.") }
+    guard macVisibleRect([-50, 20, 120, 30], clips: [scroll]) == [0, 20, 70, 30] else { throw fail("A control left of the view was not cut.") }
+    guard macVisibleRect([20, 20, 120, 30], clips: []) == [20, 20, 120, 30] else { throw fail("A control with no clips was changed.") }
+}
+
 // Keys held between calls (#203): the post-operation cleanup keeps a live
 // hold's keys, and every release path ends the hold exactly once. Key events
 // are recorded by injected closures; nothing is posted to the desktop.
@@ -1152,6 +1195,7 @@ func macContractTest() throws {
     }
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed","Input lock was not released.") }
     try macHoldContractTest()
+    try macVisibleRectContractTest()
     // Exercise the kernel lock across actual native processes, including owner
     // death. The child posts no desktop events and holds the lock until killed.
     let holder = Process(), output = Pipe(), input = Pipe()
@@ -1463,7 +1507,7 @@ func macContractTest() throws {
           MacBarPlacement.avoid(hud: barAtTop, target: CGRect(x: 700, y: 830, width: 0, height: 4), work: barWork) == nil else {
         throw AxonError("contract_test_failed", "Bar avoidance differs from WindowGeometry.AvoidHud.")
     }
-    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
+    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "indexed clicks only where the control shows", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
 }
 
 func macMoveCursor(_ point: CGPoint, _ args: [String: Any]) throws -> [String: Any] {
