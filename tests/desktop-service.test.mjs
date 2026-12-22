@@ -204,7 +204,7 @@ test('passive idle cleanup never resumes or clears a human Pause or Stop',async(
 });
 
 test('an unreachable saved service has a recovery message, never raw pipe errors',async()=>{
- await assert.rejects(request({pipe:process.platform==='win32'?'\\\\.\\pipe\\agcu-missing-'+process.pid:path.join(testDirectory('tmp'),'missing-agcu-'+process.pid),secret:'test'},'status'),error=>error.code==='session_unavailable'&&/Emergency Stop remains latched/.test(error.message));
+ await assert.rejects(request({pipe:process.platform==='win32'?'\\\\.\\pipe\\agcu-missing-'+process.pid:path.join(testDirectory('tmp'),'missing-agcu-'+process.pid),secret:'test'},'status'),error=>error.code==='session_unavailable'&&/Run `ready` yourself first/.test(error.message)&&/never replay the interrupted action/.test(error.message));
 });
 
 test('a standalone client cannot silently reuse a host-managed service with the same build',async()=>{

@@ -202,5 +202,16 @@ test('macOS burst keys carry no modifiers, even when the HID state still has Cmd
  assert.match(run,/func burstKey\(_ key: CGKeyCode, _ down: Bool\) -> CGEvent\? \{[\s\S]*?event\?\.flags = \[\][\s\S]*?\}/);
  assert.doesNotMatch(run,/post\(CGEvent\(keyboardEventSource:/,'every burst event goes through burstKey');
  // press, release between segments, final release, release before then, and a first/then tap's press and release.
- assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,6,'press, release between segments, final release, release before then, tap press and release');
+ assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,5,'press, release between segments, final release, release before then, tap press');
+ // Esc can move focus before its own key-up; a refused release was reported
+ // as a tap that was never sent.
+ assert.match(run,/do \{ try postRelease\(burstKey\(key, false\)\) \}/,'the tap key-up does not depend on focus');
+});
+
+test('#223: every indexed physical action on macOS aims at the part of a control that shows',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const part=(from,to)=>{const a=ops.indexOf(from);assert(a>=0,from);return ops.slice(a,ops.indexOf(to,a+from.length));};
+ const scroll=part('func macScroll(','\nfunc ');
+ assert.match(scroll,/macVisibleCentre\(element\)/);assert.doesNotMatch(scroll,/r\[2\]\/2/);
+ assert.match(ops,/guard let pt = macVisibleCentre\(target\) else \{/);
 });

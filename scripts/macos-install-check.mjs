@@ -61,6 +61,23 @@ try {
  command([path.join(first.release,'scripts/verify-install.mjs'),target]);
  const signedUpdate=await qualifySignedUpdate({target,bundle,directory});
  command([path.join(first.release,'scripts/verify-install.mjs'),target]);
+ // Every install above kept its release. The production installer now removes
+ // the unused ones and keeps what the two newest backups need.
+ const releases=()=>fs.readdirSync(path.join(target,'releases')).sort(),before=releases().length;
+ const clean=()=>{const p=spawnSync(node,[path.join(first.release,'scripts/install.mjs'),'--bundle',bundle,'--target',target],{env:{...process.env,HOME:home},encoding:'utf8',timeout:60000});assert.equal(p.status,0,p.stderr||p.stdout);return JSON.parse(p.stdout);};
+ const older=clean(),newest=clean();
+ for(const result of [older,newest])assert.equal(result.cleanup?.skipped_reason,undefined,JSON.stringify(result.cleanup));
+ assert(older.cleanup.removed_releases+newest.cleanup.removed_releases>0,'unused releases were removed: '+JSON.stringify([before,older.cleanup,newest.cleanup]));
+ assert(releases().length<before+2);
+ for(const kept of [first,older,newest])assert(releases().includes(path.basename(kept.release)),'a needed release was removed: '+kept.release);
+ command([path.join(newest.release,'scripts/verify-install.mjs'),target]);
+ // Both kept backups must still restore a working installation.
+ command([path.join(newest.release,'scripts/rollback.mjs'),path.join(newest.backup,'rollback.json')]);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(target,'installation.json'))).release,older.release);
+ command([path.join(older.release,'scripts/verify-install.mjs'),target]);
+ command([path.join(older.release,'scripts/rollback.mjs'),path.join(older.backup,'rollback.json')]);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(target,'installation.json'))).release,first.release);
+ command([path.join(first.release,'scripts/verify-install.mjs'),target]);
  console.log(JSON.stringify(signedUpdate));
- console.log(JSON.stringify({ok:true,checks:['sealed prebuilt installation','Codex, Claude Code and custom skill install, update and rollback','passive native-macos listener','End cleanup','Stop persisted across restart','no guardian during passive Stop','update','rollback','unrelated host settings preserved'],interactive_desktop_qualified:false}));
+ console.log(JSON.stringify({ok:true,checks:['sealed prebuilt installation','Codex, Claude Code and custom skill install, update and rollback','passive native-macos listener','End cleanup','Stop persisted across restart','no guardian during passive Stop','update','rollback','unused releases removed, both kept backups restore','unrelated host settings preserved'],interactive_desktop_qualified:false}));
 } finally {try{desktop('shutdown');}catch{} }

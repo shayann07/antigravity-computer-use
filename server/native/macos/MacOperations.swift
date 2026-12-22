@@ -314,18 +314,23 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
 // and the app. Each later event is checked through the window server only,
 // without an accessibility round trip to the app (which slowed strokes to
 // about 240 ms per event in a busy Preview document).
-struct MacStrokeTarget { let window: CGWindowID; let pid: pid_t }
+struct MacStrokeTarget { let window: CGWindowID; let pid: pid_t; let element: AXUIElement }
 var macStrokeTarget: MacStrokeTarget?
 func macStrokeTarget(_ args: [String: Any]) throws -> MacStrokeTarget {
     let (window, pid, title, _) = try resolveWindow(args)
     guard let rect = axRect(window), let number = windowNumber(window: window, pid: pid, title: title, rect: rect) else {
         throw AxonError("obscured", "The target window cannot be verified. No input was sent.")
     }
-    return MacStrokeTarget(window: number, pid: pid)
+    return MacStrokeTarget(window: number, pid: pid, element: window)
 }
 // The per-event check during a stroke: the target window is still on screen,
 // still contains the point, and the frontmost window at the point is the
-// target (or the same app's own window above layer 0).
+// target (or the same app's own window above layer 0). Notification Center's
+// full-display layer is judged as it was before the button went down; refusing
+// it only here would leave a stray click at the start of the drag.
+func macStrokeVerdict(_ rows: [MacStackRow], point: CGPoint, window: CGWindowID, pid: pid_t, hitIsTarget: () -> Bool) -> MacTopWindow {
+    macTopWindowVerdict(macLookThroughNotifications(rows, point: point, hitIsTarget: hitIsTarget), point: point, expected: window, pid: pid)
+}
 func macCheckStrokePoint(_ point: CGPoint, _ target: MacStrokeTarget) throws {
     try macCheckPoint(point)
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
@@ -335,7 +340,7 @@ func macCheckStrokePoint(_ point: CGPoint, _ target: MacStrokeTarget) throws {
     guard let own = rows.first(where: { $0.number == target.window }), own.owner == target.pid, own.bounds.contains(point) else {
         throw AxonError("bad_point", "The target window moved or closed during the stroke.")
     }
-    guard macTopWindowVerdict(rows, point: point, expected: target.window, pid: target.pid) == .target else {
+    guard macStrokeVerdict(rows, point: point, window: target.window, pid: target.pid, hitIsTarget: { macSystemHitInTarget(point, window: target.element, pid: target.pid) }) == .target else {
         throw AxonError("obscured", "Another window covers this point. No more input was sent.")
     }
 }
@@ -504,6 +509,12 @@ func macClipRects(_ element: AXUIElement) -> [[Int]] {
         cursor = axAttr(node, kAXParentAttribute as String)
     }
     return clips
+}
+
+// The middle of the part of an element that shows; nil when none does.
+func macVisibleCentre(_ element: AXUIElement) -> CGPoint? {
+    guard let full = axRect(element), let r = macVisibleRect(full, clips: macClipRects(element)) else { return nil }
+    return CGPoint(x: Double(r[0] + r[2] / 2), y: Double(r[1] + r[3] / 2))
 }
 
 // #223 contract: the clipping above, with fixed rectangles.
@@ -1379,7 +1390,10 @@ func macContractTest() throws {
           macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .target,
           macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { false }, point: at, expected: 5, pid: 7) == .covered,
           macTopWindowVerdict(macLookThroughNotifications([notice, behind, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
-          macTopWindowVerdict(macLookThroughNotifications([banner, notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered else {
+          macTopWindowVerdict(macLookThroughNotifications([banner, notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
+          macStrokeVerdict([notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { true }) == .target,
+          macStrokeVerdict([notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { false }) == .covered,
+          macStrokeVerdict([banner, notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { true }) == .covered else {
         throw AxonError("contract_test_failed", "Notification Center's full-display layer is looked through without a hit in the target, or a banner passes.")
     }
     // #200: the Dock is known by its executable, whatever its localized owner name.
@@ -1555,8 +1569,9 @@ func macScroll(_ args: [String:Any]) throws -> [String:Any] {
             guard AXUIElementPerformAction(element,"AXScrollToVisible" as CFString) == .success else { throw AxonError("input_outcome_unknown","The provider did not confirm scrolling. Observe before continuing.") }
             return ["method":"ax_scroll_to_visible"]
         }
-        guard let r = axRect(element) else { throw AxonError("no_click_point","The observed scroll target has no rectangle.") }
-        point = CGPoint(x:r[0]+r[2]/2,y:r[1]+r[3]/2)
+        guard axRect(element) != nil else { throw AxonError("no_click_point","The observed scroll target has no rectangle.") }
+        guard let shown = macVisibleCentre(element) else { throw AxonError("no_click_point","That control is scrolled out of view, so the wheel would turn over something else. No scroll was sent.","Scroll the pane around it instead, or use into_view where the control supports it.") }
+        point = shown
     }
     _ = try macMoveCursor(point,args)
     try macCheckTargetPoint(point,args)
@@ -1603,7 +1618,9 @@ func macEnsureTyping(_ args: [String: Any]) throws {
         }
         if outcome != .success && axBool(target, kAXFocusedAttribute as String) != true {
             if let r = axRect(target), r[2] > 0, r[3] > 0 {
-                let pt = CGPoint(x: Double(r[0] + r[2] / 2), y: Double(r[1] + r[3] / 2))
+                guard let pt = macVisibleCentre(target) else {
+                    throw AxonError("no_click_point", "That control did not take focus and is scrolled out of view, so a click would land on something else. No click and no text were sent.", "Scroll the pane around it until it shows, observe again, then type.")
+                }
                 _ = try macMoveCursor(pt, args)
                 try macCheckTargetPoint(pt, args)
                 let src = CGEventSource(stateID: .hidSystemState)
