@@ -195,3 +195,30 @@ test('failed runtime preparation releases ownership without publishing a session
   const next=await serveDesktop({directory:dir,runtime:{status:()=>({state:'idle'}),async close(){}}});await next.shutdown();
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+// The real install lost ownership for good on 19 Dec: the sidecar's status
+// poll ran /bin/ps just as the Mac went into a maintenance sleep, ps timed out
+// by the wall clock across the sleep, and that inconclusive answer was taken
+// as proof the live helper was gone. Only real evidence may end ownership.
+function acknowledgedLease(processState){
+ const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.stdin=new PassThrough();child.pid=process.pid;child.exitCode=null;child.signalCode=null;child.kill=()=>false;
+ const pending=acquireServiceLease(base,{helper:'inert',spawnProcess:()=>child,prepareStorage:async()=>{},processState});
+ process.nextTick(()=>child.stdout.write('{"ok":true,"lease_acquired":true}\n'));
+ return pending;
+}
+const timedOut={status:null,signal:'SIGTERM',stdout:'',error:Object.assign(Error('spawnSync /bin/ps ETIMEDOUT'),{code:'ETIMEDOUT'})};
+test('macOS: a ps check that times out across a sleep does not end ownership',{skip:process.platform!=='darwin'},async()=>{
+ let calls=0;const states=[{status:0,stdout:'S\n'},timedOut,{status:0,stdout:'S\n'}];
+ const lease=await acknowledgedLease(()=>states[Math.min(calls++,states.length-1)]);
+ lease.assertHeld();assert.equal(lease.lost,false,'a ps timeout is not evidence');assert.equal(calls,3,'the check was asked again');
+});
+test('macOS: ownership still ends when ps shows the helper gone or a zombie',{skip:process.platform!=='darwin'},async()=>{
+ for(const gone of [{status:1,stdout:''},{status:0,stdout:'Z\n'}]){
+  let calls=0;const lease=await acknowledgedLease(()=>calls++===0?{status:0,stdout:'S\n'}:gone);
+  assert.throws(()=>lease.assertHeld(),e=>e.code==='service_ownership_lost');assert.equal(lease.lost,true);
+ }
+});
+test('macOS: ps that never answers still fails closed',{skip:process.platform!=='darwin'},async()=>{
+ let calls=0;const lease=await acknowledgedLease(()=>calls++===0?{status:0,stdout:'S\n'}:timedOut);
+ assert.throws(()=>lease.assertHeld(),e=>e.code==='service_ownership_lost');assert.equal(lease.lost,true);
+});

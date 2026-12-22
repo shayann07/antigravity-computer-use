@@ -2,7 +2,8 @@
 // existing Windows storage helper holds a kernel mutex until this pipe closes.
 import {spawn,spawnSync} from 'node:child_process';import path from 'node:path';import {EventEmitter} from 'node:events';
 import {ensureStorageGuard,storageOperationAsync} from './storage.mjs';
-export async function acquireServiceLease(directory,{spawnProcess=spawn,helper=ensureStorageGuard(),prepareStorage=storageOperationAsync,startupTimeout=5000,cleanupTimeout=2000,releaseTimeout=2000}={}){
+const psState=pid=>spawnSync('/bin/ps',['-o','stat=','-p',String(pid)],{encoding:'utf8',timeout:3000});
+export async function acquireServiceLease(directory,{spawnProcess=spawn,helper=ensureStorageGuard(),prepareStorage=storageOperationAsync,startupTimeout=5000,cleanupTimeout=2000,releaseTimeout=2000,processState=psState}={}){
  const child=spawnProcess(helper,['lease',path.resolve(directory)],{windowsHide:true,stdio:['pipe','pipe','pipe']});
  child.stdout.setEncoding('utf8');
  const lease=new EventEmitter();let ready=false,releasing=false,settled=false,buffer='',releasePending,publishPending,nativePrepared=false;
@@ -15,7 +16,9 @@ export async function acquireServiceLease(directory,{spawnProcess=spawn,helper=e
   process.kill(child.pid,0);
   // A terminated POSIX child may remain a zombie until Node's event loop
   // reaps it. Synchronous rollback can block that loop between guard checks.
-  if(process.platform==='darwin'){const state=spawnSync('/bin/ps',['-o','stat=','-p',String(child.pid)],{encoding:'utf8',timeout:3000});if(state.status!==0||!/^\s*[A-Z]/.test(state.stdout||'')||/^\s*Z/.test(state.stdout||''))throw Error('helper not live');}
+  // A ps that failed or timed out (a sleep can outlast its wall-clock
+  // timeout) proves nothing; ask again, and fail closed only if it never answers.
+  if(process.platform==='darwin'){let state;for(let i=0;i<3;i++){state=processState(child.pid);if(!state.error&&state.signal==null&&state.status!==null)break;}if(state.status!==0||!/^\s*[A-Z]/.test(state.stdout||'')||/^\s*Z/.test(state.stdout||''))throw Error('helper not live');}
  }catch{markLost();throw ownershipError();}};
  const startup=new Promise((resolve,reject)=>{
   const fail=error=>{if(settled)return;settled=true;clearTimeout(timer);releasing=true;try{child.kill();}catch{}

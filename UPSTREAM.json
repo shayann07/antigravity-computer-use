@@ -440,11 +440,11 @@
     },
     {
       "path": "server/service-lease.mjs",
-      "sha256": "3025a1076e5f33d46adf1d5205473646bc63d2cc41c4d00f8b837222162dc36d"
+      "sha256": "6144e4dd498557ba2e422eca6b21128dc25c40ebd91830584ea10831693c6d1a"
     },
     {
       "path": "tests/service-lease.test.mjs",
-      "sha256": "6505c16c28cb9b86700e521de642d9c9793f60de1ca2e586b891fe8a0b4c63ac"
+      "sha256": "712a549c13f1a6572352bf9937e47397437584a769a32ad34f606c4d000cf6db"
     },
     {
       "path": "server/native/WindowGeometry.cs",
