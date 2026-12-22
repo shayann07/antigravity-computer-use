@@ -181,12 +181,15 @@ test('a macOS key burst requests each frame on schedule without waiting for the 
  // A capture that takes longer than the spacing used to push every later
  // frame back and drop the last ones; now it only delays its own picture.
  assert.doesNotMatch(rec,/macCaptureFiltered\(/,'no blocking capture inside the schedule loop');
- assert.match(rec,/macCaptureFilteredAsync\(filter, rect: rect, pixelWidth: width\)/);
+ // A crop or HUD inset is cut from a sharper capture; otherwise the cell width.
+ assert.match(rec,/macCaptureFilteredAsync\(filter, rect: rect, pixelWidth: cutting \? max\(width, 1600\) : width\)/);
  assert.match(rec,/pending\.enter\(\)/);assert.match(rec,/pending\.leave\(\)/);
  assert.match(rec,/pending\.wait\(timeout:/,'in-flight pictures are collected before the sheet is made');
  assert.match(rec,/sorted \{ \$0\.0 < \$1\.0 \}/,'frames keep their scheduled order');
  // Still scheduled from the burst start.
- assert.match(rec,/totalMs \* \(i \+ 1\) \/ count/);
+ // Still scheduled from the burst start (or at the chosen moments).
+ assert.match(rec,/let due = macFrameDue\(i, count: count, totalMs: totalMs, at: at\)/);
+ assert.match(host,/func macFrameDue[\s\S]*?totalMs \* \(i \+ 1\) \/ count/);
  const asyncCapture=ops.slice(ops.indexOf('func macCaptureFilteredAsync('),ops.indexOf('func macWindowImage('));
  assert.match(asyncCapture,/SCScreenshotManager\.captureImage\(contentFilter: filter, configuration: macCaptureConfiguration\(/);
  assert.match(ops,/func macCaptureFiltered\([\s\S]*?let configuration = macCaptureConfiguration\(/,'one size rule for both');
@@ -198,5 +201,17 @@ test('macOS burst keys carry no modifiers, even when the HID state still has Cmd
  // can still say Cmd, which made "s" a Cmd+S and "x" a Cmd+X.
  assert.match(run,/func burstKey\(_ key: CGKeyCode, _ down: Bool\) -> CGEvent\? \{[\s\S]*?event\?\.flags = \[\][\s\S]*?\}/);
  assert.doesNotMatch(run,/post\(CGEvent\(keyboardEventSource:/,'every burst event goes through burstKey');
- assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,3,'press, release between segments, and final release');
+ // press, release between segments, final release, release before then, and a first/then tap's press and release.
+ assert.equal(run.match(/try post\(burstKey\(key, /g)?.length,5,'press, release between segments, final release, release before then, tap press');
+ // Esc can move focus before its own key-up; a refused release was reported
+ // as a tap that was never sent.
+ assert.match(run,/do \{ try postRelease\(burstKey\(key, false\)\) \}/,'the tap key-up does not depend on focus');
+});
+
+test('#223: every indexed physical action on macOS aims at the part of a control that shows',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const part=(from,to)=>{const a=ops.indexOf(from);assert(a>=0,from);return ops.slice(a,ops.indexOf(to,a+from.length));};
+ const scroll=part('func macScroll(','\nfunc ');
+ assert.match(scroll,/macVisibleCentre\(element\)/);assert.doesNotMatch(scroll,/r\[2\]\/2/);
+ assert.match(ops,/guard let pt = macVisibleCentre\(target\) else \{/);
 });

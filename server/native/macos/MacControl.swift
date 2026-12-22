@@ -134,7 +134,7 @@ struct MacFenceState {
 // terminal that comes forward between check and dispatch cannot receive
 // typing meant for another app. Mirrors Guardian.cs ClickTierAllows/CheckTier.
 enum MacTier {
-    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus",
+    static let inputOperations: Set<String> = ["move", "click", "drag", "type", "key", "hold", "look", "set_value", "scroll", "focus",
         "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "paste_files", "file_dialog", "open", "launch"]
     static func clickAllows(_ op: String, _ args: [String: Any]) -> Bool {
         if ["focus", "move", "scroll", "fit_window", "resize_window", "window_state"].contains(op) { return true }
@@ -224,16 +224,7 @@ enum MacFence {
             throw AxonError("control_stopped", "Control is paused, stopped or expired. No input was sent; ask the human before continuing.")
         }
         MacWorkerLifetime.markActive()
-        let parent = pid_t(ProcessInfo.processInfo.environment["AGCU_PARENT_PID"] ?? "0") ?? 0
-        guard try macProcessStart(parent) == parentIdentity else { throw AxonError("control_stopped", "The controller parent changed.") }
-        guard let watchdog = try? String(contentsOfFile: file + ".watchdog", encoding: .utf8).split(separator: "|"),
-              watchdog.count == 2, let pid = pid_t(watchdog[0]), try macProcessStart(pid) == String(watchdog[1]) else {
-            throw AxonError("control_stopped", "Independent Stop monitoring is unavailable.")
-        }
-        guard let guardian = try? String(contentsOfFile: file + ".guardian", encoding: .utf8).split(separator: "|"),
-              guardian.count == 2, let pid = pid_t(guardian[0]), try macProcessStart(pid) == String(guardian[1]) else {
-            throw AxonError("control_stopped", "Native permission authority is unavailable.")
-        }
+        try checkIdentities()
         var targetKey: String?
         if current["hwnd"] != nil {
             // During a stroke the window and app were verified at its first event,
@@ -279,6 +270,34 @@ enum MacFence {
             }
         }
     }
+    // The controller, the independent Stop monitor and the guardian are the
+    // processes they were at the start. Reads no per-operation state, so the
+    // hold thread can run it too.
+    static func checkIdentities() throws {
+        let parent = pid_t(ProcessInfo.processInfo.environment["AGCU_PARENT_PID"] ?? "0") ?? 0
+        guard try macProcessStart(parent) == parentIdentity else { throw AxonError("control_stopped", "The controller parent changed.") }
+        guard let watchdog = try? String(contentsOfFile: file + ".watchdog", encoding: .utf8).split(separator: "|"),
+              watchdog.count == 2, let pid = pid_t(watchdog[0]), try macProcessStart(pid) == String(watchdog[1]) else {
+            throw AxonError("control_stopped", "Independent Stop monitoring is unavailable.")
+        }
+        guard let guardian = try? String(contentsOfFile: file + ".guardian", encoding: .utf8).split(separator: "|"),
+              guardian.count == 2, let pid = pid_t(guardian[0]), try macProcessStart(pid) == String(guardian[1]) else {
+            throw AxonError("control_stopped", "Native permission authority is unavailable.")
+        }
+    }
+    // The hold thread's fence: the Stop latch, the state, the session token and
+    // both deadlines, and with full set the process identities. It never reads
+    // current, operation or keyboardPID, which the read loop rewrites. nil
+    // means allowed; "control_stopped" means Stop, pause, expiry or a lost
+    // monitor; anything else is a fault reading the state.
+    static func holdFence(session: String, full: Bool) -> String? {
+        if latchBlocks(latch) { return "control_stopped" }
+        guard let state = try? read() else { return "unavailable" }
+        guard state.state == "active", state.token == session, state.until > MacFenceState.now,
+              MacDeadline.valid(state.bootUntil, now: MacDeadline.now) else { return "control_stopped" }
+        if full { do { try checkIdentities() } catch { return "control_stopped" } }
+        return nil
+    }
     static func begin(_ op: String, _ args: [String: Any]) throws {
         current = args; operation = op; didDispatch = false; keyboardPID = 0; keyboardWindow=nil
         if ["ping", "list_apps", "identity", "presence", "session", "caller_gate_open", "caller_gate_redeem"].contains(op) { return }
@@ -288,7 +307,7 @@ enum MacFence {
             try check(); return
         }
         try check()
-        let writes: Set<String> = ["move", "click", "drag", "type", "key", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
+        let writes: Set<String> = ["move", "click", "drag", "type", "key", "hold", "look", "set_value", "scroll", "focus", "fit_window", "resize_window", "window_state", "close_window", "clipboard", "paste", "file_dialog", "open", "launch"]
         if writes.contains(op), sensitive(op, args, label: try preview(args)) {
             let permit = str(args["__permit"]) ?? ""
             guard UUID(uuidString: permit) != nil || (permit.count == 32 && permit.allSatisfy { $0.isHexDigit }) else {
@@ -329,7 +348,8 @@ enum MacFence {
         let riskLabel=label.replacingOccurrences(of:"\\p{Cf}",with:"",options:.regularExpression)
         if str(args["__risk"]) != "routine" { return true }
         if (MacContract.value["sensitive_operations"] as? [String] ?? []).contains(op) { return true }
-        if op == "key" && MacContract.pattern("sensitive_key_pattern", str(args["keys"]) ?? "") { return true }
+        // A first or then tap is checked with the burst, as Guardian.cs does.
+        if (op == "key" || op == "hold") && MacContract.pattern("sensitive_key_pattern", ([str(args["keys"]) ?? ""] + ["first", "then"].compactMap { str(args[$0])?.lowercased() }).joined(separator: ",")) { return true }
         if op != "focus", let pid = args["__pid"] as? Int,
            let path = try? macProcessPath(pid_t(pid)), MacContract.pattern("sensitive_process_pattern",URL(fileURLWithPath:path).lastPathComponent) { return true }
         if (MacContract.value["ambiguous_target_operations"] as? [String] ?? ["click","drag"]).contains(op) && riskLabel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return true }
@@ -533,24 +553,34 @@ enum MacInputLedger {
         } else { return }
         try save(value)
     }
-    static func recover(location: () -> CGPoint? = { CGEvent(source: nil)?.location }) -> Bool {
+    // Posting and the permission preflight are passed in only by the contract
+    // self-test, which records the events instead of sending them.
+    static let systemPost: (CGEvent) -> Void = { markedEvent($0)?.post(tap: .cghidEventTap) }
+    static let systemCanPost: () -> Bool = { CGPreflightPostEventAccess() }
+    // keeping: keys of a live hold (between calls) that stay down; every other
+    // key and every button is released. Callers outside the worker that owns
+    // the hold (guardian, watchdog, --release-inputs, activate, clear_stop)
+    // always pass nothing and release everything.
+    static func recover(keeping: Set<Int> = [], location: () -> CGPoint? = { CGEvent(source: nil)?.location },
+                        poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost) -> Bool {
         do {
-            return try withLock { try recoverLocked(location: location) }
+            return try withLock { try recoverLocked(keeping: keeping, location: location, poster: poster, canPost: canPost) }
         } catch { return false }
     }
-    private static func recoverLocked(location: () -> CGPoint?) throws -> Bool {
+    private static func recoverLocked(keeping: Set<Int>, location: () -> CGPoint?, poster: (CGEvent) -> Void, canPost: () -> Bool) throws -> Bool {
             let value = try read()
-            if (value["keys"] as! [Int]).isEmpty && (value["buttons"] as! [Int]).isEmpty { return true }
+            let keys = value["keys"] as! [Int], lifted = keys.filter { !keeping.contains($0) }
+            if lifted.isEmpty && (value["buttons"] as! [Int]).isEmpty { return true }
             let buttons = value["buttons"] as! [Int]
             // Resolve before posting any release, including key-up events.
             // A missing location retains the entire journal unchanged.
             let position = buttons.isEmpty ? nil : location()
             if !buttons.isEmpty && position == nil { return false }
-            guard CGPreflightPostEventAccess() else { return false }
+            guard canPost() else { return false }
             let source = CGEventSource(stateID: .hidSystemState)
-            for key in value["keys"] as! [Int] {
+            for key in lifted {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
-                markedEvent(event)?.post(tap: .cghidEventTap)
+                poster(event)
             }
             if !buttons.isEmpty {
                 // Never invent a screen position for a release: an up event at
@@ -559,10 +589,34 @@ enum MacInputLedger {
                 for button in buttons {
                     guard let event = CGEvent(mouseEventSource: source, mouseType: button == 0 ? .leftMouseUp : button == 1 ? .rightMouseUp : .otherMouseUp,
                                               mouseCursorPosition: position, mouseButton: CGMouseButton(rawValue: UInt32(button))!) else { return false }
-                    markedEvent(event)?.post(tap: .cghidEventTap)
+                    poster(event)
                 }
             }
-            try save(["keys": [Int](), "buttons": [Int]()]); return true
+            try save(["keys": keys.filter { keeping.contains($0) }, "buttons": [Int]()]); return true
+    }
+    // The hold thread's only output: key-ups for its own keys, posted directly
+    // (the Stop fence is skipped by design, as recover does: letting go is
+    // never refused), then the keys leave the journal. If the lock cannot be
+    // had, the key-ups still go out and false says the journal is unconfirmed.
+    static func releaseKeys(_ keys: [Int], poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost) -> Bool {
+        func lift() -> Bool {
+            guard canPost() else { return false }
+            let source = CGEventSource(stateID: .hidSystemState)
+            for key in keys {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
+                event.flags = []
+                poster(event)
+            }
+            return true
+        }
+        do {
+            return try withLock {
+                guard lift() else { return false }
+                var value = try read()
+                value["keys"] = (value["keys"] as! [Int]).filter { !keys.contains($0) }
+                try save(value); return true
+            }
+        } catch { _ = lift(); return false }
     }
 }
 
@@ -604,4 +658,167 @@ func macRegisterWorker() throws {
         Thread.sleep(forTimeInterval: 0.005)
     }
     return confirmed && pending.isEmpty
+}
+
+// MARK: - Keys held between calls (#203 on macOS)
+//
+// Mirrors HoldPolicy.cs and HoldRunner: which keys, until when, and why a
+// hold ends. The clocks, the fence, the journal, the foreground, the key-up
+// and the report are passed in, so the contract self-test drives every
+// release path without input.
+// Secure keyboard entry (a password field): a hold lets go at once.
+func macSecureInputEnabled() -> Bool { IsSecureEventInputEnabled() }
+
+final class MacHoldState {
+    let keys: [Int], names: [String], pid: pid_t, hwnd: Any?, session: String
+    let startedMono: UInt64, untilMono: UInt64, untilWall: Int64
+    var misses = 0
+    var released: String?            // nil while held; otherwise the reason
+    var releasedMono: UInt64 = 0
+    init(keys: [Int], names: [String], pid: pid_t, hwnd: Any?, session: String, startedMono: UInt64, untilMono: UInt64, untilWall: Int64) {
+        self.keys = keys; self.names = names; self.pid = pid; self.hwnd = hwnd; self.session = session
+        self.startedMono = startedMono; self.untilMono = untilMono; self.untilWall = untilWall
+    }
+}
+
+enum MacHoldPolicy {
+    static let defaultMs = 20000, maxMs = 60000
+
+    // The keys of one hold: the grammar and refusals of one burst segment
+    // (modifiers, Caps Lock and Esc are refused there), with no timing.
+    static func parseKeys(_ spec: String) throws -> (keys: [Int], names: [String]) {
+        let s = spec.replacingOccurrences(of: " ", with: "").lowercased()
+        if s.isEmpty || s.contains(":") || s.contains(",") || s == "none" {
+            throw AxonError("bad_keys", "hold takes keys joined by +, such as w or w+a, with no timing. No input was sent.", "Fix the keys and send the hold again; nothing was pressed.")
+        }
+        let keys = try macParseKeyBurst(s + ":1")[0].keys.map { Int($0) }
+        var names: [String] = []
+        for part in s.split(separator: "+").map(String.init) where !names.contains(part) { names.append(part) }
+        return (keys, names)
+    }
+
+    // How long to hold: the requested time, default 20 s, at most 60 s, and
+    // never past the session's end (sessionLeftMs < 0: unknown).
+    static func duration(requestedMs: Int, sessionLeftMs: Int) throws -> Int {
+        if requestedMs < 0 || requestedMs > maxMs {
+            throw AxonError("bad_arguments", "hold lasts 1 to \(maxMs) ms. No input was sent.", "Fix the duration and send the hold again; nothing was pressed.")
+        }
+        var ms = requestedMs == 0 ? defaultMs : requestedMs
+        if sessionLeftMs >= 0 && ms > sessionLeftMs { ms = sessionLeftMs }
+        if ms <= 0 { throw AxonError("session_limit", "Too little session time is left to hold keys. No input was sent.", "End and obtain a new human grant.") }
+        return ms
+    }
+
+    static func pastDeadline(_ s: MacHoldState, monoNow: UInt64, wallNow: Int64) -> Bool {
+        // Either clock ends it; a failed monotonic read ends it too.
+        monoNow == 0 || monoNow >= s.untilMono || wallNow >= s.untilWall
+    }
+
+    // One tick of a running hold: the reason it must end now, or nil. The
+    // deadline comes first and needs no I/O; then the fence; then the journal
+    // (its keys gone means someone else released them: cleanup); then secure
+    // input; and last the foreground, an accessibility round trip. Two misses
+    // in a row count, as in a burst: the front app can read as another for an
+    // instant while macOS switches. Each later check runs only if the earlier
+    // ones pass.
+    static func check(_ s: MacHoldState, monoNow: UInt64, wallNow: Int64, fence: () -> String?,
+                      keysPresent: () -> Bool, secure: () -> Bool, samePid: () -> Bool) -> String? {
+        if pastDeadline(s, monoNow: monoNow, wallNow: wallNow) { return "deadline" }
+        if let code = fence() { return code == "control_stopped" ? "stopped" : "fence_" + code }
+        if !keysPresent() { return "cleanup" }
+        if secure() { return "secure_input" }
+        if !samePid() { s.misses += 1; if s.misses >= 2 { return "focus_lost" } } else { s.misses = 0 }
+        return nil
+    }
+}
+
+// The running hold: one at a time, ended exactly once, with its keys lifted
+// and the end reported. Its thread never calls post() or MacFence.check():
+// those read per-operation statics the read loop rewrites.
+final class MacHoldRunner {
+    let gate = NSLock()
+    let monoNow: () -> UInt64, wallNow: () -> Int64
+    let release: ([Int]) -> Bool
+    let releaseFailed: () -> Void
+    let fence: (String, Bool) -> String?
+    let keysPresent: ([Int]) -> Bool
+    let secure: () -> Bool
+    let frontmost: () -> pid_t
+    let reported: ([String: Any]) -> Void   // the report of a hold that ended
+    private var currentHold: MacHoldState?, lastHold: MacHoldState?
+    init(monoNow: @escaping () -> UInt64, wallNow: @escaping () -> Int64, release: @escaping ([Int]) -> Bool, releaseFailed: @escaping () -> Void,
+         fence: @escaping (String, Bool) -> String?, keysPresent: @escaping ([Int]) -> Bool, secure: @escaping () -> Bool,
+         frontmost: @escaping () -> pid_t, reported: @escaping ([String: Any]) -> Void) {
+        self.monoNow = monoNow; self.wallNow = wallNow; self.release = release; self.releaseFailed = releaseFailed
+        self.fence = fence; self.keysPresent = keysPresent; self.secure = secure; self.frontmost = frontmost; self.reported = reported
+    }
+    var current: MacHoldState? { gate.lock(); defer { gate.unlock() }; return currentHold }
+    var last: MacHoldState? { gate.lock(); defer { gate.unlock() }; return lastHold }
+    // The keys the read loop's post-operation cleanup keeps down.
+    var liveKeys: Set<Int> { gate.lock(); defer { gate.unlock() }; return Set(currentHold?.keys ?? []) }
+
+    func begin(keys: [Int], names: [String], pid: pid_t, hwnd: Any?, session: String, ms: Int) -> MacHoldState {
+        gate.lock(); defer { gate.unlock() }
+        let mono = monoNow(), wall = wallNow()
+        let h = MacHoldState(keys: keys, names: names, pid: pid, hwnd: hwnd, session: session,
+                             startedMono: mono, untilMono: mono + UInt64(max(0, ms)), untilWall: wall + Int64(max(0, ms)))
+        currentHold = h
+        return h
+    }
+    // Ends the current hold (or only h, when given) once: lifts its keys
+    // unless told not to, and reports it unless it was replaced by a new hold.
+    // Returns the hold it ended, or nil if there was none.
+    @discardableResult func end(_ why: String, lift: Bool, only h: MacHoldState? = nil) -> MacHoldState? {
+        gate.lock()
+        guard let ended = currentHold, ended.released == nil, h == nil || h === ended else { gate.unlock(); return nil }
+        let lifted = lift ? release(ended.keys) : true
+        ended.released = why; ended.releasedMono = monoNow()
+        lastHold = ended; currentHold = nil
+        gate.unlock()
+        if !lifted { releaseFailed() }
+        if why != "replaced" && why != "adopted" { reported(report(ended)) }
+        return ended
+    }
+    // A timed burst on the held window takes the keys over, still down and
+    // unreported (Windows HoldPolicy.Adopt). Any other burst ends the hold
+    // as a next action. Returns the keys the burst now owns.
+    func adopt(pid: pid_t, hwnd: Any?) -> [Int] {
+        gate.lock(); let h = currentHold; gate.unlock()
+        guard let held = h, held.released == nil else { return [] }
+        let same = held.pid == pid && "\(held.hwnd ?? "")" == "\(hwnd ?? "")"
+        end(same ? "adopted" : "next_action", lift: !same, only: held)
+        return same ? held.keys : []
+    }
+    // One tick: false once the hold has ended. The fence's identity checks run
+    // when full is set (every 7th tick, about every 105 ms); so does the
+    // journal read.
+    func tick(_ h: MacHoldState, full: Bool) -> Bool {
+        gate.lock(); let live = currentHold === h && h.released == nil; gate.unlock()
+        if !live { return false }
+        let why = MacHoldPolicy.check(h, monoNow: monoNow(), wallNow: wallNow(),
+                                      fence: { self.fence(h.session, full) },
+                                      keysPresent: { !full || self.keysPresent(h.keys) },
+                                      secure: secure, samePid: { self.frontmost() == h.pid })
+        guard let reason = why else { return true }
+        end(reason, lift: true, only: h)
+        return false
+    }
+    func startThread(_ h: MacHoldState) {
+        Thread.detachNewThread { [self] in
+            var ticks = 0
+            repeat { Thread.sleep(forTimeInterval: 0.015); ticks += 1 } while tick(h, full: ticks % 7 == 0)
+        }
+    }
+    func report(_ h: MacHoldState) -> [String: Any] {
+        var r: [String: Any] = ["keys": h.names]
+        if let hwnd = h.hwnd { r["hwnd"] = hwnd }
+        func since(_ t: UInt64) -> Int { t > h.startedMono ? Int(t - h.startedMono) : 0 }
+        if let why = h.released {
+            r["released"] = why; r["held_ms"] = since(h.releasedMono)
+        } else {
+            let now = monoNow()
+            r["held_ms"] = since(now); r["ms_left"] = now >= h.untilMono ? 0 : Int(h.untilMono - now)
+        }
+        return r
+    }
 }

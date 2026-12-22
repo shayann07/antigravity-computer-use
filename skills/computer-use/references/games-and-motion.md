@@ -3,8 +3,9 @@
 Each image you open costs a model turn, so get the most from each one.
 
 - **Contact sheets.** `key --keys "w:3000,w+a:1500" --frames 4` holds the keys and returns `sheet.path`: one labelled picture of the window at evenly spaced moments while the keys were down (the last just before release). `burst` also returns one sheet. View the sheet, not each frame. Sheets are view-only: never take pixel coordinates from them.
-- **Choosing the frames (Windows).** `--frames` takes up to 16. `--at 500,2000,3500` takes the frames at those moments of the burst instead of evenly spaced (rising, in ms, at most 16; it sets the frame count).
+- **Choosing the frames.** `--frames` takes up to 16. `--at 500,2000,3500` takes the frames at those moments of the burst instead of evenly spaced (rising, in ms, at most 16; it sets the frame count).
   `--crop X,Y,W,H` shows only that part of the window in each frame (for example the road), and `--hud X,Y,W,H` adds a small inset of another part (for example the speedometer) in each frame's bottom-right corner. Both take x,y,width,height in the pixels of your last full image of the window, as `--zoom` does.
+  `--frames`, `--at`, `--crop` and `--hud` work on Windows and macOS; the options below are Windows only.
   `--read X,Y,W,H` reads the text in that part on every frame (speed, gear, lap time) and returns it in `frame_figures` as `read`, one value per region; give up to 4 regions as groups of four numbers.
   With `--read` the reply is numbers only, much cheaper than a picture; add `--sheet true` to get the picture too. An empty value means nothing readable was there; `read_unavailable` means Windows OCR was missing or too slow.
   Leave room around a readout: a speed grows leftwards as it gains digits. An empty value can still mean an unread glyph, so check a sheet before trusting it.
@@ -12,7 +13,7 @@ Each image you open costs a model turn, so get the most from each one.
   `--record true` films the approved window during a timed burst to an MP4 (no sound; `--record_fps` up to 30, default 15; `--record_width` up to 1280, default 960). `record.path` is the file, kept with the newest pictures;
   `record.capture` is `window` when it was read from the GPU (keeps 30 a second in a game) or `screen` for the slower screen copy. `record_unavailable` says why no video was written. Windows only.
   `--pacing true` times every new frame the approved window shows during a timed burst, from outside the game: `pacing` gives `avg_ms`, `avg_fps`, `low_1pct_fps`, `worst_ms` and `over_33ms` (frames slower than 30 fps). It never exceeds the display refresh, and a still picture sends no frames. Windows only.
-  On macOS these options are refused for now; `--frames` up to 8 works there.
+  On macOS these options are refused for now; `--frames`, `--at`, `--crop`, `--hud`, `--first` and `--then` work there.
 - **Watching without input (Windows).** `burst --hwnd H --ms 8000 --frames 8 --reason TEXT` watches for 0.5 to 15 seconds with the same `--at`, `--crop`, `--hud`, `--read`, `--listen`, `--record` and `--pacing` as a timed burst, but presses nothing.
   The window need not be in front, no observation is used up and no action is counted: watch a replay, a cutscene or the person driving. The reply says `input_sent: false`.
 - **Figures without viewing.** A filmed burst also returns `frame_figures`: for each frame its `at_ms` (when it was really taken), `brightness` (0 to 1) and `changed` (the share of the picture that moved since the previous frame, 0 to 1). A `changed` near 0 while you held the throttle means nothing moved: the game is paused, a menu is open, or the car is stuck.
@@ -26,18 +27,21 @@ Each image you open costs a model turn, so get the most from each one.
 - **Time limits.** An observation is single-use and expires after `observation_expires_in_ms` (at most 90 s). The control session lasts 10 minutes; `session_ms_left` shows what is left. When it ends you get `session_limit`: run `end`, then `ready`, and observe again. A refusal that sent nothing, such as `obscured`, leaves the observation usable.
 - **Speed.** Actions report `timing_ms` (before, during and after input). A timed burst skips the settle wait before its follow-up observation.
 - **Pausing.** A plain `key --keys esc` reaches the app (for example to open a game's pause menu) and does not stop the skill; only the human's physical Esc stops it. Esc cannot be held inside a timed burst. To pause the game while you read a sheet, add `--then esc` to the burst: Esc is tapped once right after the burst ends (only if it ran to its end in the same window).
-  `--first esc` taps it just before the burst starts, to unpause. Both take one key; Win, Alt and Ctrl are refused.
+  `--first esc` taps it just before the burst starts, to unpause. Both take one key; Win, Alt and Ctrl are refused (on macOS also Cmd, Option, Control, Shift, Fn and Caps Lock).
 - **Letting go.** `none:0` as a segment releases every key at that point. An interrupted burst (Stop, Esc or focus lost) lists the keys it let go in `released_keys`.
 - **Plan short loops.** Decide a few seconds of driving at a time, then look once. Use the game's own pause or cruise features when you need to think for longer.
-- Holding between calls (Windows): `hold --keys w --ms 8000` keeps the car driving
+- Holding between calls (Windows and macOS): `hold --keys w --ms 8000` keeps the car driving
   while you read a sheet. It ends on its deadline, `release`, any other action, Stop,
   Esc, focus loss or `end`; the next reply carries `hold_released` with the reason
   (`stopped` also covers a paused or expired session).
-  A timed burst on the same window adopts held keys without lifting them, and
-  `--hold-after-ms 3000` lets a burst end holding its last keys.
-- Looking around (Windows): `look --dx 300 --dy 0 --ms 250` turns a game camera by
+  `look` keeps held keys down, and a timed burst on the same window adopts them without
+  lifting them. `--hold-after-ms 3000` lets a burst end holding its last keys (Windows only).
+  A failed call ends it too. On macOS Cmd, Option, Control, Shift, Fn and Caps Lock cannot be held.
+- Looking around: `look --dx 300 --dy 0 --ms 250` turns a game camera by
   relative mouse units in smooth 8 ms steps; a hold stays down through it, so you can
   steer while driving. The reply's `moved` says how far it got if focus was lost.
+  On macOS the pointer must start over the window and stops at its edge (`stopped: pointer_left_window`). There a hold watches the app, not the window:
+  moving to another window of the same app keeps the keys down until the deadline or `release`.
 - Macros: `run --save lap-start --steps ...` keeps a plan that validated, by name;
   `run --macro lap-start` replays it on the window and frame you give, with every
   step checked and approved again. Names are lowercase letters, digits and dashes.

@@ -123,3 +123,21 @@ test('settleReady keeps an owner whose task is open',()=>{
  owner.settleReady({state:'idle',task_open:false,approved_apps:['x']});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'self');
  owner.settleReady({state:'idle',task_open:false});assert.equal(owner.relation(token,{state:'idle',task_open:false}),'none');
 });
+// #222 on macOS: after the host app restarts, the service can lose its lease
+// while the agent holding the task token is gone too. The reply tells every
+// caller to run end, then shutdown, so a caller without the token must be able to.
+test('macOS: once ownership is lost, end and shutdown are accepted without the old token',{skip:process.platform!=='darwin'},async()=>{
+ const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'lost-owner-'));let open=false,state='idle',ends=0;
+ const runtime={status:()=>({state,task_open:open,build_id:BUILD_ID,build_version:VERSION,permission_mode:'standalone'}),async ready(){open=true;state='active';return {ready:true};},async finish(){ends++;open=false;return {ended:true,state};},async stop(){state='stopped';return {stopped:true};},async close(){}};
+ const service=await serveDesktop({directory:dir,runtime,requireTaskOwnership:true});
+ let closed=false;
+ try{
+  const saved=JSON.parse(fs.readFileSync(service.file)),a={...saved},b={...saved};
+  assert.equal((await request(a,'ready')).ready,true);
+  process.kill(service.ownership.pid,'SIGKILL');
+  for(let i=0;i<100&&!service.ownership.lost;i++)await new Promise(r=>setTimeout(r,20));
+  const refused=await request(b,'ready');assert.equal(refused.error?.code,'service_ownership_lost');
+  const ended=await request(b,'end');assert.equal(ended.ended,true,JSON.stringify(ended));assert.equal(ends,1);
+  const shut=await request(b,'shutdown');assert.equal(shut.closed,true,JSON.stringify(shut));closed=true;
+ }finally{if(!closed)await service.shutdown().catch(()=>{});fs.rmSync(dir,{recursive:true,force:true});}
+});

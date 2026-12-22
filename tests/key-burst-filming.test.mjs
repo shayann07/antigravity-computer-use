@@ -33,20 +33,44 @@ test('a timed key burst observes with no settle; a plain key keeps the 180 ms se
  s=await withKey(stub());await key(s.r,{keys:'d'});assert.equal(s.observed[0].settle_ms,180,'a key named d is not a burst');
 });
 
-test('a filmed burst hides local controls around the keys, even when the driver throws',async()=>{
+const onPlatform=async(platform,run)=>{const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:platform});try{return await run();}finally{Object.defineProperty(process,'platform',real);}};
+test('macOS films only the target window, so the bar and its Stop stay on screen during a filmed burst',()=>onPlatform('darwin',async()=>{
+ // The Mac burst films SCContentFilter(desktopIndependentWindow:): the bar is
+ // never in a frame. Hiding it took Stop away for the whole burst (live, 17 Dec).
+ const s=await withKey(stub());await key(s.r,{keys:'w:100',frames:3});
+ assert(s.events.includes('key'));assert(!s.events.includes('capture')&&!s.events.includes('capture_end'),JSON.stringify(s.events));
+}));
+test('a filmed burst hides local controls around the keys, even when the driver throws',()=>onPlatform('win32',async()=>{
  let s=await withKey(stub());await key(s.r,{keys:'w:100',frames:3});
  const k=s.events.indexOf('key');assert(k>0);assert.equal(s.events.lastIndexOf('capture',k),s.events.indexOf('capture'));assert(s.events.indexOf('capture')<k&&s.events.indexOf('capture_end')>k,JSON.stringify(s.events));
  s=await withKey(stub({throwOnKey:true}));
  await assert.rejects(key(s.r,{keys:'w:100',frames:3}),e=>e.code==='input_outcome_unknown');
  assert(s.events.includes('capture')&&s.events.indexOf('capture_end')>s.events.indexOf('key'),JSON.stringify(s.events));
  s=await withKey(stub());await key(s.r,{keys:'w:100'});assert(!s.events.includes('capture'),'no frames, no hiding');
-});
+}));
 
-test('macOS refuses chosen moments, crops, HUD insets and more than 8 frames before any key is sent',async()=>{
+test('macOS sends chosen moments and up to 16 frames to native, as Windows does',()=>onPlatform('darwin',async()=>{
+ let s=await withKey(stub());await key(s.r,{keys:'w:2000',at:[500,1000,1500]});
+ assert(s.events.includes('key'));assert.equal(s.r.lastPayload.at,'500,1000,1500');
+ s=await withKey(stub());await key(s.r,{keys:'w:2000',frames:16});
+ assert(s.events.includes('key'));assert.equal(Number(s.r.lastPayload.frames),16);
+}));
+test('macOS sends crop and hud to native as fractions of the last full image, as Windows does',()=>onPlatform('darwin',async()=>{
+ const s=await withKey(stub());s.r.lastImageSize=new Map([[7,{width:1400,height:788}]]);
+ await key(s.r,{keys:'w:1500',frames:2,crop:[700,394,700,394],hud:'0,0,140,79'});
+ const p=s.r.lastPayload;assert(s.events.includes('key'));
+ assert.deepEqual(p.crop_fractions,[0.5,0.5,0.5,0.5]);assert.deepEqual(p.hud_fractions,[0,0,0.1,0.10025380710659898]);
+ assert.equal(p.crop,undefined);assert.equal(p.hud,undefined);
+}));
+test('macOS sends first and then with a timed burst to native, as Windows does',()=>onPlatform('darwin',async()=>{
+ const s=await withKey(stub());await key(s.r,{keys:'w:500',first:'esc',then:'esc',frames:2});
+ assert(s.events.includes('key'));assert.equal(s.r.lastPayload.first,'esc');assert.equal(s.r.lastPayload.then,'esc');
+}));
+test('macOS refuses reads, listen, record, pacing and more than 16 frames before any key is sent',async()=>{
  const real=Object.getOwnPropertyDescriptor(process,'platform');
  Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const extra of [{first:'esc'},{then:'esc'},{at:'500,1000'},{crop:'0,0,100,100',frames:4},{hud:'0,0,50,50',frames:4},{read:'0,0,50,50',frames:4},{listen:true},{record:true},{pacing:true},{frames:9}]){
+  for(const extra of [{read:'0,0,50,50',frames:4},{listen:true},{record:true},{pacing:true},{frames:17}]){
    const s=await withKey(stub());
    await assert.rejects(key(s.r,{keys:'w:1500',...extra}),e=>e.code==='frame_options_unsupported',JSON.stringify(extra));
    assert(!s.events.includes('key'),'no key sent for '+JSON.stringify(extra));
@@ -203,7 +227,7 @@ test('the approval card says what will happen in plain words, never the raw requ
 test('a macOS refusal of a Windows-only option keeps the observation for the next try',async()=>{
  const real=Object.getOwnPropertyDescriptor(process,'platform');Object.defineProperty(process,'platform',{value:'darwin'});
  try{
-  for(const [op,extra] of [['key',{keys:'pad.a:100'}],['key',{keys:'w:500',listen:true}],['record_human',{}],['hold',{keys:'w',ms:500}]]){
+  for(const [op,extra] of [['key',{keys:'pad.a:100'}],['key',{keys:'w:500',listen:true}],['record_human',{}],['key',{keys:'w:500',hold_after_ms:1000}]]){
    const s=await withKey(stub());
    await assert.rejects(Runtime.prototype.action.call(s.r,op,{hwnd:7,observation_id:'o1',risk:'routine',reason:'x',...extra}),e=>e.code==='frame_options_unsupported',op);
    assert(s.r.frames.has('o1'),op+' '+JSON.stringify(extra)+' used up the observation');

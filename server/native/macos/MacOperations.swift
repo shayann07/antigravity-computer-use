@@ -216,6 +216,36 @@ func macIsPassThroughOverlay(ownerName: String, ownerPath: String?, layer: Int32
     guard ownerName == "MenuBarAgent", let ownerPath, ownerPath.hasPrefix("/System/"), layer > 0 else { return false }
     return displays.contains { !$0.isEmpty && bounds.contains($0) }
 }
+// Notification Center keeps a full-display window above normal windows while a
+// notification or widget is up (seen on an Intel Mac, macOS 26.7.3, 17 Dec:
+// layer 21, 1792x1120, alpha 1, for minutes after a restart), so every
+// physical click read as covered. Only that macOS program, only from /System,
+// only above normal windows and only when it spans a whole display. Unlike
+// MenuBarAgent it can hold a real banner anywhere inside that window, so it is
+// looked through only where the system-wide hit test lands in the target
+// window (macLookThroughNotifications); a banner under the point still covers.
+let macNotificationCenterPath = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
+func macIsNotificationLayer(ownerPath: String?, layer: Int32, bounds: CGRect, displays: [CGRect]) -> Bool {
+    guard ownerPath == macNotificationCenterPath, layer > 0 else { return false }
+    return displays.contains { !$0.isEmpty && bounds.contains($0) }
+}
+// Marks Notification Center's full-display layers at the point as looked
+// through, only when the element the system would hit there is the target's.
+func macLookThroughNotifications(_ rows: [MacStackRow], point: CGPoint, hitIsTarget: () -> Bool) -> [MacStackRow] {
+    guard rows.contains(where: { $0.notificationLayer && $0.bounds.contains(point) }), hitIsTarget() else { return rows }
+    return rows.map { row in var row = row; if row.notificationLayer && row.bounds.contains(point) { row.lookThrough = true }; return row }
+}
+// The element the window server would deliver a click at the point to,
+// asked system-wide, belongs to the target app and sits in the target window.
+func macSystemHitInTarget(_ point: CGPoint, window: AXUIElement, pid: pid_t) -> Bool {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let element = hit else { return false }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return false }
+    return macElementInWindow(element, window)
+}
 // The Dock and the Window Server are looked through by the occlusion check.
 // The Dock is known only by its macOS executable: its window owner name is
 // localized (#200: "程序坞" on Simplified Chinese macOS), and another app
@@ -254,7 +284,7 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
     let guardian = guardianRecord.count == 2 ? Int32(guardianRecord[0]) : nil
     let guardianAlive = guardian != nil && (try? macProcessStart(guardian!)) == String(guardianRecord.last ?? "")
     let ownExecutable = macExecutablePath(getpid())
-    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:]
+    var chrome: [Int32: Bool] = [:], systemLayers: [Int32: Bool] = [:], paths: [Int32: String?] = [:]
     let displays = macDisplayRects()
     return windows.map { candidate in
         let owner = (candidate[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
@@ -269,30 +299,38 @@ func macStackRows(_ windows: [[String: Any]]) -> [MacStackRow] {
         let bounds = (candidate[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
         let ownerName = candidate[kCGWindowOwnerName as String] as? String ?? "", layer = (candidate[kCGWindowLayer as String] as? NSNumber)?.int32Value ?? 0
         let passThrough = !own && ownerName == "MenuBarAgent" && macIsPassThroughOverlay(ownerName: ownerName, ownerPath: macExecutablePath(owner), layer: layer, bounds: bounds, displays: displays)
+        let ownerPath: String?
+        if let cached = paths[owner] { ownerPath = cached } else { ownerPath = macExecutablePath(owner); paths[owner] = ownerPath }
+        let notificationLayer = !own && macIsNotificationLayer(ownerPath: ownerPath, layer: layer, bounds: bounds, displays: displays)
         let lookThrough: Bool
         if let cached = systemLayers[owner] { lookThrough = cached }
         else { lookThrough = !own && macIsLookThroughSystem(ownerName: ownerName, ownerPath: macExecutablePath(owner)); systemLayers[owner] = lookThrough }
         return MacStackRow(number: (candidate[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0, owner: owner,
                            ownerName: ownerName, layer: layer,
-                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough)
+                           alpha: (candidate[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0, bounds: bounds, own: own, passThrough: passThrough, lookThrough: lookThrough, notificationLayer: notificationLayer)
     }
 }
 // A stroke's target, resolved once before its first event: the window number
 // and the app. Each later event is checked through the window server only,
 // without an accessibility round trip to the app (which slowed strokes to
 // about 240 ms per event in a busy Preview document).
-struct MacStrokeTarget { let window: CGWindowID; let pid: pid_t }
+struct MacStrokeTarget { let window: CGWindowID; let pid: pid_t; let element: AXUIElement }
 var macStrokeTarget: MacStrokeTarget?
 func macStrokeTarget(_ args: [String: Any]) throws -> MacStrokeTarget {
     let (window, pid, title, _) = try resolveWindow(args)
     guard let rect = axRect(window), let number = windowNumber(window: window, pid: pid, title: title, rect: rect) else {
         throw AxonError("obscured", "The target window cannot be verified. No input was sent.")
     }
-    return MacStrokeTarget(window: number, pid: pid)
+    return MacStrokeTarget(window: number, pid: pid, element: window)
 }
 // The per-event check during a stroke: the target window is still on screen,
 // still contains the point, and the frontmost window at the point is the
-// target (or the same app's own window above layer 0).
+// target (or the same app's own window above layer 0). Notification Center's
+// full-display layer is judged as it was before the button went down; refusing
+// it only here would leave a stray click at the start of the drag.
+func macStrokeVerdict(_ rows: [MacStackRow], point: CGPoint, window: CGWindowID, pid: pid_t, hitIsTarget: () -> Bool) -> MacTopWindow {
+    macTopWindowVerdict(macLookThroughNotifications(rows, point: point, hitIsTarget: hitIsTarget), point: point, expected: window, pid: pid)
+}
 func macCheckStrokePoint(_ point: CGPoint, _ target: MacStrokeTarget) throws {
     try macCheckPoint(point)
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
@@ -302,7 +340,7 @@ func macCheckStrokePoint(_ point: CGPoint, _ target: MacStrokeTarget) throws {
     guard let own = rows.first(where: { $0.number == target.window }), own.owner == target.pid, own.bounds.contains(point) else {
         throw AxonError("bad_point", "The target window moved or closed during the stroke.")
     }
-    guard macTopWindowVerdict(rows, point: point, expected: target.window, pid: target.pid) == .target else {
+    guard macStrokeVerdict(rows, point: point, window: target.window, pid: target.pid, hitIsTarget: { macSystemHitInTarget(point, window: target.element, pid: target.pid) }) == .target else {
         throw AxonError("obscured", "Another window covers this point. No more input was sent.")
     }
 }
@@ -314,7 +352,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
     }
     guard let expected = windowNumber(window: window, pid: pid, title: title, rect: rect),
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw AxonError("obscured", "The target point cannot be verified.") }
-    let rows = macStackRows(windows)
+    let rows = macLookThroughNotifications(macStackRows(windows), point: point) { macSystemHitInTarget(point, window: window, pid: pid) }
     switch macTopWindowVerdict(rows, point: point, expected: expected, pid: pid) {
     case .target: return
     case .covered:
@@ -331,7 +369,7 @@ func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
 }
 
 // One on-screen window, front to back, as the occlusion check sees it.
-struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false }
+struct MacStackRow { let number: CGWindowID; let owner: Int32; let ownerName: String; let layer: Int32; let alpha: Double; let bounds: CGRect; let own: Bool; var passThrough: Bool = false; var lookThrough: Bool = false; var notificationLayer: Bool = false }
 enum MacTopWindow { case target, covered, none }
 // The frontmost window at the point decides. This runtime's own chrome, the
 // Dock and the Window Server are looked through. The approved window wins
@@ -441,6 +479,186 @@ func macSetup() {
     }
     emit(["accessibility": AXIsProcessTrusted(), "screen_capture": CGPreflightScreenCaptureAccess(),
           "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess()])
+}
+
+// #223: a real click on an indexed control goes to the middle of the part of
+// it that shows. Its rectangle is cut by every scroll area around it and by
+// the window; a control scrolled wholly out of view has no such part (nil),
+// and its middle would land on whatever is drawn there instead.
+func macVisibleRect(_ rect: [Int], clips: [[Int]]) -> [Int]? {
+    guard rect.count == 4 else { return nil }
+    var x0 = rect[0], y0 = rect[1], x1 = rect[0] + rect[2], y1 = rect[1] + rect[3]
+    for c in clips where c.count == 4 {
+        x0 = max(x0, c[0]); y0 = max(y0, c[1]); x1 = min(x1, c[0] + c[2]); y1 = min(y1, c[1] + c[3])
+    }
+    guard x1 > x0, y1 > y0 else { return nil }
+    return [x0, y0, x1 - x0, y1 - y0]
+}
+
+// The rectangles that cut what shows of an element: every scroll area around
+// it, up to and including its window.
+func macClipRects(_ element: AXUIElement) -> [[Int]] {
+    var clips: [[Int]] = []
+    var cursor = axAttr(element, kAXParentAttribute as String)
+    for _ in 0..<256 {
+        guard let raw = cursor, CFGetTypeID(raw) == AXUIElementGetTypeID() else { break }
+        let node = raw as! AXUIElement
+        let role = axString(node, kAXRoleAttribute as String) ?? ""
+        if role == "AXScrollArea" || role == "AXWindow", let r = axRect(node) { clips.append(r) }
+        if role == "AXWindow" { break }
+        cursor = axAttr(node, kAXParentAttribute as String)
+    }
+    return clips
+}
+
+// The middle of the part of an element that shows; nil when none does.
+func macVisibleCentre(_ element: AXUIElement) -> CGPoint? {
+    guard let full = axRect(element), let r = macVisibleRect(full, clips: macClipRects(element)) else { return nil }
+    return CGPoint(x: Double(r[0] + r[2] / 2), y: Double(r[1] + r[3] / 2))
+}
+
+// #223 contract: the clipping above, with fixed rectangles.
+func macVisibleRectContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    let scroll = [0, 0, 420, 220], window = [0, -28, 420, 368]
+    guard macVisibleRect([20, 20, 120, 30], clips: [scroll, window]) == [20, 20, 120, 30] else { throw fail("A control in view was cut.") }
+    guard macVisibleRect([20, 300, 120, 30], clips: [scroll, window]) == nil else { throw fail("A control below the fold was given a click point.") }
+    guard macVisibleRect([20, 200, 120, 30], clips: [scroll, window]) == [20, 200, 120, 20] else { throw fail("A partly shown control was not cut to its shown part.") }
+    guard macVisibleRect([20, 219, 120, 30], clips: [scroll]) == [20, 219, 120, 1] else { throw fail("A one-pixel sliver was lost.") }
+    guard macVisibleRect([20, 220, 120, 30], clips: [scroll]) == nil else { throw fail("A control touching only the edge was given a click point.") }
+    guard macVisibleRect([-50, 20, 120, 30], clips: [scroll]) == [0, 20, 70, 30] else { throw fail("A control left of the view was not cut.") }
+    guard macVisibleRect([20, 20, 120, 30], clips: []) == [20, 20, 120, 30] else { throw fail("A control with no clips was changed.") }
+}
+
+// Keys held between calls (#203): the post-operation cleanup keeps a live
+// hold's keys, and every release path ends the hold exactly once. Key events
+// are recorded by injected closures; nothing is posted to the desktop.
+func macHoldContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    var posted: [Int] = [], downs = 0
+    let record: (CGEvent) -> Void = { event in
+        if event.type == .keyDown { downs += 1 }
+        posted.append(Int(event.getIntegerValueField(.keyboardEventKeycode)))
+    }
+    func journalKeys() throws -> [Int] { try MacInputLedger.read()["keys"] as? [Int] ?? [-1] }
+    try MacInputLedger.save(["keys": [13, 0], "buttons": [Int]()])
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }), posted == [0], try journalKeys() == [13] else {
+        throw fail("Post-operation cleanup did not keep exactly the held key.")
+    }
+    posted = []
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }), posted.isEmpty, try journalKeys() == [13] else {
+        throw fail("Cleanup posted events for a journal holding only kept keys.")
+    }
+    guard MacInputLedger.recover(poster: record, canPost: { true }), posted == [13], try journalKeys().isEmpty else {
+        throw fail("A full cleanup did not release a held key.")
+    }
+    posted = []
+    try MacInputLedger.save(["keys": [13, 2], "buttons": [Int]()])
+    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }), posted == [13], try journalKeys() == [2] else {
+        throw fail("A hold release lifted keys other than its own.")
+    }
+    posted = []
+    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { false }), posted.isEmpty, try journalKeys() == [2] else {
+        throw fail("A denied hold release changed the journal.")
+    }
+    try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
+    guard downs == 0 else { throw fail("Cleanup produced a key-down.") }
+
+    // Parsing and duration, as HoldPolicy.cs.
+    guard try MacHoldPolicy.parseKeys("w").keys == [13], try MacHoldPolicy.parseKeys("W + a").names == ["w", "a"] else {
+        throw fail("Hold keys parse differently.")
+    }
+    for refused in ["", "w:100", "w,a", "none", "cmd", "shift", "option", "fn", "capslock", "esc", "ctrl+w", "nokey"] {
+        do { _ = try MacHoldPolicy.parseKeys(refused); throw fail("A hold that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
+    guard try MacHoldPolicy.duration(requestedMs: 0, sessionLeftMs: -1) == 20000,
+          try MacHoldPolicy.duration(requestedMs: 60000, sessionLeftMs: -1) == 60000,
+          try MacHoldPolicy.duration(requestedMs: 30000, sessionLeftMs: 5000) == 5000,
+          try MacHoldPolicy.duration(requestedMs: 0, sessionLeftMs: 7000) == 7000 else {
+        throw fail("Hold duration is clamped differently.")
+    }
+    for (requested, left, code) in [(60001, -1, "bad_arguments"), (-1, -1, "bad_arguments"), (100, 0, "session_limit")] {
+        do { _ = try MacHoldPolicy.duration(requestedMs: requested, sessionLeftMs: left); throw fail("A hold duration that must be refused was accepted.") }
+        catch let error as AxonError { if error.code != code { throw error } }
+    }
+
+    // One tick's reason, with an injected clock: the deadline needs no
+    // foreground read; one focus miss is not enough, two are.
+    func state(_ ms: Int) -> MacHoldState {
+        MacHoldState(keys: [13], names: ["w"], pid: 42, hwnd: 7, session: "s", startedMono: 1000, untilMono: 1000 + UInt64(ms), untilWall: 5000 + Int64(ms))
+    }
+    var asked = 0
+    let allowed: () -> String? = { nil }, present = { true }, nonsecure = { false }
+    let same: () -> Bool = { asked += 1; return true }, other: () -> Bool = { asked += 1; return false }
+    let s = state(100)
+    guard MacHoldPolicy.check(s, monoNow: 1100, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5100, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          MacHoldPolicy.check(s, monoNow: 0, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == "deadline",
+          asked == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: { "control_stopped" }, keysPresent: present, secure: nonsecure, samePid: same) == "stopped",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: { "unavailable" }, keysPresent: present, secure: nonsecure, samePid: same) == "fence_unavailable",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: { false }, secure: nonsecure, samePid: same) == "cleanup",
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: { true }, samePid: same) == "secure_input",
+          asked == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == nil,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: same) == nil, s.misses == 0,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == nil,
+          MacHoldPolicy.check(s, monoNow: 1050, wallNow: 5050, fence: allowed, keysPresent: present, secure: nonsecure, samePid: other) == "focus_lost" else {
+        throw fail("A hold ends for the wrong reason.")
+    }
+
+    // The runner: ended once, keys lifted once, reported once (not when
+    // replaced), a release failure escalates, and the journal is read only on
+    // the fence's full ticks.
+    var mono: UInt64 = 1000, lifted: [[Int]] = [], reasons: [String] = [], failures = 0
+    var fenceCode: String? = nil, inJournal = true, journalReads = 0, front: pid_t = 42, releaseWorks = true
+    let runner = MacHoldRunner(monoNow: { mono }, wallNow: { Int64(mono) + 4000 },
+                               release: { lifted.append($0); return releaseWorks }, releaseFailed: { failures += 1 },
+                               fence: { _, _ in fenceCode }, keysPresent: { _ in journalReads += 1; return inJournal },
+                               secure: { false }, frontmost: { front },
+                               reported: { reasons.append($0["released"] as? String ?? "?") })
+    func hold(_ ms: Int = 100) -> MacHoldState { runner.begin(keys: [13], names: ["w"], pid: 42, hwnd: 7, session: "s", ms: ms) }
+    var h = hold()
+    guard runner.liveKeys == [13], runner.tick(h, full: true), journalReads == 1, runner.tick(h, full: false), journalReads == 1,
+          (runner.report(h)["ms_left"] as? Int) == 100 else { throw fail("A live hold did not keep its keys.") }
+    mono = 1100
+    guard !runner.tick(h, full: false), lifted == [[13]], reasons == ["deadline"], runner.current == nil, runner.liveKeys.isEmpty,
+          runner.end("release", lift: true) == nil, !runner.tick(h, full: true), lifted.count == 1, reasons.count == 1,
+          (runner.report(h)["held_ms"] as? Int) == 100 else { throw fail("A hold past its deadline was not released exactly once.") }
+    h = hold()
+    guard runner.end("release", lift: true) === h, runner.end("release", lift: true) == nil, lifted.count == 2, reasons == ["deadline", "release"],
+          runner.last === h else { throw fail("Ending a hold is not idempotent.") }
+    h = hold()
+    guard runner.end("replaced", lift: false) === h, lifted.count == 2, reasons.count == 2 else { throw fail("A replaced hold lifted or reported its keys.") }
+    h = hold(); let stale = state(100)
+    guard runner.end("release", lift: true, only: stale) == nil, runner.current === h else { throw fail("A stale tick ended a newer hold.") }
+    front = 1
+    guard runner.tick(h, full: false), !runner.tick(h, full: false), reasons.last == "focus_lost", lifted.count == 3 else {
+        throw fail("A hold did not end after two focus misses.")
+    }
+    front = 42; h = hold(); fenceCode = "control_stopped"
+    guard !runner.tick(h, full: false), reasons.last == "stopped" else { throw fail("A hold outlived Stop.") }
+    fenceCode = nil; h = hold(); inJournal = false
+    guard runner.tick(h, full: false), !runner.tick(h, full: true), reasons.last == "cleanup" else {
+        throw fail("A hold whose keys left the journal was not ended.")
+    }
+    inJournal = true; h = hold(); releaseWorks = false
+    guard runner.end("next_action", lift: true) === h, failures == 1, runner.current == nil, reasons.last == "next_action" else {
+        throw fail("A failed hold release did not escalate.")
+    }
+    guard lifted.count == 6, failures == 1 else { throw fail("Hold releases were miscounted.") }
+    // A timed burst on the same window takes the keys over without lifting or
+    // reporting them (Windows HoldPolicy.Adopt); on another window, or with no
+    // live hold, nothing is adopted and the hold ends as any next action.
+    releaseWorks = true; h = hold(); let reported = reasons.count
+    guard runner.adopt(pid: 42, hwnd: 7) == [13], lifted.count == 6, reasons.count == reported, runner.current == nil,
+          runner.last?.released == "adopted" else { throw fail("A burst on the held window did not adopt its keys.") }
+    h = hold()
+    guard runner.adopt(pid: 42, hwnd: 8).isEmpty, lifted.count == 7, reasons.last == "next_action", runner.current == nil else {
+        throw fail("A burst on another window adopted the held keys.")
+    }
+    guard runner.adopt(pid: 42, hwnd: 7).isEmpty, lifted.count == 7 else { throw fail("A burst adopted keys with no live hold.") }
 }
 
 func macContractTest() throws {
@@ -838,6 +1056,75 @@ func macContractTest() throws {
         do { _ = try macParseKeyBurst(refused); throw AxonError("contract_test_failed", "A key burst that must be refused was accepted: \(refused)") }
         catch let error as AxonError { if error.code != "bad_keys" { throw error } }
     }
+    // first/then: one key each, Esc allowed as a tap, chords and modifiers refused
+    // (BurstTapKey), and a sensitive tap makes the whole burst sensitive.
+    guard try macBurstTapKey(nil, "first") == nil, try macBurstTapKey("", "then") == nil,
+          try macBurstTapKey("esc", "first") == 53, try macBurstTapKey(" Escape ", "then") == 53,
+          try macBurstTapKey("p", "then") == 35, try macBurstTapKey("enter", "first") == 36,
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "enter"], label: ""),
+          MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "then": "Return"], label: ""),
+          !MacFence.sensitive("key", ["__risk": "routine", "keys": "w:500", "first": "esc", "then": "p"], label: "") else {
+        throw AxonError("contract_test_failed", "A first/then tap key is misread, or a sensitive tap passes unchecked.")
+    }
+    // look: LookPolicy's limits, steps that add up exactly, half to even like .NET,
+    // refused by a click-tier grant (ClickTierAllows), and an input write.
+    do {
+        let one = try macLookSteps(dx: 40, dy: -7, ms: 0), many = try macLookSteps(dx: 40, dy: -7, ms: 100)
+        let half = try macLookSteps(dx: 5, dy: 0, ms: 16)
+        guard one.count == 1, one[0] == (40, -7), many.count == 12,
+              many.reduce(0, { $0 + $1.0 }) == 40, many.reduce(0, { $0 + $1.1 }) == -7,
+              half.map({ $0.0 }) == [2, 3], try macLookSteps(dx: 0, dy: 1, ms: 2000).count == 250,
+              MacTier.inputOperations.contains("look"), !MacTier.clickAllows("look", [:]), actingOps.contains("look") else {
+            throw AxonError("contract_test_failed", "look steps differ from LookPolicy, or look is not treated as input.")
+        }
+        for (dx, dy, ms) in [(0, 0, 100), (10001, 0, 100), (0, -10001, 100), (5, 5, -1), (5, 5, 2001)] {
+            do { _ = try macLookSteps(dx: dx, dy: dy, ms: ms); throw AxonError("contract_test_failed", "A look that must be refused was accepted: \(dx),\(dy),\(ms)") }
+            catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+        }
+    }
+    // at: 1 to 16 whole, rising moments within the burst; a chosen frame at the
+    // burst's end is taken just before release (FrameRequest.ParseAt, Due).
+    guard try macParseFrameAt(nil, totalMs: 1000) == nil, try macParseFrameAt("", totalMs: 1000) == nil,
+          try macParseFrameAt("500, 1000", totalMs: 1000) == [500, 1000], try macParseFrameAt([0, 250], totalMs: 1000) == [0, 250],
+          try macParseFrameAt((1...16).map { String($0 * 10) }.joined(separator: ","), totalMs: 1000)?.count == 16,
+          macFrameDue(1, count: 2, totalMs: 1000, at: [500, 1000]) == 960, macFrameDue(0, count: 2, totalMs: 1000, at: [500, 1000]) == 500,
+          macFrameDue(0, count: 4, totalMs: 2000, at: nil) == 500, macFrameDue(3, count: 4, totalMs: 2000, at: nil) == 1960 else {
+        throw AxonError("contract_test_failed", "Chosen frame moments are misread or mistimed.")
+    }
+    // crop/hud: fractions inside the window; the cut frame is the crop scaled to
+    // the cell width with the HUD inset, framed in white, at the bottom-right.
+    guard try macParseFractions(nil, "crop") == nil, try macParseFractions([0.5, 0.5, 0.5, 0.5], "crop") == [0.5, 0.5, 0.5, 0.5],
+          macCropRect(width: 200, height: 100, [0.5, 0.5, 0.5, 0.5]) == CGRect(x: 100, y: 50, width: 100, height: 50) else {
+        throw AxonError("contract_test_failed", "crop or hud fractions are misread.")
+    }
+    for refused: Any in [[0.5, 0.5, 0.6, 0.1], [-0.1, 0, 0.5, 0.5], [0, 0, 0, 0.5], [0, 0, 0.5], "0,0,1,1", [0, 0, "x", 1]] {
+        do { _ = try macParseFractions(refused, "crop"); throw AxonError("contract_test_failed", "crop fractions that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
+    do {
+        // Left half red, right half blue; the crop is the right half, the HUD the left.
+        let ctx = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        guard let cut = macCutFrame(ctx.makeImage()!, crop: [0.5, 0, 0.5, 1], hud: [0, 0, 0.5, 1], width: 300),
+              cut.width == 300, cut.height == 300,
+              let data = cut.dataProvider?.data as Data? else { throw AxonError("contract_test_failed", "A cut burst frame has the wrong size.") }
+        func pixel(_ x: Int, _ yFromTop: Int) -> (UInt8, UInt8, UInt8) { let o = yFromTop * cut.bytesPerRow + x * 4; return (data[o], data[o + 1], data[o + 2]) }
+        // Top-left is the blue crop; near the bottom-right corner is the red HUD inset.
+        // Colour management shifts exact values (blue reads 4,51,255), so the dominant channel decides.
+        let crop = pixel(10, 10), inset = pixel(300 - 4 - 10, 300 - 4 - 10)
+        guard crop.2 > 200 && crop.0 < 100, inset.0 > 200 && inset.2 < 100 else {
+            throw AxonError("contract_test_failed", "A cut burst frame shows the wrong part, or the HUD inset is misplaced.")
+        }
+    }
+    for refused in ["500,400", "500,500", "1001", "a", "-5", "1.5", "500,,600", (1...17).map { String($0) }.joined(separator: ",")] {
+        do { _ = try macParseFrameAt(refused, totalMs: 1000); throw AxonError("contract_test_failed", "Frame moments that must be refused were accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_arguments" { throw error } }
+    }
+    for refused in ["w+a", "cmd", "shift", "w:100", "a,b", "ctrl", "capslock", "nokey"] {
+        do { _ = try macBurstTapKey(refused, "first"); throw AxonError("contract_test_failed", "A first/then tap that must be refused was accepted: \(refused)") }
+        catch let error as AxonError { if error.code != "bad_keys" { throw error } }
+    }
     // Exercise the actual native fence in isolated project-local storage.
     // Refusals only: no fake live permission, application grant or input event.
     try MacFence.initialize()
@@ -929,6 +1216,8 @@ func macContractTest() throws {
         guard !MacInputLedger.recover() else { throw AxonError("contract_test_failed","Concurrent input cleanup bypassed the held lock.") }
     }
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed","Input lock was not released.") }
+    try macHoldContractTest()
+    try macVisibleRectContractTest()
     // Exercise the kernel lock across actual native processes, including owner
     // death. The child posts no desktop events and holds the lock until killed.
     let holder = Process(), output = Pipe(), input = Pipe()
@@ -944,6 +1233,18 @@ func macContractTest() throws {
         throw AxonError("contract_test_failed", "Native input-lock holder did not start.")
     }
     guard !MacInputLedger.recover() else { throw AxonError("contract_test_failed", "Cleanup overlapped another process's input lock.") }
+    // The hold thread's release honours another process's lock: its key-ups
+    // still go out (recorded here, never posted), and the journal is left for
+    // a confirmed cleanup.
+    do {
+        var lifted: [Int] = []
+        try MacInputLedger.save(["keys": [13], "buttons": [Int]()])
+        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }),
+              lifted == [13], (try MacInputLedger.read()["keys"] as? [Int]) == [13] else {
+            throw AxonError("contract_test_failed", "A hold release ignored another process's input lock.")
+        }
+        try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
+    }
     guard MacWorkers.terminateBeforeRetry(holder, expectedBirth: try macProcessStart(holder.processIdentifier)) else { throw AxonError("contract_test_failed", "Lock-holder exit was not confirmed.") }
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed", "Cleanup did not recover after lock-owner death.") }
     // The guardian's worker registry must also confirm a real child has exited
@@ -1077,6 +1378,24 @@ func macContractTest() throws {
           macTopWindowVerdict([overlay, behind, docWindow], point: at, expected: 5, pid: 7) == .covered else {
         throw AxonError("contract_test_failed", "The MenuBarAgent overlay rule passes the wrong windows.")
     }
+    // Notification Center's full-display layer is looked through only where the
+    // system-wide hit lands in the target; a banner under the point still covers.
+    let notice = MacStackRow(number: 8, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: display, own: false, notificationLayer: true)
+    let banner = MacStackRow(number: 10, owner: 9, ownerName: "Notification Center", layer: 21, alpha: 1, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), own: false)
+    guard macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 21, bounds: CGRect(x: 40, y: 40, width: 30, height: 20), displays: [display]),
+          !macIsNotificationLayer(ownerPath: macNotificationCenterPath, layer: 0, bounds: display, displays: [display]),
+          !macIsNotificationLayer(ownerPath: "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter", layer: 21, bounds: display, displays: [display]),
+          macTopWindowVerdict([notice, docWindow], point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .target,
+          macTopWindowVerdict(macLookThroughNotifications([notice, docWindow], point: at) { false }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([notice, behind, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
+          macTopWindowVerdict(macLookThroughNotifications([banner, notice, docWindow], point: at) { true }, point: at, expected: 5, pid: 7) == .covered,
+          macStrokeVerdict([notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { true }) == .target,
+          macStrokeVerdict([notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { false }) == .covered,
+          macStrokeVerdict([banner, notice, docWindow], point: at, window: 5, pid: 7, hitIsTarget: { true }) == .covered else {
+        throw AxonError("contract_test_failed", "Notification Center's full-display layer is looked through without a hit in the target, or a banner passes.")
+    }
     // #200: the Dock is known by its executable, whatever its localized owner name.
     let dockLayer = MacStackRow(number: 7, owner: 3, ownerName: "程序坞", layer: 20, alpha: 1, bounds: display, own: false, lookThrough: true)
     guard macIsLookThroughSystem(ownerName: "程序坞", ownerPath: macDockPath),
@@ -1101,6 +1420,21 @@ func macContractTest() throws {
           shortCard.allow.frame.maxX + MacDesign.promptButtonGap - 2 * MacDesign.promptRing <= shortCard.deny.frame.minX + 0.001 else {
         throw AxonError("contract_test_failed", "Access prompt content or layout differs.")
     }
+    // The live countdown (DesktopVisuals.cs PromptCountdown): same words, never
+    // negative, and a counting card lays out exactly like a still one, with the
+    // longest number on one line beside the buttons.
+    let counting = MacPromptCardView(message: "Allow this application for this session?\n\nCalculator", fallback: "x")
+    counting.secondsLeft = 5
+    let widest = NSAttributedString(string: MacDesign.promptCountdown(90), attributes: [.font: MacDesign.promptNoteFont]).size().width
+    guard MacDesign.promptCountdown(90) == "Denied automatically in 90 s", MacDesign.promptCountdown(1) == "Denied automatically in 1 s",
+          MacDesign.promptCountdown(0) == "Denied automatically in 0 s", MacDesign.promptCountdown(-3) == "Denied automatically in 0 s",
+          counting.card == shortCard.card, counting.frame == shortCard.frame, counting.allow.frame == shortCard.allow.frame,
+          widest <= counting.noteWidth, shortCard.secondsLeft == -1 else {
+        throw AxonError("contract_test_failed", "The access card countdown differs from Windows or moves the card's layout.")
+    }
+    // record_human is Windows-only: the Mac host refuses it as an unknown operation, without side effects.
+    do { _ = try dispatchOp("record_human", [:]); throw AxonError("contract_test_failed", "The Mac host accepted record_human.") }
+    catch let error as AxonError where error.code == "unknown_op" {}
     // The window glow's maths (pure; nothing is shown).
     let glowWindow = CGRect(x: 46, y: 46, width: 300, height: 200)
     guard MacGlowShape.alpha(0) > 0.8, MacGlowShape.alpha(MacGlowShape.reach) == 0, MacGlowShape.alpha(-MacGlowShape.lip * 1.6) == 0, MacGlowShape.alpha(-MacGlowShape.lip) < 0.05,
@@ -1198,7 +1532,7 @@ func macContractTest() throws {
           MacBarPlacement.avoid(hud: barAtTop, target: CGRect(x: 700, y: 830, width: 0, height: 4), work: barWork) == nil else {
         throw AxonError("contract_test_failed", "Bar avoidance differs from WindowGeometry.AvoidHud.")
     }
-    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
+    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "indexed clicks only where the control shows", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
 }
 
 func macMoveCursor(_ point: CGPoint, _ args: [String: Any]) throws -> [String: Any] {
@@ -1235,8 +1569,9 @@ func macScroll(_ args: [String:Any]) throws -> [String:Any] {
             guard AXUIElementPerformAction(element,"AXScrollToVisible" as CFString) == .success else { throw AxonError("input_outcome_unknown","The provider did not confirm scrolling. Observe before continuing.") }
             return ["method":"ax_scroll_to_visible"]
         }
-        guard let r = axRect(element) else { throw AxonError("no_click_point","The observed scroll target has no rectangle.") }
-        point = CGPoint(x:r[0]+r[2]/2,y:r[1]+r[3]/2)
+        guard axRect(element) != nil else { throw AxonError("no_click_point","The observed scroll target has no rectangle.") }
+        guard let shown = macVisibleCentre(element) else { throw AxonError("no_click_point","That control is scrolled out of view, so the wheel would turn over something else. No scroll was sent.","Scroll the pane around it instead, or use into_view where the control supports it.") }
+        point = shown
     }
     _ = try macMoveCursor(point,args)
     try macCheckTargetPoint(point,args)
@@ -1283,7 +1618,9 @@ func macEnsureTyping(_ args: [String: Any]) throws {
         }
         if outcome != .success && axBool(target, kAXFocusedAttribute as String) != true {
             if let r = axRect(target), r[2] > 0, r[3] > 0 {
-                let pt = CGPoint(x: Double(r[0] + r[2] / 2), y: Double(r[1] + r[3] / 2))
+                guard let pt = macVisibleCentre(target) else {
+                    throw AxonError("no_click_point", "That control did not take focus and is scrolled out of view, so a click would land on something else. No click and no text were sent.", "Scroll the pane around it until it shows, observe again, then type.")
+                }
                 _ = try macMoveCursor(pt, args)
                 try macCheckTargetPoint(pt, args)
                 let src = CGEventSource(stateID: .hidSystemState)
@@ -1624,7 +1961,7 @@ func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [St
         throw AxonError("window_capture_unavailable", "No frame could be captured for the contact sheet.", "Bring the window forward and observe again.")
     }
     let cw = first.width, ch = first.height, gap = 4
-    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : 3
+    let cols = frames.count <= 3 ? frames.count : frames.count == 4 ? 2 : frames.count <= 9 ? 3 : 4
     let rows = (frames.count + cols - 1) / cols
     let sw = cols * cw + (cols - 1) * gap, sh = rows * ch + (rows - 1) * gap
     guard let ctx = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,
