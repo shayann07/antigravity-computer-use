@@ -13,6 +13,11 @@ state, restart the host or interrupt the requested task to investigate it.
 - `ask_human_before_resume`: an older native helper still reports a pause. There is no Resume. Ask the human to press Esc, then run `ready` for a fresh task.
 - `renew_task_and_continue` (`session_limit`): the session time or action budget ran out and no input was sent. Run `end`, then `ready --session-handle H`, observe again and continue from the first unfinished step.
 - `native_update_required`: the native controls are older than this runtime and still hold Stop. Report it; the operator installs the update.
+- `ask_then_restart_controller` (`session_unresponsive`): the controller runs but no longer answers. Ask in chat whether you may restart Computer Use.
+  After a yes, run `DESKTOP_COMMAND restart --approved` once yourself, then `ready`. Do not hand the person a file to open or a process to close.
+  A Stop stays in force. `restart_unverified` means nothing was ended: report it.
+- `ready_to_restart_controller`: nothing is running. Run `ready`; no approval is needed.
+- `start_on_visible_desktop`: ask the same question; after a yes run `shutdown`, then `ready` once. Only a repeat of this reply needs the person to open the starter.
 - `inspect_diagnostics`: run `DESKTOP_COMMAND diagnostics` once, report the incident ID and stop repeating startup. Do not invent an Antigravity Sidecar panel or repeatedly ask the user to rerun the starter.
 - `resolve_version_mismatch` or `client_build_mismatch:true`: the selected skill and running service use different builds. Stop and report the mismatch; do not interrupt another task, overwrite a project pin or restart repeatedly. An operator can reconcile the intended deployment before retrying.
 - `end_unsent_task`: a Stop left by an earlier controller arrived while your task was open, and your task never sent input. Call `end` once, then `ready`.

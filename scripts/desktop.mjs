@@ -15,7 +15,7 @@ import {reportDraft,reportSubmit,reportNever,CATEGORIES} from './agent-report.mj
 import {scheduleUpdates} from '../server/auto-update.mjs';
 import {Incidents} from '../server/incidents.mjs';
 import {desktopCommand} from './install.mjs';
-import {recoveryAdvice,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
+import {recoveryAdvice,recordedProcessAlive,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
 import {withRecovery} from '../server/recovery-guide.mjs';
 import {runPlan,loadPlan} from '../server/plan-runner.mjs';
 import {superviseSidecar,sidecarEnabled,waitForSidecarController,markSupervisor,sidecarWaitMs} from './sidecar-supervision.mjs';
@@ -40,6 +40,7 @@ export const commandList=()=>[...LIFECYCLE.map(entry=>entry.command==='describe'
 const LIFECYCLE=[
   {command:'start',description:'Start or reconnect to this exact installed build. No arguments. Never clears emergency Stop or changes the installed permission policy.',inputSchema:EMPTY_INPUT},
   {command:'serve',description:'Run the exact installed service in the foreground. For an interactive host terminal use run_command IsDaemon:true and WaitMsBeforeAsync:1000. Windows exebox terminals need the installed App sidecar or local starter. No permission/data overrides. Reuses only a matching live build/policy.',inputSchema:EMPTY_INPUT},
+  {command:'restart',description:'Only after the person agreed in chat: end this installation\'s controller when it runs but no longer answers, then start a fresh one. Sends no input, keeps any Stop and leaves a controller that answers alone. Run ready afterwards.',usage:'restart --approved',inputSchema:{type:'object',properties:{approved:{type:'boolean'}},required:['approved'],additionalProperties:false}},
   {command:'shutdown',description:'Shut down the native service after input cleanup. No arguments. Preserves an uncertain Stop for inspection.',inputSchema:EMPTY_INPUT},
   {command:'plan',description:'Run a long pre-computed list of steps (drawing, form filling, data entry) as consecutive run batches of at most 8, with a progress ledger. Resumes without replaying input, re-observes after a spoiled frame, halts on any other refusal, and returns a frame every --checkpoint-every batches (default 6) for you to check before running the same command again. --renew-budget N (default 1) lets it end and restart the task at most N times when the 200-action budget runs out; the reply then carries the new task token. If a batch was sent but its outcome was never recorded, it halts with plan_batch_unconfirmed instead of sending it again; look, then pass --resolve-pending landed or none.',usage:'plan --hwnd H --observation-id F --plan-file STEPS.json --ledger LEDGER.json --reason TEXT [--checkpoint-every N] [--renew-budget N] [--resolve-pending landed|none]',inputSchema:{type:'object',properties:{hwnd:{type:'integer'},observation_id:{type:'string'},plan_file:{type:'string'},ledger:{type:'string'},reason:{type:'string'},checkpoint_every:{type:'integer',minimum:1,maximum:50},renew_budget:{type:'integer',minimum:0,maximum:10},resolve_pending:{type:'string',enum:['landed','none']}},required:['hwnd','observation_id','plan_file','ledger','reason'],additionalProperties:false}},
   {command:'report_draft',description:'After end, and only if you noticed a problem in the skill or runtime: build the exact GitHub issue text from 1 to 3 findings. Read-only; scrubs paths, emails, URLs, window titles and long numbers; checks open agent-report issues for a duplicate. Show the returned title and body to the user and ask once: Yes / Not now / Never ask. status disabled or daily_limit means do not ask.',usage:'report_draft --finding "CATEGORY: one line of at most 200 characters" [--finding ...]',inputSchema:{type:'object',properties:{finding:{type:'array',maxItems:3,items:{type:'string',maxLength:210,description:'CATEGORY: line; CATEGORY is one of '+CATEGORIES.join(', ')}}},required:['finding'],additionalProperties:false}},
@@ -291,10 +292,11 @@ export async function main(){
   if(command==='ready')startup=readyOptions(args);
   else if(TOOLS.some(tool=>tool.name==='computer_'+command))validate('computer_'+command,args);
   else if(command==='plan')validatePlanArguments(args);
+  else if(command==='restart'){if(args.approved!==true)throw Object.assign(Error('Ask the person in chat first. After a yes, run restart --approved.'),{code:'bad_arguments'});}
   else if(Object.keys(args).length)throw Object.assign(Error('This lifecycle command takes no arguments.'),{code:'bad_arguments'});
   const policy=applyDeployment(loadDeployment());
   const file=path.join(dataDir(),'desktop-session.json');
-  if(command==='start'||command==='serve'||command==='ready'){
+  if(command==='start'||command==='serve'||command==='ready'||command==='restart'){
     // A live service already owns/prepared its private directory. Reapplying
     // ACLs across that tree races its atomic diagnostic journal publication.
     // Verify the private root when reconnecting; the service owns initialization.
@@ -304,9 +306,8 @@ export async function main(){
       // runs, or while an update or install holds it, and takes over when that
       // ends. Exiting instead left it down for the rest of the App session.
       const {serveDesktop}=await import('../server/desktop-service.mjs');
-      const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
       markSupervisor(path.dirname(dataDir()));
-      const outcome=await superviseSidecar({installRoot:path.dirname(dataDir()),releaseRoot:fileURLToPath(new URL('..',import.meta.url)),alive,
+      const outcome=await superviseSidecar({installRoot:path.dirname(dataDir()),releaseRoot:fileURLToPath(new URL('..',import.meta.url)),
         probe:saved=>request(saved,'status',{},1500,policy.permission_mode),
         serve:()=>serveDesktop({idlePolicy:policy.idle_policy||'shutdown'}),
         onWait:reason=>printReply({ok:true,service_mode:'standby',waiting_for:reason,build_version:VERSION,build_id:BUILD_ID})});
@@ -318,6 +319,10 @@ export async function main(){
       const cancel=scheduleUpdates(policy);outcome.server.once('close',cancel);
       printReply({ok:true,...outcome.status(),service_mode:'foreground',requires_background_execution:true});return;
     }
+    if(command==='restart'){
+      const {endUnresponsiveController}=await import('./approved-restart.mjs');
+      await endUnresponsiveController({file,directory:dataDir(),probe:session=>request(session,'status',{},5000,policy.permission_mode)});
+    }
     let existing,saved;
     try{saved=JSON.parse(fs.readFileSync(file));saved.task_token=taskToken;existing=await request(saved,'status',{},1500,policy.permission_mode);}catch{}
     if(existing?.ok){
@@ -327,9 +332,8 @@ export async function main(){
     }
     // An unresponsive live service may still be controlling the desktop. Never
     // replace its capability file or create a competing guardian after timeout.
-    if(Number.isSafeInteger(saved?.pid)&&saved.pid>0){
-      let alive=true;try{process.kill(saved.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-      if(alive)throw Object.assign(Error('The existing desktop service is still running but did not answer. Do not start another controller. Wait for recovery or use the local Stop control; no replacement was launched.'),{code:'session_unresponsive'});
+    if(recordedProcessAlive(saved?.pid,file)){
+      throw Object.assign(Error('The existing desktop service is still running but did not answer. No replacement was launched and no input was sent. Ask the person in chat whether you may restart it; after a yes, run `restart --approved` yourself.'),{code:'session_unresponsive'});
     }
     if(command==='serve'){
       const {serveDesktop}=await import('../server/desktop-service.mjs');
@@ -343,7 +347,7 @@ export async function main(){
     // With the App sidecar on, its controller is the one to use: a controller
     // started here would live in the agent's terminal, which the App ends with
     // the command. The sidecar comes back within seconds of any exit.
-    const sidecarWait=sidecarEnabled(policy)?sidecarWaitMs(path.dirname(dataDir()),{alive:pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}}}):0;
+    const sidecarWait=sidecarEnabled(policy)?sidecarWaitMs(path.dirname(dataDir())):0;
     if(sidecarWait>0){
       const ready=await waitForSidecarController({timeoutMs:sidecarWait,found:async()=>{
         const session=JSON.parse(fs.readFileSync(file));session.task_token=taskToken;

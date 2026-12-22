@@ -240,7 +240,7 @@ test('ready keeps the visible-desktop handoff explicit across repeated failed ca
  const runtime={state:'idle',status:()=>({state:'idle'}),guardian:{proc:null},async showControls(){calls++;throw Object.assign(Error('Isolated desktop'),{code:'desktop_context_unavailable'});}};
  for(let i=0;i<2;i++){
   const result=await Runtime.prototype.ready.call(runtime);
-  assert.equal(result.next_action,'human_start_on_visible_desktop');
+  assert.equal(result.next_action,'start_on_visible_desktop');
   assert.equal(result.guardian_running,false);assert.equal(result.controls_visible,null);assert.equal(result.ready,false);
  }
  assert.equal(calls,1);assert.equal(runtime.state,'idle');
@@ -325,7 +325,7 @@ test('isolated-desktop guardian errors survive startup and never report visible 
 test('a controller off the visible desktop never claims a Stop that is not there',async()=>{
  const runtime={state:'idle',status:()=>({state:'idle'}),guardian:{proc:null},async showControls(){throw Object.assign(Error('Isolated desktop'),{code:'desktop_context_unavailable'});}};
  const result=await Runtime.prototype.ready.call(runtime);
- assert.equal(result.next_action,'human_start_on_visible_desktop');
+ assert.equal(result.next_action,'start_on_visible_desktop');
  assert.doesNotMatch(result.error.message,/latched/i);
  assert.match(result.error.message,/normal desktop/);assert.match(result.error.message,/then run ready again/);assert.match(result.error.message,/No input was sent/);
 });

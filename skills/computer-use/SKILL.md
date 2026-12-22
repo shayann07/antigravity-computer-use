@@ -37,11 +37,12 @@ If your own task is orphaned with zero grants and no input held, and you lost it
 A lost response does not justify replaying an input action.
 
 - If the combined call returned an error, follow its recovery. On plain `ready:true`, use `apps` or `launch --observe` to find the target.
-- If `ready:false`, perform only the returned `next_action`, then stop or wait as instructed. Do not invent a recovery path.
-- Every blocked reply carries a `recovery` object (`actor`, the exact `command` or a `reason`, and `safe_when`). Follow it instead of guessing.
-- `human_start_on_visible_desktop`: ask the human to open **`{{CONTROLLER_START}}`** once on their normal desktop. Do not switch desktops or repeatedly start helpers.
-  If controls still fail, collect diagnostics and report the incident instead of inventing another launch method.
-- If the launcher fails, report its exact error and stop.
+- If `ready:false`, perform only the returned `next_action`, then stop or wait as instructed.
+- Every blocked reply carries a `recovery` object (`actor`, the exact `command` or a `reason`, and `safe_when`). Follow it.
+- `ask_then_restart_controller`: ask in chat; on a yes run `restart --approved`, then `ready`.
+- `start_on_visible_desktop`: ask in chat; on a yes run `shutdown`, then `ready`. If repeated, the human opens **`{{CONTROLLER_START}}`** once.
+  If controls still fail, run diagnostics and report the incident; use no other launch method.
+- If the launcher fails, report its error and stop.
 
 ## The loop
 

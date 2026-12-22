@@ -16,7 +16,7 @@ import {fileURLToPath} from 'node:url';
 import {ipcEndpoint} from './platform.mjs';
 import {Incidents} from './incidents.mjs';
 import {scheduleUpdates} from './auto-update.mjs';
-import {recoveryAdvice,safeWaitMetrics} from './recovery.mjs';
+import {recoveryAdvice,recordedProcessAlive,safeWaitMetrics} from './recovery.mjs';
 
 const IMAGE_LIMIT=50;
 const IMAGE_RETENTION=`newest ${IMAGE_LIMIT} images; copy one elsewhere to keep it`;
@@ -71,8 +71,7 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
     if(fs.existsSync(file)){
       const previous=JSON.parse(fs.readFileSync(file,'utf8'));
       if(!Number.isSafeInteger(previous.pid)||previous.pid<=0)throw Object.assign(Error('Invalid saved controller metadata; inspect it before recovery.'),{code:'invalid_session_metadata'});
-      let alive=true;try{process.kill(previous.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
-      if(alive)throw Object.assign(Error('A live controller already owns the saved session. No replacement was created.'),{code:'service_already_running'});
+      if(recordedProcessAlive(previous.pid,file))throw Object.assign(Error('A live controller already owns the saved session. No replacement was created.'),{code:'service_already_running'});
     }
     runtime??=new Runtime();initialized=true;await runtime.prepare?.();
     if(ownership.lost)throw Object.assign(Error('Controller ownership was lost during startup.'),{code:'service_ownership_lost'});

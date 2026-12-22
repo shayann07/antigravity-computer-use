@@ -48,7 +48,7 @@
     {
       "path": "server/sessions.mjs",
       "upstream_sha256": "09563923bcd19974f2882855c8b23883038e13942c6583c861b4e22cc274ebe0",
-      "local_sha256": "0ebd2cd5f29629e47ea4b6359c1fbd9b5fd4cdb6522d2137c6bb7372a2720655",
+      "local_sha256": "b46f06adfee9c3547ac03e3b6a8ddfaba245709990772fb4d2b5289d7b6f97c5",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "5b3d09f72e05650ad4b83c33d5881e574c84a489335af9a5d59ed603a34c7074"
+      "sha256": "302394ddf68f6684b265bd780a6cf84c46ce519a8107c30ddc1925aaaadc88a2"
     },
     {
       "path": "server/mcp.mjs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "4fa978e2d321a8947aceb529673f4a7c326dfe7cb80b87e6faba91c3620016b4"
+      "sha256": "c2a8db0393085bcde70be2966572d4bc05c0c5114b3da9ceae3c32bf6b8f612d"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "2ff3c04c4ab5669e984c7f02d819601bb670fa6c72d06dd86ee2925a85d26bce"
+      "sha256": "bae345b313ea459d635c042274939c3e3074317ab86ccdd194bbe622367062e0"
     },
     {
       "path": "server/version.mjs",
@@ -364,11 +364,11 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "9234b22b7a1227540db2a802ba67c1252818c6f6339f80042702563cd82749b7"
+      "sha256": "a052ea87bcc3b0b26e16772b8820207de5eb85cc3177b6cca008df3c9a9fe5fd"
     },
     {
       "path": "scripts/install-cleanup.mjs",
-      "sha256": "33e17d0f37044adcb641e9ef18a6377d86cb9cd32ba5307a695000f2870a5763"
+      "sha256": "31e475a3c8725669b8a92fd4723a9b2360c049ee00d317fc2ef228a1001b7a15"
     },
     {
       "path": "tests/install-cleanup.test.mjs",
@@ -376,7 +376,7 @@
     },
     {
       "path": "scripts/rollback.mjs",
-      "sha256": "964399a4cf685a5c7eb57df1741a813f190aff55f8d25cd4eaaa2744d864f022"
+      "sha256": "2d762a82d306352fe133f51ae1b365082d2c762cd9a6546fb1c36404d9ca74c0"
     },
     {
       "path": "scripts/verify-install.mjs",
@@ -624,7 +624,7 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "092c0b2085cca0147728db7c4268d8dc7a7ff6b520753b3d3af2ea9530321564"
+      "sha256": "07f33b2ab1238824c4edbcd5a7b4a540955c4b2793e52e733471770166b24b01"
     },
     {
       "path": "docs/MACOS.md",
@@ -640,7 +640,7 @@
     },
     {
       "path": "server/incidents.mjs",
-      "sha256": "aa8b4f426e3eb32f452f74a8b973c3cfa81d52f5fbeaa7e691f89b7a14064702"
+      "sha256": "d08f8ff750e9a07b7e9fa25ea19e783c17954e9f90a7b0fee4fc95650b46cd83"
     },
     {
       "path": "scripts/update.mjs",
@@ -656,7 +656,7 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "654293fa8066e5a8e18d09eba0e4bebc567f48fdeaa4cfcc5861554869047ed2"
+      "sha256": "57a01e89f37c3ff6bac0639fa3b1294fe8cf4c607835046ca55256cd5f363560"
     },
     {
       "path": "tests/update-transaction.test.mjs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "5dacf793799ab017081baaaa7035faef5170645cf7920b9d8de570c11315dfb9"
+      "sha256": "e15247c7adb1d5696a7527ecba760b96d1dd4d6750ec0e1e9a27bfcea4b42e9f"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
@@ -928,7 +928,7 @@
     },
     {
       "path": "server/task-coordinator.mjs",
-      "sha256": "c47b67dc206ed155f09901fbfece1e7629c05729d001fffdb597ac361c0d5c30"
+      "sha256": "b35f004c474020ea24d5fa04068d50d10a2a68e3fb9320e42860b24c9d3db166"
     },
     {
       "path": "tests/task-coordinator.test.mjs",

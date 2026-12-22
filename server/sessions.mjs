@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dataDir } from './build.mjs';
 import { acquireServiceLease, createStandbyLease } from './service-lease.mjs';
+import { recordedProcessAlive } from './recovery.mjs';
 
 // Liveness is the pid, not the clock: a session sitting idle for ten
 // minutes is still running, still owns its banner row, and must not have its
@@ -35,17 +36,10 @@ export class LeaseBusy extends Error {
   }
 }
 
-function pidAlive(pid) {
-  if (!pid) return false;
-  if (pid === process.pid) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM means it exists and belongs to someone else, which still counts.
-    return !err || err.code !== 'ESRCH';
-  }
-}
+// With a record file, an id that another program took over since the record
+// was written does not count. Peers pass none: they are labels, and a silent
+// one is dropped by age.
+const pidAlive=(pid,file)=>recordedProcessAlive(Number(pid),file);
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -184,7 +178,7 @@ export class Sessions {
   holder() {
     const rec = readJson(this.lease);
     if (!rec) return null;
-    if (!this.alive(Number(rec.pid))) return null;
+    if (!this.alive(Number(rec.pid), this.lease)) return null;
     return rec;
   }
 
@@ -205,7 +199,7 @@ export class Sessions {
       const rec = readJson(this.lease);
       // An unreadable record can be another writer's partially published lease.
       // A live owner is never displaced merely because an action is slow.
-      const dead = rec && Number.isSafeInteger(rec.pid) && rec.pid>0 && rec.pid<=4294967295 && !this.alive(rec.pid);
+      const dead = rec && Number.isSafeInteger(rec.pid) && rec.pid>0 && rec.pid<=4294967295 && !this.alive(rec.pid, this.lease);
       if(dead){const failure=new Error('A prior input owner exited without releasing its lease. Complete verified task recovery before retrying.');failure.code='input_lease_stale';throw failure;}
       return false;
     }
@@ -226,12 +220,12 @@ export class Sessions {
     // recycle that old PID for this new helper; its live handle then proves a
     // different process, not resurrection of the old owner. No caller flag can
     // supply that identity. Every other live PID remains a refusal.
-    if(this.alive(pid))throw Error('Prior input owner is not confirmed gone.');
+    if(this.alive(pid,this.lease))throw Error('Prior input owner is not confirmed gone.');
     fs.mkdirSync(this.inputFence,{recursive:true});const fence=await this.acquireInputLease(this.inputFence);
     try{
       fence.assertHeld();let raw;try{raw=fs.readFileSync(this.lease,'utf8');}catch(error){if(error.code==='ENOENT')return {cleared:false};throw error;}
       let record;try{record=JSON.parse(raw);}catch{throw Error('Prior input lease metadata is invalid.');}
-      if(raw!==before||!Number.isSafeInteger(record?.pid)||record.pid!==pid||this.alive(pid)&&fence.pid!==pid)throw Error('Prior input owner is not confirmed gone.');
+      if(raw!==before||!Number.isSafeInteger(record?.pid)||record.pid!==pid||this.alive(pid,this.lease)&&fence.pid!==pid)throw Error('Prior input owner is not confirmed gone.');
       fs.unlinkSync(this.lease);fence.assertHeld();return {cleared:true};
     }finally{await fence.release();}
   }

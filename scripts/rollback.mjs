@@ -9,7 +9,7 @@ export function readConfigFile(file){
  return value;
 }
 import {acquireServiceLease} from '../server/service-lease.mjs';
-import {readStopLatch,serviceStopHint} from '../server/recovery.mjs';
+import {readStopLatch,recordedProcessAlive,serviceStopHint} from '../server/recovery.mjs';
 // The backup's copy of the launcher's Node runtime. install-cleanup.mjs removes
 // it from older backups and keeps their small text files.
 export const RUNTIME_COPY='prior-cu-node.exe';
@@ -92,8 +92,7 @@ if(stop?.unconfirmed||stop?.invalid)throw Error('stop_recovery_required_before_r
 if(readTaskState(path.join(root,'data','task-state.json')))throw Error(`task_open_finish_before_rollback: a task is still open; no configuration was changed. ${serviceStopHint(root)}`);
 const sessionFile=path.join(root,'data/desktop-session.json');if(fs.existsSync(sessionFile)){
  const session=JSON.parse(fs.readFileSync(sessionFile,'utf8'));if(!Number.isSafeInteger(session.pid)||session.pid<=0)throw Error('Invalid live-session metadata; inspect before rollback.');
- let alive=true;try{process.kill(session.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}
- if(alive)throw Error(`A desktop service is still running; no configuration was changed. ${serviceStopHint(root)}`);
+ if(recordedProcessAlive(session.pid,sessionFile))throw Error(`A desktop service is still running; no configuration was changed. ${serviceStopHint(root)}`);
 }
 }
 // Parse every configuration file, live and backed up, before restoring the

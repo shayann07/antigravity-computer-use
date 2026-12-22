@@ -7,9 +7,9 @@
 // task, approved apps or an unknown state is left alone; the installer's own
 // refusal then explains what to do.
 import fs from 'node:fs';import path from 'node:path';import {spawnSync} from 'node:child_process';
+import {recordedProcessAlive} from '../server/recovery.mjs';
 
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-export const processAlive=pid=>{if(!Number.isSafeInteger(pid)||pid<=0)return false;try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
 
 // Runs one lifecycle command through the installation's own launcher and
 // returns its JSON reply, or null when it gives none.
@@ -21,13 +21,13 @@ export function launcherCommand(root,command,{run=spawnSync,timeout=30000}={}){
  try{return line?JSON.parse(line):null;}catch{return null;}
 }
 
-export async function holdIdleController(root,{acquireLease,command=(name)=>launcherCommand(root,name),alive=processAlive,sleep=pause,attempts=3}={}){
+export async function holdIdleController(root,{acquireLease,command=(name)=>launcherCommand(root,name),alive=recordedProcessAlive,sleep=pause,attempts=3}={}){
  const data=path.join(root,'data');
  if(!fs.existsSync(data))return null;
  const session=path.join(data,'desktop-session.json');
  for(let attempt=0;attempt<attempts;attempt++){
   let pid=null;try{pid=JSON.parse(fs.readFileSync(session,'utf8')).pid;}catch{}
-  if(alive(pid)){
+  if(alive(pid,session)){
    const status=command('status');
    if(status?.ok!==true||status.task_open!==false||status.approved_apps?.length||!['idle','stopped'].includes(status.state))return null;
    const closed=command('shutdown');

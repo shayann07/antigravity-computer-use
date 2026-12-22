@@ -136,14 +136,14 @@ test('the installer releases the held controller even when the install fails',as
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('an unreachable controller tells the agent to run ready again when the sidecar restarts it, and the human otherwise',async()=>{
+test('an unreachable controller tells the agent to run ready again with or without the sidecar',async()=>{
  const {failureReply}=await import('../scripts/desktop.mjs');const {withRecovery}=await import('../server/recovery-guide.mjs');
  const lost=()=>Object.assign(Error('unreachable'),{code:'session_unavailable'});
  const withSidecar=withRecovery(failureReply(lost(),{sidecar:()=>true}));
  assert.equal(withSidecar.next_action,'ready_after_sidecar_restart');assert.equal(withSidecar.replay_allowed,false);
  assert.equal(withSidecar.recovery.actor,'agent');assert.equal(withSidecar.recovery.command,'ready');
  const manual=withRecovery(failureReply(lost(),{sidecar:()=>false}));
- assert.equal(manual.next_action,'human_restart_controller');assert.equal(manual.recovery.actor,'human');
+ assert.equal(manual.next_action,'ready_to_restart_controller');assert.equal(manual.recovery.actor,'agent');assert.equal(manual.recovery.command,'ready');
 });
 
 // The lease codes the supervisor waits on come from the real ownership helper.
