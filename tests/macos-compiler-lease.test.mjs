@@ -7,7 +7,9 @@ function fixture(t,source){
  const base=fs.mkdtempSync(path.join(testDirectory('tmp'),'compiler-lease-'));const directory=path.join(base,'lease');fs.mkdirSync(directory);const script=path.join(base,'inert-helper.mjs');fs.writeFileSync(script,source);let child;
  const spawnProcess=(_helper,_args,options)=>child=spawn(process.execPath,[script],options);
  t.after(async()=>{
-  if(child&&child.exitCode===null&&child.signalCode===null){const exited=new Promise(resolve=>child.once('close',resolve));child.stdin?.destroy();child.kill();await exited;}
+  if(child&&child.exitCode===null&&child.signalCode===null){const exited=new Promise(resolve=>child.once('close',resolve));
+   // The lease unrefs its helper; ref it again so waiting for close keeps the loop alive.
+   child.ref?.();child.stdin?.destroy();child.kill();await exited;}
   fs.rmSync(base,{recursive:true,force:true});
  });
  return {directory,base,spawnProcess,get child(){return child;}};
