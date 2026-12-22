@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "ff704c71fa8b1771e690535fda512facf2f0fe100063bc45863eb864ae0b201c"
+      "sha256": "4fa978e2d321a8947aceb529673f4a7c326dfe7cb80b87e6faba91c3620016b4"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -492,7 +492,7 @@
     },
     {
       "path": "skills/computer-use/references/recovery.md",
-      "sha256": "23d340c0540503e99df737cff3159e9b231eba0905a42d3fbed8049c8e82d940"
+      "sha256": "2f6d2f9bd90242dfd06062229001dbb5f547e9f5276d707c3b6dc1c7664f6ac7"
     },
     {
       "path": "scripts/measure-run.mjs",
@@ -908,7 +908,7 @@
     },
     {
       "path": "tests/task-ownership.test.mjs",
-      "sha256": "484abbc63a1ffb9034def54814ab7c39c09be5bf8e4261e8a43c2fe6eb63175a"
+      "sha256": "d6baeb6e8b9d1b26bac2c061a13a5e3bb01a873f61393b57c9de502bd5c3de1d"
     },
     {
       "path": "tests/installation-location.test.mjs",
