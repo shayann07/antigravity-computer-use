@@ -37,6 +37,8 @@ test('restart never ends a process it cannot prove is this controller, or one th
  try{
   assert.deepEqual(await endUnresponsiveController({...base,alive:()=>false}),{ended:false});
   assert.deepEqual(await endUnresponsiveController({...base,probe:async()=>({ok:true})}),{ended:false,answered:true});
+  assert.deepEqual(await endUnresponsiveController({...base,probe:async()=>({ok:false,error:{code:'x'}})}),{ended:false,answered:true},'a refusal is an answer');
+  let calls=0;assert.deepEqual(await endUnresponsiveController({...base,probe:async()=>{if(++calls===3)fs.writeFileSync(file,JSON.stringify({pid:4242,secret:'new controller'}));throw Error('silent');}}),{ended:false},'the record changed meanwhile');
   await assert.rejects(endUnresponsiveController({...base,confirmed:()=>false}),{code:'restart_unverified'});
   await assert.rejects(endUnresponsiveController({...base,acquireLease:async()=>({release:async()=>{}})}),{code:'restart_unverified'});
   await assert.rejects(endUnresponsiveController({...base,acquireLease:async()=>{throw Object.assign(Error('slow'),{code:'service_lease_timeout'});}}),{code:'restart_unverified'});

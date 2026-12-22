@@ -40,7 +40,7 @@ A lost response does not justify replaying an input action.
 - If `ready:false`, perform only the returned `next_action`, then stop or wait as instructed.
 - Every blocked reply carries a `recovery` object (`actor`, the exact `command` or a `reason`, and `safe_when`). Follow it.
 - `ask_then_restart_controller`: ask in chat; on a yes run `restart --approved`, then `ready`.
-- `start_on_visible_desktop`: ask in chat; on a yes run `shutdown`, then `ready`. If repeated, the human opens **`{{CONTROLLER_START}}`** once.
+- `start_on_visible_desktop`: ask in chat; on a yes run `end`, `shutdown`, `ready`. If repeated, the human opens **`{{CONTROLLER_START}}`** once.
   If controls still fail, run diagnostics and report the incident; use no other launch method.
 - If the launcher fails, report its error and stop.
 

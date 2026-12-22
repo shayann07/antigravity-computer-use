@@ -322,7 +322,7 @@ export function launcherSource(release){return `import {main,encodeReply,recorde
 export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease,cleanup=cleanAfterInstall}={}){
  const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
  let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
- const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
+ const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(error=>{if(error?.code==='controller_lease_held')throw error;return null;}):null;
  try{
   const installed=install(options);
   // The install is committed; clearing out older ones is best effort only.

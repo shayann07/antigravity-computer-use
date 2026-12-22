@@ -327,7 +327,7 @@ test('a controller off the visible desktop never claims a Stop that is not there
  const result=await Runtime.prototype.ready.call(runtime);
  assert.equal(result.next_action,'start_on_visible_desktop');
  assert.doesNotMatch(result.error.message,/latched/i);
- assert.match(result.error.message,/normal desktop/);assert.match(result.error.message,/then run ready again/);assert.match(result.error.message,/No input was sent/);
+ assert.match(result.error.message,/normal desktop/);assert.match(result.error.message,/run end, shutdown, then run ready again/);assert.match(result.error.message,/No input was sent/);
 });
 test('streamed release metadata refuses oversized bodies before buffering all chunks',async()=>{
  let chunks=0;const reply={ok:true,body:(async function*(){for(let i=0;i<20;i++){chunks++;yield Buffer.alloc(8);}})()};await assert.rejects(readBoundedJSON(reply,12),/update_metadata_size/);assert.equal(chunks,2);

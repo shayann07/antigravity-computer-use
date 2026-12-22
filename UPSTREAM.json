@@ -48,7 +48,7 @@
     {
       "path": "server/sessions.mjs",
       "upstream_sha256": "09563923bcd19974f2882855c8b23883038e13942c6583c861b4e22cc274ebe0",
-      "local_sha256": "b46f06adfee9c3547ac03e3b6a8ddfaba245709990772fb4d2b5289d7b6f97c5",
+      "local_sha256": "3d246e209f03fd40311a4caf1da973492da0f1e62d14c97a3c0649beeaabfb20",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "302394ddf68f6684b265bd780a6cf84c46ce519a8107c30ddc1925aaaadc88a2"
+      "sha256": "23a4a6d2e8d84da0f9c88b193422d8cd95e8506e09d0ab1bb2adcf5f5ed07c08"
     },
     {
       "path": "server/mcp.mjs",
@@ -364,7 +364,7 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "a052ea87bcc3b0b26e16772b8820207de5eb85cc3177b6cca008df3c9a9fe5fd"
+      "sha256": "723e00cef27a92a6c4d9f87949f0b01b8aac346dd43686427c7b951b4ec6a00f"
     },
     {
       "path": "scripts/install-cleanup.mjs",
@@ -624,11 +624,11 @@
     },
     {
       "path": "skills/computer-use/SKILL.md",
-      "sha256": "07f33b2ab1238824c4edbcd5a7b4a540955c4b2793e52e733471770166b24b01"
+      "sha256": "5c9435034ae7972d6d95e7a477df2db75aee2c461a24a532146dc5280164d67b"
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "eff2872d5264c5bcaf4e2888e43d5a71207cd5ffb33d1a4843ddca464c10ace6"
+      "sha256": "b5a465713c9c8a2b58ebbfa0630281a3c4666c548244e97ba4ca9f69734d79ce"
     },
     {
       "path": "server/update-core.mjs",
@@ -656,7 +656,7 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "57a01e89f37c3ff6bac0639fa3b1294fe8cf4c607835046ca55256cd5f363560"
+      "sha256": "3753092bc4d197839a075e33bd86b6a4d6f26c6ae4f032bfe7d39eac9a20e777"
     },
     {
       "path": "tests/update-transaction.test.mjs",

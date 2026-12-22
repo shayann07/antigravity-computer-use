@@ -199,7 +199,9 @@ export class Sessions {
       const rec = readJson(this.lease);
       // An unreadable record can be another writer's partially published lease.
       // A live owner is never displaced merely because an action is slow.
-      const dead = rec && Number.isSafeInteger(rec.pid) && rec.pid>0 && rec.pid<=4294967295 && !this.alive(rec.pid, this.lease);
+      // This is polled while waiting, and reading a start time is not free: a
+      // recent record is taken at its word.
+      const dead = rec && Number.isSafeInteger(rec.pid) && rec.pid>0 && rec.pid<=4294967295 && !this.alive(rec.pid, this.now()-rec.at<30000?undefined:this.lease);
       if(dead){const failure=new Error('A prior input owner exited without releasing its lease. Complete verified task recovery before retrying.');failure.code='input_lease_stale';throw failure;}
       return false;
     }

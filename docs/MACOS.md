@@ -172,8 +172,9 @@ same `--target` if you installed somewhere else). Before installing, it:
 - otherwise stops without changing anything and prints the exact commands.
   They are: `end`; if that answers `task_owned`, `ready` and then
   `end --task` with the token `ready` printed. For a service that does not
-  answer at all, restart the Mac, open Antigravity (its App sidecar starts
-  the service) or run `ready`, then run `end`, then the installer again.
+  answer at all, run `restart --approved`, then `end`, then the installer
+  again. Versions before 2.0.4 have no `restart`: restart the Mac and run
+  `ready` instead.
 
 It never closes a running task or an update that is applying.
 

@@ -58,6 +58,37 @@ test('the installer takes the lease over a reused id instead of asking the old c
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('macOS and Windows compare the start with the record, with room for rounding',()=>{
+ const dir=folder('starts');try{
+  const file=path.join(dir,'r.json');fs.writeFileSync(file,'{}');const s=Math.floor(Date.now()/1000)-100;fs.utimesSync(file,s,s);
+  const probe=()=>true,at=(platform,offset)=>({platform,probe,startOf:()=>offset===null?null:s+offset,ticksOf:()=>offset===null?null:BigInt(Math.round((s+offset)*1000))*10000n+621355968000000000n});
+  for(const platform of ['darwin','win32']){
+   for(const [offset,alive,confirmed] of [[-50,true,true],[1.5,true,platform==='darwin'],[10,false,false],[null,true,false]]){
+    assert.equal(recovery.recordedProcessAlive(4242,file,at(platform,offset)),alive,platform+' alive '+offset);
+    assert.equal(recovery.recordedProcessConfirmed(4242,file,at(platform,offset)),confirmed,platform+' confirmed '+offset);
+   }
+  }
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the installer stops when a controller holds the lease without a matching record',async()=>{
+ const root=folder('held');try{
+  stale(path.join(root,'data','desktop-session.json'),{pid:process.pid});const held=async()=>{throw Object.assign(Error('held'),{code:'service_already_running'});};
+  await assert.rejects(holdIdleController(root,{acquireLease:held,command:()=>null,sleep:async()=>{}}),{code:'controller_lease_held'});
+  const {installHoldingController}=await import('../scripts/install.mjs');
+  await assert.rejects(installHoldingController({target:root,bundle:path.join(root,'none')},{hold:async()=>{throw Object.assign(Error('held'),{code:'controller_lease_held'});}}),{code:'controller_lease_held'});
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a stale input lease and task owner with a reused id are not taken for live owners',async()=>{
+ const dir=folder('owners');try{
+  const {Sessions}=await import('../server/sessions.mjs');const s=new Sessions({dir,pid:4242});
+  stale(s.lease,{pid:process.pid,label:'old',at:startedMs-HOUR});assert.equal(s.holder(),null);
+  const {TaskCoordinator}=await import('../server/task-coordinator.mjs');const c=new TaskCoordinator(dir,{root:path.join(dir,'owner'),legacyRoots:[]});
+  stale(c.file,{});assert.equal(c.isAlive(process.pid,c.file),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('every check of a saved process id goes through the shared identity check',()=>{
  // Allowed: a child this process started itself, the shared helpers, and a
  // program launched moments ago.
