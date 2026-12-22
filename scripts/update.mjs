@@ -8,7 +8,8 @@ import {diagnostics} from './diagnostics.mjs';
 import {acquireServiceLease} from '../server/service-lease.mjs';
 import {request} from './desktop.mjs';
 import {writeAtomicJSON} from '../server/atomic-json.mjs';
-import {rollbackGuarded} from './rollback.mjs';
+import {rollbackGuarded,rollbackPlan} from './rollback.mjs';
+import {cleanInstallation,emptyReport} from './install-cleanup.mjs';
 import {readStopLatch} from '../server/recovery.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export async function update(target,command,{fetcher=fetch,adapters={}}={}){
@@ -23,8 +24,18 @@ export async function update(target,command,{fetcher=fetch,adapters={}}={}){
   try{const file=path.join(target,'update.lock');if(fs.existsSync(file))fs.unlinkSync(file);}catch(error){await ownership.release();throw error;}
  }
  let unlock;try{unlock=acquireUpdateLock(target);}catch(error){await ownership?.release();throw error;}
- try{return await updateLocked(target,command,{fetcher,adapters});}
+ try{
+  const result=await updateLocked(target,command,{fetcher,adapters});
+  if(result?.applied===true)cleanAfterUpdate(target,adapters);
+  return result;
+ }
  finally{try{unlock();}finally{await ownership?.release();}}
+}
+// The new version is healthy and the switch journal is gone, so nothing can
+// need an automatic rollback now. The outcome goes to `update status`.
+function cleanAfterUpdate(target,adapters){
+ let report;try{report=(adapters.cleanup||cleanInstallation)(target);}catch{report=emptyReport('cleanup_failed');}
+ try{const file=path.join(target,'update-state.json');writeAtomicJSON(file,{...JSON.parse(fs.readFileSync(file,'utf8')),last_cleanup:report});}catch{}
 }
 async function updateLocked(target,command,{fetcher,adapters}){
  // Only imported tests inject inert native/installer boundaries; no CLI/env bypass.
@@ -76,7 +87,9 @@ async function updateLocked(target,command,{fetcher,adapters}){
   const safeVersion=value=>typeof value==='string'&&/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)?value:undefined;
   const deferral=state.last_deferral&&typeof state.last_deferral==='object'?{next_action:safeCode(state.last_deferral.next_action),reason:safeCode(state.last_deferral.reason),at:Number.isFinite(state.last_deferral.at)?state.last_deferral.at:undefined}:undefined;
   if(rawWorker&&typeof rawWorker==='object')worker={applied:rawWorker.applied===true,rolled_back:rawWorker.rolled_back===true,deferred:rawWorker.deferred===true,version:safeVersion(rawWorker.version),next_action:safeCode(rawWorker.next_action),reason:safeCode(rawWorker.reason),error_code:safeCode(rawWorker.error?.code)};
-  return {settings,sequence:state.sequence,available:state.available==null?undefined:state.available===true,available_version:safeVersion(state.available_version),applied_version:safeVersion(state.applied_version),staged:typeof state.staged==='string',rollback_available:Array.isArray(state.rollback)&&state.rollback.length>0,last_error:safeCode(state.last_error),update_note_expired:state.update_note_expired===true,last_deferral:deferral,checked_at:Number.isFinite(state.checked_at)?state.checked_at:undefined,worker,interrupted_switch:interrupted,next_action:interrupted?'inspect_interrupted_update':state.last_error?'inspect_update_result':state.available===true?(settings.mode==='automatic'?'apply_when_idle':'update_available'):'continue_task'};
+  const count=value=>Number.isSafeInteger(value)&&value>=0?value:undefined,cleaned=state.last_cleanup&&typeof state.last_cleanup==='object'?state.last_cleanup:null;
+  const lastCleanup=cleaned?{removed_releases:count(cleaned.removed_releases),trimmed_backups:count(cleaned.trimmed_backups),removed_updates:count(cleaned.removed_updates),freed_bytes:count(cleaned.freed_bytes),skipped_reason:typeof cleaned.skipped_reason==='string'?cleaned.skipped_reason.slice(0,200):undefined}:undefined;
+  return {settings,sequence:state.sequence,available:state.available==null?undefined:state.available===true,available_version:safeVersion(state.available_version),applied_version:safeVersion(state.applied_version),staged:typeof state.staged==='string',rollback_available:Array.isArray(state.rollback)&&state.rollback.length>0,last_error:safeCode(state.last_error),update_note_expired:state.update_note_expired===true,last_deferral:deferral,last_cleanup:lastCleanup,checked_at:Number.isFinite(state.checked_at)?state.checked_at:undefined,worker,interrupted_switch:interrupted,next_action:interrupted?'inspect_interrupted_update':state.last_error?'inspect_update_result':state.available===true?(settings.mode==='automatic'?'apply_when_idle':'update_available'):'continue_task'};
  }
  if(!['check','apply','rollback','recover'].includes(command))throw Error('Use update status|check|apply|rollback');
  const switchingFile=path.join(target,'update-switching.json');let switching=false,safeToUnlock=true;
@@ -195,7 +208,7 @@ async function updateLocked(target,command,{fetcher,adapters}){
    return true;
   };
   let declined='controller_declined';
-  const runRollback=(file,fence)=>adapters.rollback?adapters.rollback(file):rollbackGuarded(file,{held:fence?new Map([[path.join(target,'data'),fence]]):new Map()});
+  const runRollback=(file,fence)=>adapters.rollback?adapters.rollback(file):rollbackGuarded(file,{recovery:true,held:fence?new Map([[path.join(target,'data'),fence]]):new Map()});
   if(command==='recover'){
    if(!fs.existsSync(switchingFile))return {recovered:false};
    const interrupted=JSON.parse(fs.readFileSync(switchingFile));
@@ -211,7 +224,10 @@ async function updateLocked(target,command,{fetcher,adapters}){
   const markSwitch=()=>{if(fs.existsSync(switchingFile))throw Error('update_interrupted_requires_recovery');journal={pid:process.pid,previous_installation:installed,rollback:[]};writeAtomicJSON(switchingFile,journal,{exclusive:true});switching=true;};
   const addJournal=file=>{journal.rollback.push(file);writeAtomicJSON(switchingFile,journal);};
   if(command==='rollback'){
-   if(state.rollback==null||Array.isArray(state.rollback)&&!state.rollback.length)throw Error('update_no_rollback');validateRollbackFiles(state.rollback);storage('verify-tree',target);if(!await reserve())return {deferred:true,next_action:'wait_for_task_end',reason:declined};markSwitch();
+   if(state.rollback==null||Array.isArray(state.rollback)&&!state.rollback.length)throw Error('update_no_rollback');validateRollbackFiles(state.rollback);
+   // Refuse a backup that can no longer be restored before anything stops.
+   for(const file of state.rollback)try{rollbackPlan(file);}catch(error){throw /^rollback_[a-z_]+$/.test(error.code)?Object.assign(Error(error.code),{code:error.code,cause:error}):error;}
+   storage('verify-tree',target);if(!await reserve())return {deferred:true,next_action:'wait_for_task_end',reason:declined};markSwitch();
    const firstRollback=JSON.parse(fs.readFileSync(state.rollback[0]));const priorRecord=firstRollback.records.find(r=>r.kind==='installation'&&r.existed);
    if(!priorRecord)throw Error('update_rollback_journal_invalid');journal.previous_installation=JSON.parse(fs.readFileSync(priorRecord.saved));journal.rollback=[...state.rollback];writeAtomicJSON(switchingFile,journal);
    if(serviceRunning)shutdownVerified(installed);safeToUnlock=false;const fence=await acquireController();try{for(const file of [...state.rollback].reverse())await runRollback(file,fence);}finally{await fence?.release();}
@@ -221,8 +237,8 @@ async function updateLocked(target,command,{fetcher,adapters}){
   let m;try{m=verifyRelease(Buffer.from(state.envelope.manifest,'base64'),state.envelope.signature,fs.readFileSync(adapters.keyFile||path.join(root,'release-public-key.pem')),{channel:settings.channel});}
   catch(error){if(error.message!=='release_metadata_expired')throw error;save({...state,available:false,update_note_expired:true});return {available:false,next_action:'continue_task'};}
   if(path.dirname(state.staged)!==path.join(target,'updates'))throw Error('update_stage_outside_installation');
-  storage('verify-tree',target);verifyStaged(state.staged,m,{hostMayBeAbsent:hostRebuildable(state.staged,m.files,m.platform)});
   if(m.sequence<=(state.sequence||0)||!newerVersion(m.version,bundle.version))throw Error('update_downgrade_refused');
+  storage('verify-tree',target);verifyStaged(state.staged,m,{hostMayBeAbsent:hostRebuildable(state.staged,m.files,m.platform)});
   verifyUpdateBundle(state.staged,m,nativePlatform());
   const registry=JSON.parse(fs.readFileSync(path.join(target,'deployments.json')));
   if(!Object.values(registry).some(scope=>!deploymentPinned(scope,registry.global)))return {deferred:true,next_action:'all_deployments_pinned',reason:'all_deployments_pinned'};

@@ -10,6 +10,8 @@ import {deploymentPinned} from '../server/update-core.mjs';
 import {compileWindowsHost,hostRebuildable,HOST_SOURCE_FOLDER,WINDOWS_HOST_SOURCE_NAMES} from '../server/build.mjs';
 import {holdIdleController} from './controller-hold.mjs';
 import {acquireServiceLease} from '../server/service-lease.mjs';
+import {RUNTIME_COPY} from './rollback.mjs';
+import {cleanAfterInstall,emptyReport} from './install-cleanup.mjs';
 import {preserveStopLatch,readStopLatch,settleOrphanMacStop,settleOrphanWindowsStop,otherStopGuard,serviceStopHint,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,priorWindowsCleanupVerified} from '../server/recovery.mjs';
 const here=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export function renameRetrying(from,to,{rename=fs.renameSync,sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),attempts=30}={}){
@@ -235,7 +237,7 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
  records.push({file:installationFile,saved:savedInstallation,existed:installedBefore,kind:'installation'});
  const savedRegistry=path.join(backup,'prior-deployments.json'),registryExisted=fs.existsSync(registryFile);if(registryExisted)fs.copyFileSync(registryFile,savedRegistry);
  records.push({file:registryFile,saved:savedRegistry,existed:registryExisted,kind:'deployment-registry'});
- for(const [file,label] of [[launcher,'prior-cu.mjs'],[launcherNode,'prior-cu-node.exe'],[controllerStart,'prior-controller-start.cmd']]){
+ for(const [file,label] of [[launcher,'prior-cu.mjs'],[launcherNode,RUNTIME_COPY],[controllerStart,'prior-controller-start.cmd']]){
   const saved=path.join(backup,label),existed=fs.existsSync(file);if(existed)fs.copyFileSync(file,saved);
   records.push({file,saved,existed,kind:'launcher'});
  }
@@ -300,7 +302,7 @@ export function install({bundle=here,target,home=os.homedir(),workspace=null,leg
    // The updater already holds the target lease. Its async recovery must use
    // that lease directly rather than spawn a second owner and deadlock.
    if(stagedUpdate)throw Object.assign(Error('Staged installation requires fenced recovery.'),{code:'installation_recovery_required',rollback:rollbackFile,cause:error});
-   const recovery=spawnSync(process.execPath,[fileURLToPath(new URL('./rollback.mjs',import.meta.url)),rollbackFile],{encoding:'utf8',timeout:30000,windowsHide:true});
+   const recovery=spawnSync(process.execPath,[fileURLToPath(new URL('./rollback.mjs',import.meta.url)),rollbackFile,'--recovery'],{encoding:'utf8',timeout:30000,windowsHide:true});
    if(recovery.status!==0)throw Object.assign(Error('Installation recovery needs manual review. Use the retained rollback journal.'),{code:'installation_recovery_failed',rollback:rollbackFile,cause:recovery.error});
   }
   throw error;
@@ -319,11 +321,16 @@ export function launcherSource(release){return `import {main,encodeReply,recorde
 // Installs over a live installation while its idle controller is shut down
 // and held off (see controller-hold.mjs); the App sidecar would otherwise
 // restart it within seconds and the install would refuse.
-export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease}={}){
+export async function installHoldingController(options,{hold=holdIdleController,acquireLease=acquireServiceLease,cleanup=cleanAfterInstall}={}){
  const home=options.home||os.homedir(),pointer=path.join(home,'.gemini/config/skills/computer-use/deployment.json');
  let target=options.target;if(!target&&fs.existsSync(pointer))try{target=JSON.parse(fs.readFileSync(pointer,'utf8')).target;}catch{}
  const lease=typeof target==='string'&&path.isAbsolute(target)?await hold(path.resolve(target),{acquireLease}).catch(()=>null):null;
- try{return install(options);}finally{await lease?.release();}
+ try{
+  const installed=install(options);
+  // The install is committed; clearing out older ones is best effort only.
+  let report;try{report=await cleanup(installed.target,{dataHeld:!!lease,acquireLease});}catch{report=emptyReport('cleanup_failed');}
+  return {...installed,cleanup:report};
+ }finally{await lease?.release();}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const args=process.argv.slice(2);const take=k=>{const i=args.indexOf(k);return i<0?undefined:args[i+1];};
