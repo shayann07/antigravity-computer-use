@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "d01e13dcf4ebba7621906bed0b1c802974ed5a3dbe434583dabdbf0094e16f4c",
+      "local_sha256": "eafc0e267f23f3f90040a08fed264eedc431e8524359e42bd7c2a6bec23c1c1b",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "8db3d2a4aa6ff09709e7fd99dd6e104623c4f0f4ac7983f86d1feb484cd651b6"
+      "sha256": "5b3d09f72e05650ad4b83c33d5881e574c84a489335af9a5d59ed603a34c7074"
     },
     {
       "path": "server/mcp.mjs",
@@ -312,11 +312,11 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "bfc1379f0df7f1d5044174cd81e49ca8a16d897408b709a848dfc170c83c8f88"
+      "sha256": "d447a2cc9d95d4b33f3cda3ca88edf5cbe2259919d5a9811b73513f1bd190fbc"
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "40c85f98cd614a640c7c3692d4b927c39de46c5b0b1d26005925a076ef955a5c"
+      "sha256": "2ff3c04c4ab5669e984c7f02d819601bb670fa6c72d06dd86ee2925a85d26bce"
     },
     {
       "path": "server/version.mjs",
@@ -324,7 +324,7 @@
     },
     {
       "path": "tests/desktop-service.test.mjs",
-      "sha256": "767626dada46e5a979aa524c9b47a3ab1f9c74e8e8302c91566ee3a23cdc7260"
+      "sha256": "bff40d157c4aa946b1795505ae204bb0c88ffb55288aeb3d5c798a22d6ba1ea9"
     },
     {
       "path": "tests/installed-direct-smoke.mjs",
@@ -364,11 +364,19 @@
     },
     {
       "path": "scripts/install.mjs",
-      "sha256": "228318b3ce808f70c45d692b6dce3c6e911ddeaa29637a252e5bd904f5f1b35e"
+      "sha256": "9234b22b7a1227540db2a802ba67c1252818c6f6339f80042702563cd82749b7"
+    },
+    {
+      "path": "scripts/install-cleanup.mjs",
+      "sha256": "33e17d0f37044adcb641e9ef18a6377d86cb9cd32ba5307a695000f2870a5763"
+    },
+    {
+      "path": "tests/install-cleanup.test.mjs",
+      "sha256": "c796f507a912292a95384a84fc3a58736c234e792a5fb4a8a3b562578c698b6d"
     },
     {
       "path": "scripts/rollback.mjs",
-      "sha256": "0b37f6fb9e8a4c09d9bf7f97fa94a4b35caf5f72d15ed1f3c07c17c8d01e586e"
+      "sha256": "964399a4cf685a5c7eb57df1741a813f190aff55f8d25cd4eaaa2744d864f022"
     },
     {
       "path": "scripts/verify-install.mjs",
@@ -440,7 +448,7 @@
     },
     {
       "path": "server/service-lease.mjs",
-      "sha256": "6144e4dd498557ba2e422eca6b21128dc25c40ebd91830584ea10831693c6d1a"
+      "sha256": "db8e713d7b73e2fef4d01569044c7882aa3ba646a47ca6680e6a10f696e9da3a"
     },
     {
       "path": "tests/service-lease.test.mjs",
@@ -588,7 +596,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "7ea0b0c04667d27b867c167edc2fc47d08699e9f9cca6f0c33c8e175b2a6751f"
+      "sha256": "c161e0dbb2e9dd458b7f57960c7c8131cb0bac83fde36e4454235886cd3be1e9"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -612,7 +620,7 @@
     },
     {
       "path": "scripts/macos-install-check.mjs",
-      "sha256": "241ae31e4f3f59c86e2c485c8e6699e9331fff76e9c45b68712985af99278c16"
+      "sha256": "38b0ca3d0769bf7cd607e6249d87dce0926018d3786fb19cfb3b5fc108cba4c7"
     },
     {
       "path": "skills/computer-use/SKILL.md",
@@ -636,7 +644,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "694681a48f543cc91d3c4c5a3fd4a272acd67887234b8038030960057d231df2"
+      "sha256": "540ea1fdc434aa91e0239015678a836222e90e87a0e7a1811eedbf400501c6ea"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -648,11 +656,11 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "711db37df6a862089a85fcc36b697f672ffa3459afccb92f47472c36d7f4530a"
+      "sha256": "7c53fd96bb6014750a61c1cb7ad2cb64cfeea2efced903052d1f82f058eec13c"
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "574fd867e77f9a406b557c516820f1cdd482a2d61536df3a245819a8eb973710"
+      "sha256": "fa2b838776aa81381290f2628c0a0f8a385609aab90c9dff7924c028b9c0746c"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
