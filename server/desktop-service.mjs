@@ -191,7 +191,12 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
             if(state.recovered_task===true&&!taskOwnership.owner){const advice=await runtime.ready();finished=true;socket.end(JSON.stringify({...advice,ok:false,owner:taskOwnership.relation(request.task_token,state)})+'\n');return;}
             const task_token=taskOwnership.claim(state);finished=true;socket.end(JSON.stringify({ok:true,task_token})+'\n');return;
           }
-          taskOwnership.authorize(name,request.task_token,state);
+          // macOS (#222): once ownership is lost the task cannot continue and
+          // control is stopped. Its token holder is usually gone with the host
+          // app that restarted, and the reply tells every caller to run end,
+          // then shutdown; accept those two from any caller. The runtime's own
+          // cleanup checks still decide whether they succeed.
+          if(!(ownershipLost&&process.platform==='darwin'&&(name==='computer_end'||name==='computer_shutdown')))taskOwnership.authorize(name,request.task_token,state);
           if(name==='computer_shutdown'&&(busy||state.task_open!==false))throw Object.assign(Error('End the owned task and await cleanup before shutdown.'),{code:'task_requires_end'});
         }
         const control=['computer_status','computer_stop','computer_shutdown'].includes(name);
