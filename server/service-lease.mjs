@@ -2,7 +2,7 @@
 // existing Windows storage helper holds a kernel mutex until this pipe closes.
 import {spawn,spawnSync} from 'node:child_process';import path from 'node:path';import {EventEmitter} from 'node:events';
 import {ensureStorageGuard,storageOperationAsync} from './storage.mjs';
-const psState=pid=>spawnSync('/bin/ps',['-o','stat=','-p',String(pid)],{encoding:'utf8',timeout:3000});
+const psState=pid=>spawnSync('/bin/ps',['-o','stat=','-p',String(pid)],{encoding:'utf8',timeout:1000});
 export async function acquireServiceLease(directory,{spawnProcess=spawn,helper=ensureStorageGuard(),prepareStorage=storageOperationAsync,startupTimeout=5000,cleanupTimeout=2000,releaseTimeout=2000,processState=psState}={}){
  const child=spawnProcess(helper,['lease',path.resolve(directory)],{windowsHide:true,stdio:['pipe','pipe','pipe']});
  child.stdout.setEncoding('utf8');
@@ -18,6 +18,7 @@ export async function acquireServiceLease(directory,{spawnProcess=spawn,helper=e
   // reaps it. Synchronous rollback can block that loop between guard checks.
   // A ps that failed or timed out (a sleep can outlast its wall-clock
   // timeout) proves nothing; ask again, and fail closed only if it never answers.
+  // This blocks every caller, Stop included, so three tries stay within 3 s.
   if(process.platform==='darwin'){let state;for(let i=0;i<3;i++){state=processState(child.pid);if(!state.error&&state.signal==null&&state.status!==null)break;}if(state.status!==0||!/^\s*[A-Z]/.test(state.stdout||'')||/^\s*Z/.test(state.stdout||''))throw Error('helper not live');}
  }catch{markLost();throw ownershipError();}};
  const startup=new Promise((resolve,reject)=>{

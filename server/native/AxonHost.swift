@@ -1373,7 +1373,9 @@ func macRunKeyBurst(_ a: [String: Any], pid: pid_t, segments: [MacBurstSegment],
         try stillAllowed()
         do { try post(burstKey(key, true)); Thread.sleep(forTimeInterval: 0.06) }
         catch { _ = try? post(burstKey(key, false)); if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
-        do { try post(burstKey(key, false)) }
+        // Esc can close a panel and move focus before its key-up; the key has
+        // already landed, so its release does not depend on focus.
+        do { try postRelease(burstKey(key, false)) }
         catch { if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }; throw error }
     }
     // The opening tap comes before the burst's clock starts, so segment and
