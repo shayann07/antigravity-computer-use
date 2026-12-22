@@ -178,12 +178,16 @@ test('a release a live process uses survives, and an unreadable process list kee
 test('a program really running from a release keeps it, and only it',async t=>{
  const f=fixture(t),old=history(f,4),node=path.join(old[0].release,platform.node);fs.copyFileSync(process.execPath,node);fs.chmodSync(node,0o755);
  const child=spawn(node,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
- try{
-  const last=await f.latest('2.0.0',{processes:undefined});
+ let last,next;try{
+  last=await f.latest('2.0.0',{processes:undefined});
   assert.equal(last.cleanup.removed_releases,1);assert.equal(last.cleanup.skipped_reason,undefined);assert.deepEqual(f.releases(),f.names(old[0],old[2],old[3],last));
-  const next=await f.latest('2.0.1',{processes:undefined});assert.equal(next.cleanup.removed_releases,1);assert(fs.existsSync(path.join(old[0].release,'scripts/desktop.mjs')));
+  next=await f.latest('2.0.1',{processes:undefined});assert.equal(next.cleanup.removed_releases,1);assert(fs.existsSync(path.join(old[0].release,'scripts/desktop.mjs')));
  }finally{child.kill();await new Promise(resolve=>child.exitCode!==null||child.signalCode!==null?resolve():child.once('exit',resolve));}
- assert.equal((await f.latest('2.0.2',{processes:undefined})).cleanup.removed_releases,2,'it goes once the program has ended');
+ const final=await f.latest('2.0.2',{processes:undefined});
+ // Windows can refuse to touch the file for a moment after its process ends;
+ // the release is then left whole and a later cleanup takes it.
+ for(const until=Date.now()+15000;fs.existsSync(old[0].release)&&Date.now()<until;){await new Promise(resolve=>setTimeout(resolve,100));cleanInstallation(f.target);}
+ assert.deepEqual(f.releases(),f.names(last,next,final),'it goes once the program has ended');
 });
 
 test('the macOS process list is read by release, and not trusted when it is incomplete',()=>{

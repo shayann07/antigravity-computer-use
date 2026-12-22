@@ -372,7 +372,7 @@
     },
     {
       "path": "tests/install-cleanup.test.mjs",
-      "sha256": "391c827e32ea1d8e4b496888d5c573b10121806812e88af74ba1ebad5f7be53e"
+      "sha256": "c796f507a912292a95384a84fc3a58736c234e792a5fb4a8a3b562578c698b6d"
     },
     {
       "path": "scripts/rollback.mjs",
