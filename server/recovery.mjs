@@ -1,7 +1,7 @@
 // Recovery guidance, bounded evidence inspection and monotonic Stop persistence.
 // These helpers never replay input or clear Stop.
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';import {spawnSync} from 'node:child_process';
-import {writeAtomicText} from './atomic-json.mjs';
+import {writeAtomicText} from './atomic-json.mjs';import {ensureStorageGuard} from './storage.mjs';
 
 // Stop is monotonic until trusted local recovery: an ordinary Stop never
 // replaces existing evidence of uncertain delivery. This does not acknowledge
@@ -167,8 +167,8 @@ export function safeWaitMetrics(value){
  if(!Number.isSafeInteger(elapsed_ms)||elapsed_ms<0||!Number.isSafeInteger(observations)||observations<0||!Number.isSafeInteger(polling_budget_ms)||polling_budget_ms<100||polling_budget_ms>30000)return undefined;
  return {elapsed_ms,observations,polling_budget_ms};
 }
-// Inspect only a recorded prior Windows guard. Never inject input, kill a PID,
-// clear Stop, or trust a PID that is still alive (including possible reuse).
+// Inspect only a recorded prior Windows guard. Never inject input, kill a PID
+// or clear Stop. A live PID counts as gone only when it provably was reused.
 export function readRecoveryFile(file,limit,io=fs){
   const info=io.lstatSync(file,{bigint:true});if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1n||info.size>BigInt(limit))throw Error('untrusted recovery record');
   const fd=io.openSync(file,io.constants.O_RDONLY|(io.constants.O_NOFOLLOW||0));try{
@@ -314,15 +314,14 @@ const TICKS_AT_UNIX_EPOCH=621355968000000000n,BOOT_MARGIN_MS=60000;
 export function bootTimeMs(){return Date.now()-os.uptime()*1000;}
 function startedBeforeBoot(ticks,boot){try{const ms=Number((BigInt(ticks)-TICKS_AT_UNIX_EPOCH)/10000n);return Number.isFinite(boot)&&ms>0&&ms<boot-BOOT_MARGIN_MS;}catch{return false;}}
 function writtenBeforeBoot(file,boot,io){try{const m=io.lstatSync(file).mtimeMs;return Number.isFinite(boot)&&Number.isFinite(m)&&m>0&&m<boot-BOOT_MARGIN_MS;}catch{return false;}}
-export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,io=fs,boot=bootTimeMs()}={}){
+export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,io=fs,boot=bootTimeMs()}={}){
  if(platform!=='win32')throw Error('Orphan Stop settlement here is Windows only');
  const directory=path.dirname(file),root=io.lstatSync(directory,{bigint:true});
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,io));
  if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
- const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  const guard=path.join(directory,context.guard),parent=Number(/^guard-(\d+)-/.exec(context.guard)[1]);
  const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
- const actorsGone=()=>(gone(parent)||writtenBeforeBoot(guard,boot,io))&&priorUndispatchedActorsGone(directory,record,{probe,io,boot});
+ const actorsGone=()=>(writtenBeforeBoot(guard,boot,io)||windowsActorGone(parent,{namedIn:guard},{probe,ticksOf,io}))&&priorUndispatchedActorsGone(directory,record,{probe,ticksOf,io,boot});
  if(!actorsGone())throw Error('Prior actors remain');
  const fields=readRecoveryFile(guard,4096,io).split('|');
  if(fields.length<4||!['idle','stopped'].includes(fields[0]))throw Error('Prior guard was not idle or stopped');
@@ -331,43 +330,75 @@ export function settleOrphanWindowsStop(file,{currentGuard=null,platform=process
  if(!actorsGone())throw Error('Prior actors remain');
  return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
 }
-export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,io=fs,allowActive=false}={}){
+// Windows hands a finished process's id to a new one, often within the hour. An
+// id that is in use belongs to someone else only when the process holding it
+// started after the recorded actor did: after its recorded start (UTC .NET
+// ticks), or, for an actor with no recorded start, after the last write of a
+// file that already named it. A start that cannot be read proves nothing.
+// Like the boot check, this trusts the wall clock.
+export function windowsProcessStartTicks(pid){
+ if(process.platform!=='win32'||!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return null;
+ try{
+  const result=spawnSync(ensureStorageGuard(),['process-start',String(pid)],{windowsHide:true,encoding:'utf8',timeout:5000});
+  const m=result.status===0&&/^([1-9][0-9]{0,18})\s*$/.exec(result.stdout||'');return m?BigInt(m[1]):null;
+ }catch{return null;}
+}
+const REUSE_MARGIN_TICKS=20000000n;
+function windowsActorGone(pid,{started=null,namedIn=null},{probe,ticksOf,io}){
+ if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;
+ try{probe(pid,0);}catch(error){if(error.code==='ESRCH')return true;if(error.code!=='EPERM')return false;}
+ try{
+  const known=started!==null?BigInt(started):BigInt(Math.ceil(io.lstatSync(namedIn).mtimeMs))*10000n+TICKS_AT_UNIX_EPOCH;
+  const live=ticksOf(pid);return typeof live==='bigint'&&live>known+REUSE_MARGIN_TICKS;
+ }catch{return false;}
+}
+// Start times the old guard recorded, by pid (its watchdog and workers).
+function windowsRecordedStarts(guard,io){
+ const starts=new Map(),read=(suffix,limit)=>{try{io.lstatSync(guard+suffix);}catch(error){if(error.code==='ENOENT')return '';throw error;}return readRecoveryFile(guard+suffix,limit,io);};
+ for(const line of [read('.watchdog',128).replace('|',':'),...read('.workers',4096).split(/\r?\n/)]){const m=/^([1-9][0-9]{0,9}):([1-9][0-9]{0,19})$/.exec(line);if(m)starts.set(Number(m[1]),m[2]);}
+ return starts;
+}
+// The controller, named by its own guard file, and the task's children, dated
+// by a recorded start or else by the task record that lists them.
+function windowsTaskActorsGone(directory,record,{probe,ticksOf,io}){
+ const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]),starts=windowsRecordedStarts(guard,io),context={probe,ticksOf,io};
+ return windowsActorGone(parent,{namedIn:guard},context)&&record.children.every(pid=>windowsActorGone(pid,starts.has(pid)?{started:starts.get(pid)}:{namedIn:path.join(directory,'task-state.json')},context));
+}
+export function priorWindowsCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,io=fs,allowActive=false}={}){
  if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
  const read=(file,limit)=>readRecoveryFile(file,limit,io);
- const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  try{
-  const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
+  const guard=path.join(directory,record.guard),actorsGone=()=>windowsTaskActorsGone(directory,record,{probe,ticksOf,io});
   const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(read(guard+'.watchdog',128));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
-  const pids=[parent,...record.children,Number(watchdog[1])];if(!pids.every(gone))return false;
+  if(!actorsGone())return false;
   const fields=read(guard,4096).split('|');if(fields.length<4||!(['idle','stopped'].includes(fields[0])||allowActive&&fields[0]==='active'))return false;
   // Windows InputLedger.Save writes exactly zero bytes for an empty ledger.
   if(read(guard+'.inputs',65536)!=='')return false;
-  return pids.every(gone);
+  return actorsGone();
  }catch{return false;}
 }
 // A guardian that died mid-action leaves its state 'active'. Read-only: every
 // actor it recorded (service, children, watchdog, listed workers) must be gone.
 // Settlement additionally needs settlePriorWindowsCrash to replay the ledger.
-export function priorWindowsCrashActorsGone(directory,record,{platform=process.platform,probe=process.kill,io=fs}={}){
+export function priorWindowsCrashActorsGone(directory,record,{platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,io=fs}={}){
  if(platform!=='win32'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
- const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  try{
-  const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
+  const guard=path.join(directory,record.guard),actorsGone=()=>windowsTaskActorsGone(directory,record,{probe,ticksOf,io});
   const watchdog=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!watchdog||!record.children.includes(Number(watchdog[1])))return false;
-  if(![parent,...record.children,Number(watchdog[1])].every(gone))return false;
+  if(!actorsGone())return false;
   const fields=readRecoveryFile(guard,4096,io).split('|');if(fields.length<4||!['idle','stopped','active'].includes(fields[0]))return false;
   readRecoveryFile(guard+'.inputs',65536,io);
-  return priorUndispatchedActorsGone(directory,record,{probe,io});
+  return priorUndispatchedActorsGone(directory,record,{probe,ticksOf,io});
  }catch{return false;}
 }
 // Settles a crashed Windows guardian without injecting input: every actor is
 // gone, the old ledger is already exactly empty, and the cursor restore
 // (release) succeeds; then the full proof runs again.
-export function settlePriorWindowsCrash(directory,record,{release,platform=process.platform,probe=process.kill,io=fs}={}){
- if(!priorWindowsCrashActorsGone(directory,record,{platform,probe,io}))return false;
+export function settlePriorWindowsCrash(directory,record,{release,platform=process.platform,probe=process.kill,ticksOf=windowsProcessStartTicks,io=fs}={}){
+ if(!priorWindowsCrashActorsGone(directory,record,{platform,probe,ticksOf,io}))return false;
  try{if(readRecoveryFile(path.join(directory,record.guard)+'.inputs',65536,io)!=='')return false;}catch{return false;}
  if(typeof release!=='function'||release(path.join(directory,record.guard))!==true)return false;
- return priorWindowsCleanupVerified(directory,record,{platform,probe,io,allowActive:true});
+ return priorWindowsCleanupVerified(directory,record,{platform,probe,ticksOf,io,allowActive:true});
 }
 export function priorMacCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
  if(platform!=='darwin'||record?.dispatched!==true||record.watchdogs_complete!==true||!Array.isArray(record.children)||record.children.length<3||typeof record.guard!=='string'||!guardName.test(record.guard))return false;
@@ -381,18 +412,18 @@ export function priorMacCleanupVerified(directory,record,{platform=process.platf
 // input call. That is positive evidence only when the record says so
 // explicitly, no worker identity was recorded, the controller that owned the
 // record is gone, and its input ledger is the platform's empty ledger.
-export function priorUndispatchedCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,io=fs}={}){
+export function priorUndispatchedCleanupVerified(directory,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,ticksOf=windowsProcessStartTicks,io=fs}={}){
  if(!['win32','darwin'].includes(platform)||record?.open!==true||record.dispatched!==false||!Array.isArray(record.children)||record.children.length!==0||typeof record.guard!=='string'||!/^guard-[1-9][0-9]{0,9}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.state$/.test(record.guard))return false;
  if(platform==='darwin')return macStopSettles(directory,record,{undispatched:true,probe,startOf,io});
- const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
  try{
   const guard=path.join(directory,record.guard),parent=Number(/^guard-(\d+)-/.exec(record.guard)[1]);
-  if(!gone(parent))return false;
+  const parentGone=()=>windowsActorGone(parent,{namedIn:guard},{probe,ticksOf,io});
+  if(!parentGone())return false;
   const fields=readRecoveryFile(guard,4096,io).split('|');if(fields.length<4)return false;
   if(!['idle','stopped'].includes(fields[0]))return false;
   const ledger=readRecoveryFile(guard+'.inputs',65536,io);
   if(ledger!=='')return false;
-  return gone(parent);
+  return parentGone();
  }catch{return false;}
 }
 // Pre-dispatch calls (ready, apps, grant) can start a cursor watchdog or input
@@ -400,12 +431,12 @@ export function priorUndispatchedCleanupVerified(directory,record,{platform=proc
 // undispatched task additionally requires every actor named by the old guard's
 // markers to be gone. A marker that exists but cannot be read fails closed.
 // boot is opt-in (0 = unknown): only orphan Stop settlement passes it.
-export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,io=fs,boot=0}={}){
- const gone=pid=>{if(!Number.isSafeInteger(pid)||pid<=0||pid>4294967295)return false;try{probe(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+export function priorUndispatchedActorsGone(directory,record,{probe=process.kill,ticksOf=windowsProcessStartTicks,io=fs,boot=0}={}){
+ const gone=(pid,started)=>windowsActorGone(pid,{started},{probe,ticksOf,io});
  try{
   const guard=path.join(directory,record.guard),missing=file=>{try{io.lstatSync(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}};
-  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})(\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!(gone(Number(m[1]))||!m[3]&&startedBeforeBoot(m[2],boot)))return false;}
-  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):([1-9][0-9]{0,19})$/.exec(line);if(!m||!(gone(Number(m[1]))||startedBeforeBoot(m[2],boot)))return false;}
+  if(!missing(guard+'.watchdog')){const m=/^([1-9][0-9]{0,9})\|([1-9][0-9]{0,19})(\.[0-9]{1,9})?$/.exec(readRecoveryFile(guard+'.watchdog',128,io));if(!m||!(!m[3]&&startedBeforeBoot(m[2],boot)||gone(Number(m[1]),m[2])))return false;}
+  if(!missing(guard+'.workers'))for(const line of readRecoveryFile(guard+'.workers',4096,io).split(/\r?\n/).filter(Boolean)){const m=/^([1-9][0-9]{0,9}):([1-9][0-9]{0,19})$/.exec(line);if(!m||!(startedBeforeBoot(m[2],boot)||gone(Number(m[1]),m[2])))return false;}
   return true;
  }catch{return false;}
 }

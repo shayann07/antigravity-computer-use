@@ -5,7 +5,7 @@ import {Driver} from '../server/driver.mjs';
 import fs from 'node:fs';import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {storageOperation} from '../server/storage.mjs';
-import {priorWindowsCleanupVerified,persistRecoveryStop,readStopLatch} from '../server/recovery.mjs';
+import {priorWindowsCleanupVerified,persistRecoveryStop,readStopLatch,windowsProcessStartTicks} from '../server/recovery.mjs';
 function fixture(){
  const guardian=new EventEmitter();guardian.messages=[];guardian.send=m=>guardian.messages.push(m);guardian.request=async m=>{guardian.messages.push(m);return {state:'stopped',controls_visible:true};};guardian.close=()=>{};guardian.pid=998;
  const driver={abortCalls:0,async abort(){this.abortCalls++;},info:{pid:999}};
@@ -97,8 +97,8 @@ test('recovered End waits for actual prior process exits and preserves Stop',{sk
   process.env.AGCU_DATA_DIR=dir;delete process.env.CU_PLUGIN_DATA;delete process.env.CLAUDE_PLUGIN_DATA;
   children=Array.from({length:3},()=>{const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});child.done=new Promise(resolve=>child.once('close',resolve));return child;});
   assert(children.every(child=>Number.isSafeInteger(child.pid)&&child.pid>0));
-  const script=`import fs from 'node:fs';import {EventEmitter} from 'node:events';import {Runtime} from ${JSON.stringify(new URL('../server/runtime.mjs',import.meta.url).href)};const guardian=new EventEmitter();guardian.pid=Number(process.argv[2]);guardian.send=()=>{};const driver={info:{pid:Number(process.argv[3])},async abort(){}};const r=new Runtime({guardian,driver,sessions:{register(){},close(){}},taskFile:process.argv[1]});r.beginTask();fs.writeFileSync(r.guardFile,'stopped||0|');fs.writeFileSync(r.guardFile+'.watchdog',process.argv[4]+'|12345');fs.writeFileSync(r.guardFile+'.inputs','');r.recordDispatch();console.log('recorded');setInterval(()=>{},1000);`;
-  controller=spawn(process.execPath,['--input-type=module','-e',script,file,...children.map(child=>String(child.pid))],{env:process.env,stdio:['ignore','pipe','pipe'],windowsHide:true});let output='',errors='';controller.stdout.on('data',x=>output+=x);controller.stderr.on('data',x=>errors+=x);controller.done=new Promise(resolve=>controller.once('close',resolve));
+  const script=`import fs from 'node:fs';import {EventEmitter} from 'node:events';import {Runtime} from ${JSON.stringify(new URL('../server/runtime.mjs',import.meta.url).href)};const guardian=new EventEmitter();guardian.pid=Number(process.argv[2]);guardian.send=()=>{};const driver={info:{pid:Number(process.argv[3])},async abort(){}};const r=new Runtime({guardian,driver,sessions:{register(){},close(){}},taskFile:process.argv[1]});r.beginTask();fs.writeFileSync(r.guardFile,'stopped||0|');fs.writeFileSync(r.guardFile+'.watchdog',process.argv[4]+'|'+process.argv[5]);fs.writeFileSync(r.guardFile+'.inputs','');r.recordDispatch();console.log('recorded');setInterval(()=>{},1000);`;
+  controller=spawn(process.execPath,['--input-type=module','-e',script,file,...children.map(child=>String(child.pid)),String(windowsProcessStartTicks(children[2].pid))],{env:process.env,stdio:['ignore','pipe','pipe'],windowsHide:true});let output='',errors='';controller.stdout.on('data',x=>output+=x);controller.stderr.on('data',x=>errors+=x);controller.done=new Promise(resolve=>controller.once('close',resolve));
   const until=Date.now()+15000;while(!output.includes('recorded')&&controller.exitCode===null&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,20));assert(output.includes('recorded'),errors);controller.kill();await controller.done;
   fs.writeFileSync(latch,'stopped');const guardian=new EventEmitter();guardian.send=()=>{};const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){},close(){},async clearVerifiedStale(pid){assert.equal(pid,controller.pid);}},taskFile:file,latchFile:latch});
   await assert.rejects(r.finish(),e=>e.code==='recovered_cleanup_unverified');assert.equal(JSON.parse(fs.readFileSync(file)).open,true);
@@ -288,7 +288,7 @@ test('recovered End closes an undispatched task under an unconfirmed Stop, settl
   fs.writeFileSync(file,JSON.stringify({schema:1,open:true,guard,children:[],dispatched:false,watchdogs_complete:true}));fs.writeFileSync(path.join(dir,guard),'idle||0|');fs.writeFileSync(path.join(dir,guard+'.inputs'),'');
   persistRecoveryStop(latch,guard,{unconfirmed:true,nonce:'b'.repeat(32)});
   // A watchdog recorded before dispatch that is still alive keeps Stop unconfirmed.
-  fs.writeFileSync(path.join(dir,guard+'.watchdog'),`${process.pid}|12345`);
+  fs.writeFileSync(path.join(dir,guard+'.watchdog'),`${process.pid}|${windowsProcessStartTicks(process.pid)}`);
   assert.equal((await restart().ready()).next_action,'inspect_diagnostics');
   await assert.rejects(restart().finish(),e=>e.code==='guardian_stop_unconfirmed');assert(readStopLatch(latch).unconfirmed);assert.equal(JSON.parse(fs.readFileSync(file)).open,true);
   fs.rmSync(path.join(dir,guard+'.watchdog'));

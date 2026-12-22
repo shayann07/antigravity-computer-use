@@ -408,7 +408,7 @@
     },
     {
       "path": "server/native/StorageGuard.cs",
-      "sha256": "9eb1e6dfefe945e4602a2f4f703388aec24c47e1e6e2065cc04c42f661fa2cb0"
+      "sha256": "c471cf2d6733fd184a4d10ca598cb1f102690fc182e1a785e68937afc30ab548"
     },
     {
       "path": "server/storage.mjs",
@@ -656,11 +656,11 @@
     },
     {
       "path": "tests/recovery-update.test.mjs",
-      "sha256": "7c53fd96bb6014750a61c1cb7ad2cb64cfeea2efced903052d1f82f058eec13c"
+      "sha256": "654293fa8066e5a8e18d09eba0e4bebc567f48fdeaa4cfcc5861554869047ed2"
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "fa2b838776aa81381290f2628c0a0f8a385609aab90c9dff7924c028b9c0746c"
+      "sha256": "b533645b749e4d715ccef6890e48e01152735dc88134931e91d5fc4a9c6166db"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",
@@ -680,7 +680,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "a9c95dfc140cc23d6ce8a2c047ab570f8f0dc524fe01a3c575c2e8dbd40c48f1"
+      "sha256": "9eb66dbea34b44086dd43a6035c2a446c566462c594c82f0761662deaf76b89a"
     },
     {
       "path": "server/native/GuardCleanup.cs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "30fefb752806f0a71f5519be6711fbc47b11f687b2a0bed089f411e3018178da"
+      "sha256": "5dacf793799ab017081baaaa7035faef5170645cf7920b9d8de570c11315dfb9"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
