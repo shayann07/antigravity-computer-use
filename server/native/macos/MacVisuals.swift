@@ -322,7 +322,7 @@ final class MacVisuals: NSObject {
                    let element=elementAt(Int(location.x),Int(location.y)) {
                     var pid: pid_t=0
                     if AXUIElementGetPid(element,&pid) == .success,
-                       let identity=try? macIdentity(pid), let key=identity["key"] as? String,
+                       let identity=try? macIdentity(pid, patient:false), let key=identity["key"] as? String,
                        let control=try? MacFence.read(), control.grants.contains(key) {
                         AXUIElementSetMessagingTimeout(element,0.08)
                         let role=axString(element,kAXRoleAttribute as String) ?? ""

@@ -46,19 +46,20 @@ func macProcessStart(_ pid: pid_t) throws -> String {
 // macOS can fail to name a running app's program for a moment (seen once in
 // 100 actions, on an app that was running all along), so a missing answer is
 // asked for again. No answer is still a refusal.
-func macProcessPath(_ pid: pid_t, lookup: (pid_t) -> URL? = { NSRunningApplication(processIdentifier: $0)?.executableURL },
+func macProcessPath(_ pid: pid_t, patient: Bool = true, lookup: (pid_t) -> URL? = { NSRunningApplication(processIdentifier: $0)?.executableURL },
                     pause: () -> Void = { Thread.sleep(forTimeInterval: 0.03) }) throws -> String {
     for attempt in 0..<4 {
         if let executable = lookup(pid) { return executable.resolvingSymlinksInPath().path }
-        if attempt == 3 || (kill(pid, 0) != 0 && errno == ESRCH) { break }
+        if !patient || attempt == 3 || (kill(pid, 0) != 0 && errno == ESRCH) { break }
         pause()
     }
     throw AxonError("identity_changed", "Cannot identify the target executable.")
 }
 
-func macIdentity(_ pid: pid_t) throws -> [String: Any] {
+// patient: false for the bar's hover check, which runs on its main thread.
+func macIdentity(_ pid: pid_t, patient: Bool = true) throws -> [String: Any] {
     let started = try macProcessStart(pid)
-    let path = try macProcessPath(pid)
+    let path = try macProcessPath(pid, patient: patient)
     return ["pid": Int(pid), "started": started, "path": path,
             "key": "\(pid):\(started):\(path)"]
 }

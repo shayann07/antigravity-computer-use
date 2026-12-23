@@ -1515,17 +1515,18 @@ func macLookSteps(dx: Int, dy: Int, ms: Int) throws -> [(Int, Int)] {
     return steps
 }
 // Where the pointer goes with a step: it never leaves the window's frame. At
-// an edge it stays put on that axis while the delta still turns the camera, or
+// an edge it waits on that axis while the delta still turns the camera, or
 // a game that hides the pointer could never be turned past that point.
 func macLookNext(_ at: CGPoint, _ dx: Int, _ dy: Int, _ frame: CGRect) -> CGPoint {
-    let next = CGPoint(x: at.x + CGFloat(dx), y: at.y + CGFloat(dy))
-    return CGPoint(x: next.x >= frame.minX && next.x < frame.maxX ? next.x : at.x, y: next.y >= frame.minY && next.y < frame.maxY ? next.y : at.y)
+    let x: CGFloat = max(frame.minX, min(frame.maxX - 1, at.x + CGFloat(dx)))
+    let y: CGFloat = max(frame.minY, min(frame.maxY - 1, at.y + CGFloat(dy)))
+    return CGPoint(x: x, y: y)
 }
 // Each step is a mouse move carrying its delta, so a game reads it as camera
 // motion. The pointer moves with it and must stay over the approved window:
 // the start point passes the full occlusion check, every step lands inside
-// the window's frame (macLookNext), and the end point passes the occlusion
-// check again. The app must keep the keyboard.
+// the window's frame on this display (macLookNext), and the end point and a
+// wait at the edge pass the occlusion check again. The app must keep the keyboard.
 func opLook(_ a: [String: Any]) throws -> [String: Any] {
     let steps = try macLookSteps(dx: int(a["dx"], 0), dy: int(a["dy"], 0), ms: int(a["ms"], 0))
     if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "look needs the approved window. No input was sent.", nil) }
@@ -1536,8 +1537,11 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
         throw AxonError("window_not_focused", "That window's app is not in front, so look would turn whatever is.", "Call focus on it first, or pass mode:\"take\" to bring it forward.")
     }
     guard let r = axRect(win) else { throw AxonError("invalid_window", "The approved window has no frame. No input was sent.", nil) }
-    let frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    var frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
     var at = CGEvent(source: nil)?.location ?? .zero
+    // A window can hang off its display; the pointer cannot.
+    var display: CGDirectDisplayID = 0, found: UInt32 = 0
+    if CGGetDisplaysWithPoint(at, 1, &display, &found) == .success, found > 0 { frame = frame.intersection(CGDisplayBounds(display)) }
     do { try macCheckTargetPoint(at, a) }
     catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" {
         throw AxonError("pointer_outside_window", "The pointer is not over the approved window, so look would move it onto other apps. No input was sent.", "Click into the window first, or move the pointer over it.")
@@ -1549,12 +1553,20 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
     let src = CGEventSource(stateID: .hidSystemState)
     let started = DispatchTime.now().uptimeNanoseconds
     func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
-    var sentX = 0, sentY = 0, done = 0, misses = 0
+    func covered(_ p: CGPoint) throws -> Bool {
+        do { try macCheckTargetPoint(p, a); return false }
+        catch let error as AxonError where ["obscured", "bad_point", "point_off_desktop"].contains(error.code) { return true }
+    }
+    var sentX = 0, sentY = 0, done = 0, misses = 0, waits = 0
     do {
         for (sx, sy) in steps {
             if macFrontmostPid() != pid { misses += 1; if misses >= 2 { res["focus_lost"] = true; break } } else { misses = 0 }
             let next = macLookNext(at, sx, sy, frame)
-            if next != CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy)) { res["pointer_at_edge"] = true }
+            if next != CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy)) {
+                // Another app can cover the edge the pointer waits at.
+                if waits % 25 == 0, try covered(next) { res["stopped"] = "pointer_left_window"; break }
+                waits += 1; res["pointer_at_edge"] = true
+            }
             let event = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left)
             event?.flags = []
             event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(sx))
@@ -1569,7 +1581,7 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
         throw AxonError(error.code, error.message, error.hint, details: details)
     }
     if done > 0 && res["stopped"] == nil && res["focus_lost"] == nil {
-        do { try macCheckTargetPoint(at, a) } catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" { res["stopped"] = "pointer_left_window" }
+        if try covered(at) { res["stopped"] = "pointer_left_window" }
     }
     res["moved"] = [sentX, sentY]; res["steps"] = steps.count; res["steps_sent"] = done; res["ms"] = elapsed()
     // Keys held with hold stay down through look; say so, as Windows does.

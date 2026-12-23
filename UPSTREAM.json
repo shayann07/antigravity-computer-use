@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "c19c9e99f259d2dc40fc831f11380851bdeef82d20dd851adf47fe70fb724238",
+      "local_sha256": "02c26d4f2456d9b325843c1a8750a04bb36fe36b51c8a853af228f5ebd2e6c73",
       "modified": true
     },
     {
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "240ec3581a50602e762c10e1a7be6f82518a8b16b62e9596afd9cda759ec2f2f"
+      "sha256": "7adadfd80639f793e2d3f70ce29f27f106e1ab28dcccec99fb646630b3f2565d"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
@@ -596,11 +596,11 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "96180592dc1cd976620fbc9a2fdac703dc55c6c722284fb52bafa75fec6a96c4"
+      "sha256": "df850ee00b288fd7ae40bab8a246c7ad6092b8d9a912c9416f7de3e4d11e8534"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
-      "sha256": "1226982a0e30b544c67ba910e6f575047cb85a13e9e6df9e05026f2777a4e151"
+      "sha256": "9d2b78ba9263fa39954bfc3e184c3d43bd2f06e1d864bdf1909a4b997429ed5c"
     },
     {
       "path": "server/native/macos/PrivateStorage.swift",

@@ -111,6 +111,15 @@ test('the first contact with an app gets more time than the process-wide limit, 
  assert.match(list,/MacFirstContact\.shared\.allow\(axApp, pid: pid\)\s*guard let wins = axAttr\(axApp, kAXWindowsAttribute/);
 });
 
+test('look goes on at the edge of the window, and stops only where another app covers it',()=>{
+ const host=read('../server/native/AxonHost.swift'),look=host.slice(host.indexOf('func opLook('),host.indexOf('let macHolds = '));
+ assert.doesNotMatch(look,/if !frame\.contains\(next\)/);
+ assert.match(look,/let next = macLookNext\(at, sx, sy, frame\)/);
+ assert.match(look,/waits % 25 == 0, try covered\(next\) \{ res\["stopped"\] = "pointer_left_window"; break \}/);
+ const click=host.slice(host.indexOf('func opClick('),host.indexOf('let macMaxStrokeHops'));
+ assert.match(click,/AXUIElementSetMessagingTimeout\(el, MacFirstContact\.seconds\)[\s\S]{0,120}AXUIElementPerformAction\(el, "AXPress"/);
+});
+
 test('a raised window is waited for until it is on top, and a Where menu that opens late is closed',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const front=ops.slice(ops.indexOf('func macBringToFront('),ops.indexOf('func macRole('));

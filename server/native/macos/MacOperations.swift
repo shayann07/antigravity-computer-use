@@ -706,10 +706,10 @@ func macHoldContractTest() throws {
     guard macReleaseUntilUp(send: {}, isUp: { true }, seen: { { pauses >= 8 } }, pause: { pauses += 1 }), pauses == 8 else {
         throw fail("A release was confirmed before its event was handled.")
     }
-    // Up, but never seen handled: sent again, and the state alone counts only in the last round.
     var lookups = 0
     guard (try? macProcessPath(getpid(), lookup: { _ in lookups += 1; return lookups < 3 ? nil : URL(fileURLWithPath: "/usr/bin/true") }, pause: {})) == "/usr/bin/true",
           (try? macProcessPath(getpid(), lookup: { _ in nil }, pause: {})) == nil else { throw fail("A program macOS could not name for a moment was refused, or an unnamed one accepted.") }
+    // Up, but never seen handled: sent again, and the state alone counts only in the last round.
     var sends = 0
     guard macReleaseUntilUp(send: { sends += 1 }, isUp: { true }, seen: { { false } }, pause: { Thread.sleep(forTimeInterval: 0.01) }), sends == 3 else {
         throw fail("A release nobody handled was not sent again.")
@@ -1230,7 +1230,7 @@ func macContractTest() throws {
         }
         // At the window's edge the pointer waits on that axis and never leaves.
         let box = CGRect(x: 100, y: 100, width: 50, height: 50)
-        let moves: [[Int]] = [[120, 120, 10, -5, 130, 115], [148, 120, 10, 5, 148, 125], [101, 101, -9, -9, 101, 101], [145, 145, 5, 5, 145, 145]]
+        let moves: [[Int]] = [[120, 120, 10, -5, 130, 115], [148, 120, 10, 5, 149, 125], [101, 101, -9, -9, 100, 100], [145, 145, 90, 90, 149, 149]]
         for m in moves {
             let next: CGPoint = macLookNext(CGPoint(x: m[0], y: m[1]), m[2], m[3], box)
             if Int(next.x) == m[4], Int(next.y) == m[5] { continue }
