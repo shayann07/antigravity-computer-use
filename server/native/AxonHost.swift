@@ -385,6 +385,25 @@ struct WindowInfo {
     let focused: Bool
 }
 
+// The short limit on the system-wide element (macSystemWide) is the limit of
+// every accessibility call in this process. The first call to an app can take
+// longer while macOS connects to it, and its windows then went missing from
+// the first list of a task. So the first contact gets more time, once: an app
+// that hangs costs that only one time.
+final class MacFirstContact {
+    static let shared = MacFirstContact()
+    static let seconds: Float = 1.5
+    private let lock = NSLock()
+    private var met: Set<String> = []
+    // Apps are told apart by process and start time: numbers are reused.
+    func isFirst(_ pid: pid_t, started: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return met.insert("\(pid):\(started)").inserted
+    }
+    func allow(_ app: AXUIElement, pid: pid_t) {
+        if isFirst(pid, started: (try? macProcessStart(pid)) ?? "") { AXUIElementSetMessagingTimeout(app, Self.seconds) }
+    }
+}
 func enumerateWindows() -> [WindowInfo] {
     var out: [WindowInfo] = []
     var seenHandles: Set<Int> = []
@@ -408,6 +427,7 @@ func enumerateWindows() -> [WindowInfo] {
         let pid = app.processIdentifier
         appsByPid[pid] = app
         let axApp = AXUIElementCreateApplication(pid)
+        MacFirstContact.shared.allow(axApp, pid: pid)
         guard let wins = axAttr(axApp, kAXWindowsAttribute as String) as? [AXUIElement] else { continue }
         let focusedRaw = axAttr(axApp, kAXFocusedWindowAttribute as String)
         for win in wins {
@@ -908,6 +928,9 @@ func opClick(_ a: [String: Any]) throws -> [String: Any] {
         // movement, nothing the user can feel. Only for a plain left click.
         if !forcePhysical && button == "left" && clicks == 1 && axActions(el).contains("AXPress") {
             try MacFence.dispatched()
+            // A button may answer only after its work, such as opening a panel.
+            AXUIElementSetMessagingTimeout(el, MacFirstContact.seconds)
+            defer { AXUIElementSetMessagingTimeout(el, 0) }
             if AXUIElementPerformAction(el, "AXPress" as CFString) == .success {
                 res["method"] = "ax_press"
                 Thread.sleep(forTimeInterval: 0.04)

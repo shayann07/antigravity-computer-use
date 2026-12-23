@@ -1224,6 +1224,10 @@ func macContractTest() throws {
     do {
         let one = try macLookSteps(dx: 40, dy: -7, ms: 0), many = try macLookSteps(dx: 40, dy: -7, ms: 100)
         let half = try macLookSteps(dx: 5, dy: 0, ms: 16)
+        let contact = MacFirstContact()
+        guard contact.isFirst(7, started: "a"), !contact.isFirst(7, started: "a"), contact.isFirst(7, started: "b"), contact.isFirst(8, started: "a") else {
+            throw AxonError("contract_test_failed", "The first contact with an app is counted wrongly.")
+        }
         // At the window's edge the pointer waits on that axis and never leaves.
         let box = CGRect(x: 100, y: 100, width: 50, height: 50)
         let moves: [[Int]] = [[120, 120, 10, -5, 130, 115], [148, 120, 10, 5, 148, 125], [101, 101, -9, -9, 101, 101], [145, 145, 5, 5, 145, 145]]

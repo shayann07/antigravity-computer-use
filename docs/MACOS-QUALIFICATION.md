@@ -27,6 +27,7 @@ checkout build or a throwaway install, never the installed app.
 | The worker's memory grew with every request: its request thread had no autorelease pool | 8 to 86 MB over 50 snapshots, still rising | 22 MB after 10 snapshots and flat |
 | One action in 100 was refused because macOS could not name a running app's program for a moment | `identity_changed` once in the soak | asked again for up to 0.1 s; still refused without an answer (contract test only, too rare to repeat live) |
 | `look` stopped a 3D game's camera when the hidden pointer reached the window's edge, and it could not be turned past that point | 659 of 900 px in a Safari game with a locked pointer, then 0 | 900 of 900 px twice in a row; the pointer never leaves the window |
+| The first `apps` list of a task left out running apps, and a semantic press of a button that opens a panel was reported as unknown: a 0.25 s limit meant for one check applied to every accessibility call (since 1.0.5) | 6 of 6 lists incomplete, 5 of 5 presses unknown | 5 of 5 complete, 5 of 5 confirmed |
 | Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
 | Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
 

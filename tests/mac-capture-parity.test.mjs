@@ -105,6 +105,12 @@ test('every long-lived macOS thread drains its temporary objects, so memory does
  assert.match(control,/while autoreleasepool\(invoking: \{ tick\(h, full: ticks % 7 == 0\) \}\)/);
 });
 
+test('the first contact with an app gets more time than the process-wide limit, so its windows are listed',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const list=host.slice(host.indexOf('func enumerateWindows('),host.indexOf('for entry in registry.liveEntries()'));
+ assert.match(list,/MacFirstContact\.shared\.allow\(axApp, pid: pid\)\s*guard let wins = axAttr\(axApp, kAXWindowsAttribute/);
+});
+
 test('a raised window is waited for until it is on top, and a Where menu that opens late is closed',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const front=ops.slice(ops.indexOf('func macBringToFront('),ops.indexOf('func macRole('));
