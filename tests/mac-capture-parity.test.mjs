@@ -95,6 +95,15 @@ test('a macOS burst stopped by Esc still reports held_ms and segment counts',()=
  assert.match(service,/stoppedBurstResult\?\.\(error\);if\(burst\)result\.result=burst;/);
 });
 
+test('without a focused app from accessibility, the front process decides who gets keys, never the front window',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const front=ops.slice(ops.indexOf('func macFrontmostPid('),ops.indexOf('func macWindowServerFrontPid('));
+ // Terminal in front without a window: the front window is another app's.
+ assert.match(front,/return macFrontProcessPid\(\) \?\? 0/);
+ assert.match(front,/dlsym\(everywhere, "GetFrontProcess"\)/);
+ assert.doesNotMatch(front,/return macWindowServerFrontPid/);
+});
+
 test('a macOS chord releases its key without the focus fence, so Cmd+N is not an unknown outcome',()=>{
  const host=read('../server/native/AxonHost.swift');
  const opKey=host.slice(host.indexOf('func opKey('),host.indexOf('func opScroll('));

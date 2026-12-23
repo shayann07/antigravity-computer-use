@@ -170,7 +170,10 @@ func macTypingEvents(source: CGEventSource?, scalar: Unicode.Scalar) -> [CGEvent
 // "TextEdit" for seconds while Claude was in front, so typing meant for
 // TextEdit went into Claude. Accessibility answers live; Electron apps such as
 // Claude can return no focused application (kAXErrorNoValue), and then the
-// window server's front-most normal window decides. 0 makes callers refuse.
+// window server's front process decides. The owner of the front-most window
+// does not: Terminal stays in front after its last window closes and also has
+// no focused application, so text for TextEdit, whose window was then the
+// front-most, went to Terminal and was reported as typed. 0 makes callers refuse.
 private let macSystemWide: AXUIElement = {
     let element = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(element, 0.25)   // a hung app must not stall input checks
@@ -183,7 +186,21 @@ func macFrontmostPid() -> pid_t {
         var pid: pid_t = 0
         if AXUIElementGetPid(value as! AXUIElement, &pid) == .success, pid > 0 { return pid }
     }
-    return macWindowServerFrontPid() ?? 0
+    return macFrontProcessPid() ?? 0
+}
+// The process the window server sends keys to, asked live. Looked up by name:
+// a macOS without it gets a refusal, not a guess or a helper that cannot start.
+private let macFrontProcessCalls: (front: @convention(c) (UnsafeMutableRawPointer) -> Int16, pid: @convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32)? = {
+    let everywhere = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+    guard let front = dlsym(everywhere, "GetFrontProcess"), let pid = dlsym(everywhere, "GetProcessPID") else { return nil }
+    return (unsafeBitCast(front, to: (@convention(c) (UnsafeMutableRawPointer) -> Int16).self),
+            unsafeBitCast(pid, to: (@convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32).self))
+}()
+func macFrontProcessPid() -> pid_t? {
+    guard let calls = macFrontProcessCalls else { return nil }
+    var serial: (UInt32, UInt32) = (0, 0), pid: pid_t = 0   // ProcessSerialNumber
+    guard calls.front(&serial) == 0, calls.pid(&serial, &pid) == 0, pid > 0 else { return nil }
+    return pid
 }
 // The owner of the front-most ordinary window, skipping this project's own
 // bar, glow and cursor windows, which share the helper's bundle.

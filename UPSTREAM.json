@@ -596,7 +596,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "145737b93dd8f0e2f4c526a85ec780f02a9a0b962bf518059734b9a081a42bdf"
+      "sha256": "3617603fdbe97f8c3955e5dbe29a20109f88081c25fa08938574ba568f8a1ee6"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
