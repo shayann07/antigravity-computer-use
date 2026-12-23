@@ -129,6 +129,14 @@ test('a raised window is waited for until it is on top, and a Where menu that op
  assert.match(ops,/guard let menu else \{ try close\(late: true\); return \[\] \}/);
 });
 
+test('after a Save the folder is never listed, and translated folder names are known',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift'),save=ops.slice(ops.indexOf('func macNewSibling('),ops.indexOf('func macWhereItems('));
+ // Listing Desktop, Documents or Downloads raises a macOS privacy prompt.
+ assert.doesNotMatch(save,/contentsOfDirectory/);
+ assert.match(ops,/if macPathKind\(path\) == \.unknown \{\s*return \["dialog_closed": true, "path_verified": true, "file_on_disk": false/);
+ assert.match(read('../server/build.mjs'),/<key>CFBundleAllowMixedLocalizations<\/key><true\/>/);
+});
+
 test('without a focused app from accessibility, the front process decides who gets keys, never the front window',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const front=ops.slice(ops.indexOf('func macFrontmostPid('),ops.indexOf('func macWindowServerFrontPid('));

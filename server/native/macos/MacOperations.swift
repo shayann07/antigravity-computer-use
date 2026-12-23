@@ -2463,6 +2463,10 @@ func macFileDialogContractTest() throws {
     guard macSaveNameMatches("new name", name: "new name.txt"), macSaveNameMatches("new name.txt", name: "new name.txt"),
           !macSaveNameMatches("Untitled 5", name: "new name.txt"), !macSaveNameMatches("", name: ".txt"), !macSaveNameMatches(nil, name: "a.txt") else { throw fail("The Save name check is wrong.") }
     guard macSamePath(URL(fileURLWithPath: "/tmp/a"), "/private/tmp/a"), !macSamePath(URL(fileURLWithPath: "/tmp/a"), "/tmp/b") else { throw fail("The picked file was compared wrongly.") }
+    let now = Date(), new = MacFileMark(inode: 1, modified: Int(now.timeIntervalSince1970), nanos: 0, size: 1), old = MacFileMark(inode: 2, modified: 1, nanos: 0, size: 1)
+    func sibling(_ files: [String: MacFileMark]) -> String? { macNewSibling("/d/x.txt", since: now.addingTimeInterval(-1), mark: { files[$0] }) }
+    guard sibling(["/d/x.rtf": new]) == "/d/x.rtf", sibling(["/d/x.txt.rtf": new]) == "/d/x.txt.rtf", sibling(["/d/x.rtf": old]) == nil,
+          sibling(["/d/x.txt": new]) == nil, sibling(["/d/x.rtf": new, "/d/x.pdf": new]) == nil else { throw fail("The file an app saved under another extension was named wrongly.") }
     let kinds: (String) -> MacPathKind = { ["/d": .folder, "/d/f": .file][$0] ?? .missing }
     guard macFilePathRefusal("/d/new.txt", save: true, kind: kinds) == nil else { throw fail("A new file in a Save panel was refused.") }
     guard macFilePathRefusal("/d/f", save: false, kind: kinds) == nil, macFilePathRefusal("/d/new.txt", save: false, kind: kinds)?.code == "bad_path",
@@ -2624,21 +2628,25 @@ func macFileDialog(_ args: [String: Any]) throws -> [String: Any] {
     if waitFor(4, { () -> Bool? in let now = macFileMark(path); return now != nil && now != before ? true : nil }) != nil {
         return ["dialog_closed": true, "path_verified": true, "file_on_disk": true, "verification_required": true, "method": "accessibility_picker"]
     }
+    // A folder this helper may not read proves nothing either way, so the save
+    // is reported as done but unseen, never as a file that is missing.
+    if macPathKind(path) == .unknown {
+        return ["dialog_closed": true, "path_verified": true, "file_on_disk": false, "verification_required": true, "method": "accessibility_picker"]
+    }
     let other = macNewSibling(path, since: confirmedAt.addingTimeInterval(-1))
     throw AxonError("file_dialog_other_name", other.map { "The app saved the file as \(($0 as NSString).lastPathComponent) instead, because its document has another format." } ?? "The picker closed, but no new file is at that path yet.",
                     other != nil ? "Use a name with the extension of the document's format, or change the format in the app first. Do not save again until you have looked." : "Observe the app: it may still be saving or may ask something.",
                     details: ["confirmed": true, "path_verified": false, "saved_path": other ?? NSNull()])
 }
-// A file with the requested name and another extension, written just now.
-func macNewSibling(_ path: String, since: Date) -> String? {
-    let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent, stem = (name as NSString).deletingPathExtension
-    let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-    let fresh = entries.filter { entry in
-        let plain = macPlainName(entry)
-        guard plain != macPlainName(name), plain.hasPrefix(macPlainName(stem) + "."), let mark = macFileMark((folder as NSString).appendingPathComponent(entry)) else { return false }
-        return Double(mark.modified) >= since.timeIntervalSince1970
-    }
-    return fresh.count == 1 ? (folder as NSString).appendingPathComponent(fresh[0]) : nil
+// A file with the requested name and another extension, written just now. It
+// asks for likely names one by one: listing Desktop, Documents or Downloads
+// makes macOS ask the person for access and holds this request until they answer.
+let macDocumentExtensions = ["rtf", "rtfd", "txt", "md", "html", "webarchive", "doc", "docx", "odt", "pages", "numbers", "key", "xls", "xlsx", "csv", "ppt", "pptx", "pdf", "png", "jpg", "jpeg", "heic", "tiff", "gif", "xml", "json"]
+func macNewSibling(_ path: String, since: Date, mark: (String) -> MacFileMark? = macFileMark) -> String? {
+    let stem = (path as NSString).deletingPathExtension
+    let names = Set([stem, path].flatMap { base in macDocumentExtensions.map { base + "." + $0 } }).subtracting([path])
+    let fresh = names.filter { name in mark(name).map { Double($0.modified) >= since.timeIntervalSince1970 } ?? false }
+    return fresh.count == 1 ? fresh.first : nil
 }
 // Opens the Save panel's Where menu, reads the folder chain at its top (up to
 // the first separator) and closes the menu again without choosing anything.

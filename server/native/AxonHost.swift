@@ -2168,6 +2168,8 @@ func handleLine(_ line: String) {
             if args.contains("--warmup") { emit(["event": "warm"]); return }
             if args.contains("--setup") { macSetup(); return }
             if args.contains("--contract-test") { try macContractTest(); return }
+            // The names a Save panel is compared with, in the language of this run.
+            if args.contains("--contract-folder-names") { emit(["names": macFolderChain("/Applications")]); return }
             // Offscreen pictures of the access prompt for review. No window is
             // shown, no permission is requested and no input is sent.
             if let at = args.firstIndex(of: "--glow-preview"), args.count > at + 1 {
