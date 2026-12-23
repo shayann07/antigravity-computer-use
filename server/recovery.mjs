@@ -490,6 +490,8 @@ export function recoveryAdvice(result,operation){
  if(code==='version_mismatch')return {...extra,next_action:'resolve_version_mismatch',replay_allowed:false};
  if(code==='recovered_task_requires_end')return {...extra,next_action:'inspect_recovered_task',replay_allowed:false};
  if(code==='global_stop_latched')return {...extra,next_action:'inspect_owner_stop',replay_allowed:false};
+ // Neither names a task that this controller can close, so end is not the step.
+ if(process.platform==='darwin'&&['global_owner_unverified','input_lease_stale'].includes(code))return {...extra,next_action:'inspect_unverified_owner',replay_allowed:false};
  if(code==='global_owner_unverified')return {...extra,next_action:'inspect_prior_input_cleanup',replay_allowed:false};
  if(code==='legacy_controller_running')return {...extra,next_action:'await_legacy_owner_shutdown',replay_allowed:false};
  if(code==='task_required')return {...extra,next_action:'ready_then_use_task_token',replay_allowed:false};

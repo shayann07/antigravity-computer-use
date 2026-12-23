@@ -861,8 +861,7 @@ func post(_ e: CGEvent?) throws {
     try MacInputLedger.withLock {
         try MacInputLedger.record(event, before: true)
         if event.type == .mouseMoved { try MacFence.approached() } else { try MacFence.dispatched() }
-        event.post(tap: .cghidEventTap)
-        try MacInputLedger.record(event, before: false)
+        try MacInputLedger.deliver(event)
     }
 }
 
@@ -1016,8 +1015,12 @@ func opDrag(_ a: [String: Any]) throws -> [String: Any] {
     // About 8 pt per hop, at most macMaxStrokeHops hops in total, whatever the point count.
     let hops = macStrokeHops(path, steps: steps)
     // Resolved once; every dragged event is still checked against it.
-    macStrokeTarget = try macStrokeTarget(a)
+    let stroke = try macStrokeTarget(a)
+    macStrokeTarget = stroke
     defer { macStrokeTarget = nil }
+    // The stroke's own check is the stricter one (no popover past the window's
+    // edge). Refuse here what it would refuse after the button is down.
+    for p in path { try macCheckStrokePoint(CGPoint(x: p[0], y: p[1]), stroke, pressed: false) }
     let waited = try guardDisturb(a)
     if waited > 0 { res["waited_for_user_ms"] = waited }
     try checkStop()
@@ -1722,8 +1725,7 @@ func postRelease(_ e: CGEvent?) throws {
         throw AxonError("mac_permissions_required", "Native input permission was revoked. No further input was sent.")
     }
     try MacInputLedger.withLock {
-        event.post(tap: .cghidEventTap)
-        try MacInputLedger.record(event, before: false)
+        try MacInputLedger.deliver(event)
     }
 }
 
@@ -2093,7 +2095,7 @@ func readLoop() {
             // Details are only attached when the partial outcome is known, so
             // they keep their own code instead of an unknown outcome.
             let known = cleaned && e.details != nil
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch && !known)]
+            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch)]
             if let h = e.hint { err["hint"] = h }
             if known, let d = e.details { err["details"] = d }
             emit(["id": reqId, "ok": false, "error": err])

@@ -41,3 +41,12 @@ test('macOS picker and out-of-view refusals send the agent back to look, never t
   assert.equal(advice.next_action,'observe_again',code);assert.equal(advice.replay_allowed,false,code);
  }
 });
+
+test('a pane that moved without showing the control is not a free retry; an owner that cannot be checked is not ended',{skip:process.platform!=='darwin'},()=>{
+ assert.equal(recoveryAdvice({error:{code:'no_click_point'}},'computer_scroll').replay_allowed,false);
+ for(const code of ['global_owner_unverified','input_lease_stale']){
+  const advice=recoveryAdvice({error:{code}},'computer_ready');
+  assert.equal(advice.next_action,'inspect_unverified_owner',code);assert.equal(advice.replay_allowed,false,code);
+  assert.equal(RECOVERY_GUIDE[advice.next_action].command,'diagnostics');assert.match(RECOVERY_GUIDE[advice.next_action].safe_when,/do not end/);
+ }
+});

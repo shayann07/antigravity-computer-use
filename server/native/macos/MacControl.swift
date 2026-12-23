@@ -367,8 +367,8 @@ enum MacFence {
     // it was sent, the reply must not say that nothing was.
     static func outcomeMessage(_ message: String, sent: Bool) -> String {
         guard sent else { return message }
-        return message.replacingOccurrences(of: "\\b(No (input|click|scroll|text)( and no (text|input))? (was|were) sent|Nothing was (sent|pasted))\\.",
-                                            with: "Part of this action may already have been sent.", options: .regularExpression)
+        return message.replacingOccurrences(of: "\\b(?:No (?:input|click|scroll|text)(?: and no (?:text|input))? (?:was|were) sent|Nothing was (?:sent|pasted))([.;])",
+                                            with: "Part of this action may already have been sent$1", options: .regularExpression)
     }
     static func approvalStateMatches(_ expected: MacFenceState, _ current: MacFenceState,
                                      latched: Bool, wallNow: Int64, bootNow: UInt64) -> Bool {
@@ -499,15 +499,17 @@ enum MacWorkerLifetime {
 // release helper did exactly that, then cleared the journal, so the key stayed
 // down and every later cleanup read "nothing held". seen says that the events
 // of this round were handled; without it a state read too early could be the
-// one from before the press. A round is 200 ms; three stay well inside the
-// second for which another process waits for the input lock.
+// one from before the press. A round is about 200 ms; the clock ends it all well
+// inside the second for which another process waits for the input lock.
 func macReleaseUntilUp(rounds: Int = 3, send: () -> Void, isUp: () -> Bool, seen: () -> (() -> Bool), pause: () -> Void) -> Bool {
+    let started = MacDeadline.now
     for _ in 0..<rounds {
         let handled = seen()
         send()
         for n in 1...40 {
             pause()
             if (n >= 20 || handled()) && isUp() { return true }
+            if MacDeadline.now &- started >= 700 { return false }
         }
     }
     return false
@@ -586,6 +588,27 @@ enum MacInputLedger {
             value["buttons"] = buttons
         } else { return }
         try save(value)
+    }
+    // Posts one event and records it. A key-up or button-up leaves the journal
+    // only once it is seen up: Stop can end this process right after the post,
+    // the event is then lost, and an empty journal would call that clean. One
+    // not seen within 100 ms stays recorded, so the next cleanup sends it again.
+    static func deliver(_ event: CGEvent, poster: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }, isDown: (Bool, Int) -> Bool = systemIsDown) throws {
+        let key = event.type == .keyUp
+        guard key || [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type) else {
+            poster(event); try record(event, before: false); return
+        }
+        let number = Int(event.getIntegerValueField(key ? .keyboardEventKeycode : .mouseEventButtonNumber))
+        let before = CGEventSource.counterForEventType(.hidSystemState, eventType: event.type), started = MacDeadline.now
+        poster(event)
+        while true {
+            let late = MacDeadline.now &- started >= 100
+            if (late || CGEventSource.counterForEventType(.hidSystemState, eventType: event.type) != before) && !isDown(key, number) {
+                try record(event, before: false); return
+            }
+            if late { return }
+            Thread.sleep(forTimeInterval: 0.0005)
+        }
     }
     // Posting and the permission preflight are passed in only by the contract
     // self-test, which records the events instead of sending them.

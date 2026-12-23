@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "81700fefd08eca0f459095778573781f37fcf387939c9e6f1925a6d4970aaf7f",
+      "local_sha256": "ebf0476920031eda601689dbbdf829e6242014f5878f821eff51f6eb1b847d38",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "4a65d24e522e07fef400a6781eee128fb75456a442ad7b1ad73b1c1d790ced23"
+      "sha256": "63593403b064eec2fd66878d243541045f401a6ddfe4bff561a635fc8448e087"
     },
     {
       "path": "server/mcp.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "09d58b9f64248899f99931a7aa0331fc392864b7c9f14651707e98f30d9afb9e"
+      "sha256": "f4d5e32308074d353114c91b3d7f7099d0d9d417c0a67394e9f7b38b41c7c760"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
@@ -596,7 +596,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "014167d2791296eb7b2daf6dc91931103c6995e182fc18fcaaf073b8409b0b64"
+      "sha256": "6148ed02bfe57a55b14f2e71c9d0ec82d211391046023d19c2d30152dd7a0aaa"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -680,7 +680,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "9eb66dbea34b44086dd43a6035c2a446c566462c594c82f0761662deaf76b89a"
+      "sha256": "b34d90b24bb1ba728090dcad1b8073fc3f2b8b4db4c99c256c3b379fed50a358"
     },
     {
       "path": "server/native/GuardCleanup.cs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "b678a65a51463a92358b4587f9916bc8428979700e701415db3142560f35b1f1"
+      "sha256": "29604736af8c36b7dff8fa9bd937292642105e7013f67a177ed12fd88aa4a940"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
