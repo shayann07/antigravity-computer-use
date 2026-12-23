@@ -60,7 +60,7 @@
     {
       "path": "server/native/AxonHost.cs",
       "upstream_sha256": "bef101afecbdf8f75df2a1f8b45d224eade39f09e3c8e25cf7b450e3fa49a8ef",
-      "local_sha256": "af1bceac9b2d12222c1469af297385df36128beb47396506f386ce62acb4b4f1",
+      "local_sha256": "c7e9eefa47d0f61043c4a5e2a9c07ccf2022944308518a5ef8ef1df8f5f2ca86",
       "modified": true
     },
     {
@@ -344,7 +344,7 @@
     },
     {
       "path": "scripts/arguments.mjs",
-      "sha256": "d2dd15adf08b9ab95870afb75e648d229ef4de72eff738c6ae8b1842d491dad2"
+      "sha256": "0e5776a098134877af92a0bc836aaab84c0fba952486891ff2148b30d9558f3a"
     },
     {
       "path": "server/receipts.mjs",
@@ -352,7 +352,7 @@
     },
     {
       "path": "tests/arguments.test.mjs",
-      "sha256": "a61227a23e831233bd2430d3e4ba9c873410ef3a4790764931d3a92d130317bc"
+      "sha256": "2cda7a6f8fa2c7291a67af0f6b3729429492d6ef0fc72e2c36efdce5ff6904d0"
     },
     {
       "path": "tests/receipts.test.mjs",
@@ -792,11 +792,11 @@
     },
     {
       "path": "tests/NativeValueWriteTests.cs",
-      "sha256": "ab57cfd5d825174fb436e9d3d0bddba8a5b3c8929f1ee49a5ebc41f416e61d6a"
+      "sha256": "e7bf40c425e3918ee198b267b3c1d7a2ec88187c3e83692eb724a2c52c80560d"
     },
     {
       "path": "tests/native-value-write.test.mjs",
-      "sha256": "ff95226c51fc11d36df81a7e2ba31383537a2083425e1c6a519be3a240188c6e"
+      "sha256": "40d110043eb34e341e26a42f62baae049fa3fe65a2d11971a7ce90cf7e30f2e3"
     },
     {
       "path": "docs/CI.md",

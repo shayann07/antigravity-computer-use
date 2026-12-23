@@ -1464,6 +1464,7 @@ const handlers = {
       // target open the clipboard proves it read our text; not seeing it
       // proves nothing either way, so it says nothing.
       if (r.paste_read) out += ' The target read the clipboard, so the paste landed.';
+      if (r.text_reformatted) out += ' The app changed line breaks or non-breaking spaces in it; check them if they matter, and do not paste again.';
       if (r.clipboard_changed_by_user) {
         out += ' The user copied something of their own during the paste, so their newer clipboard was left alone rather than overwritten with the older contents.';
       } else if (r.clipboard_restored) {

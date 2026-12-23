@@ -3,6 +3,7 @@
 Read this before typing long text, pasting, exact Unicode work or driving an Open/Save picker.
 
 `type` is limited to 400 UTF-16 units. Explicit `paste` accepts up to 20,000 and requires an observed editor target; it preserves supported clipboard formats and refuses if preservation is impossible.
+On Windows, a paste reply with `text_reformatted: true` landed, but the app changed its line breaks or non-breaking spaces, for example a one-line field that drops the final line break. Check them if they matter; do not paste again.
 `clipboard` is for intentionally reading/leaving clipboard contents. Review clipboard access under the installed policy.
 
 For exact Unicode text, preserve the original string or an authorized UTF-8

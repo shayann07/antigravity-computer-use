@@ -91,3 +91,17 @@ test('--optional marks a batch step, in any of its spellings, and is never passe
  assert.throws(()=>parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine','--optional=maybe'],describe),/--optional must be true or false/);
  assert.throws(()=>parseRunArguments(batchSchema,[...root,'--step','click','--index','3','--risk','routine','--optional','--optional'],describe),/Duplicate argument optional/);
 });
+test('--no-image goes on a batch step, and the refusal elsewhere says so (#232)',()=>{
+ const root=['--hwnd','123','--observation-id','f','--reason','r'],key=['--step','key','--keys','tab'];
+ const run=(words,options)=>{const a=parseRunArguments(batchSchema,words,describe,options);validate('computer_run',a);return a.steps;};
+ assert.equal(run([...root,...key,...key,'--no-image']).at(-1).observe.with_image,false);
+ assert.equal(run([...root,...key,'--no-image',...key]).at(-1).observe.with_image,true);
+ assert.equal(run([...root,'--step','wait','--until','Done','--no-image']).at(-1).with_image,false);
+ for(const words of [[...root,'--no-image',...key],[...root,'--steps-file','plan.json','--no-image']])
+  assert.throws(()=>run(words,{read:()=>'[{"kind":"key","keys":"tab"}]'}),e=>e.code==='bad_arguments'&&/--no-image belongs to a step: put it after that --step/.test(e.message)&&/No desktop request was sent/.test(e.message));
+ // The steps that have no image to skip, exactly as the reference lists them.
+ for(const kind of ['focus','close_window','wait_change'])assert.throws(()=>run([...root,'--step',kind,'--no-image']),/Unknown flag --no-image/);
+ const text=fs.readFileSync(new URL('../skills/computer-use/references/observe-and-act.md',import.meta.url),'utf8');
+ assert.match(text,/put `--no-image` inside that last `--step` group/);
+ assert.match(text,/`focus`, `close_window` and `wait_change` steps take no image flag/);
+});

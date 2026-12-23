@@ -33,6 +33,7 @@ export function parseArguments(schema,words,{read=readText,defaultImage=false}={
   if(key==='text'&&!properties.text&&properties.keys)key='keys';
   let type=properties[key];
   if(!type&&properties.observe?.properties?.[key]){nested=true;type=properties.observe.properties[key];}
+  if(!type&&forced!==undefined&&properties.steps)bad('--'+flag+' belongs to a step: put it after that --step, or set observe.with_image in a steps file.');
   if(!type)bad('Unknown flag --'+flag+'. Run describe for this command.');
   if((nested&&seen.has('observe'))||(key==='observe'&&[...seen].some(k=>k.startsWith('observe.'))))bad('Use --observe JSON or observation flags, not both.');
   const identity=(nested?'observe.':'')+key;if(seen.has(identity))bad('Duplicate argument '+identity+'.'+(properties[key]?.type==='array'?' Write an array once, as --'+flag+' X,Y or JSON such as --'+flag+" '[X,Y]'.":''));seen.add(identity);

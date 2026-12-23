@@ -2506,22 +2506,61 @@ namespace Axon
             return string.CompareOrdinal(after, common, text, 0, text.Length) == 0 && after.Length - common > text.Length;
         }
 
+        // Editors rewrite pasted breaks and spaces: a one-line field drops a
+        // final line break, rich editors store paragraphs with one break or two
+        // and turn ordinary spaces into non-breaking ones. Every other character
+        // must still match, in order, with the text around it unchanged.
+        internal static bool ConfirmsReformattedEdit(string before, string after, string text)
+        {
+            if (before == null || after == null) return false;
+            before = PlainBreaks(before); after = PlainBreaks(after); text = PlainBreaks(text);
+            string afterCore = after.TrimEnd('\n'), textCore = text.TrimEnd('\n');
+            if (textCore.Trim().Length == 0 || afterCore == before.TrimEnd('\n')) return false;
+            return ExactTextEdit(before, after, text) || ExactTextEdit(before, after, textCore)
+                || ExactTextEdit(before, afterCore, text) || ExactTextEdit(before, afterCore, textCore);
+        }
+
+        // One form for every line break and run of breaks, and for both spaces.
+        static string PlainBreaks(string value)
+        {
+            StringBuilder plain = new StringBuilder(value.Length);
+            foreach (char c in value)
+            {
+                char p = c == '\u00A0' ? ' ' : (c == '\r' || c == '\v' || c == '\u2028' || c == '\u2029' ? '\n' : c);
+                if (p != '\n' || plain.Length == 0 || plain[plain.Length - 1] != '\n') plain.Append(p);
+            }
+            return plain.ToString();
+        }
+
         // Returns false when the target exposes no readable text (Calculator's
         // window, a canvas, a password box): the keys were sent but cannot be
         // read back. A readable field that does not confirm the text throws.
         static bool VerifyTextEdit(AutomationElement el, string before, string text)
         {
+            bool reformatted;
+            return WaitForTextEdit(delegate { return ReadElementText(el); }, before, text, false, out reformatted);
+        }
+
+        // allowReformatted is for a paste, which arrives whole. Typed text may
+        // still be arriving, and its final line break may be a real Enter.
+        static bool WaitForTextEdit(Func<string> read, string before, string text, bool allowReformatted, out bool reformatted)
+        {
+            reformatted = false;
             if (before == null) return false;
             string expected = text.Replace("\r\n", "\n").Replace('\r', '\n');
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            while (before != null)
+            string after;
+            while (true)
             {
-                string after = ReadElementText(el);
+                after = read();
                 if (ConfirmsTextEdit(before, after, expected)) return true;
-                // Chromium publishes contenteditable text to UI Automation late.
-                if (after == null || timer.ElapsedMilliseconds >= 1500) break;
+                // Chromium publishes contenteditable text to UI Automation late,
+                // and an editor busy with the edit can miss one read.
+                if (timer.ElapsedMilliseconds >= 1500) break;
                 System.Threading.Thread.Sleep(50);
             }
+            // Only the settled text is compared this loosely.
+            if (allowReformatted && ConfirmsReformattedEdit(before, after, expected)) { reformatted = true; return true; }
             throw new AxonError("input_outcome_unknown", "The target field did not confirm the submitted text.",
                 "Observe the editor before continuing. Do not repeat typing or paste.");
         }
@@ -6138,7 +6177,12 @@ namespace Axon
                 catch { }
             }
 
-            if (expectedText != null && !VerifyTextEdit(editor, before, expectedText)) res["text_verified"] = false;
+            if (expectedText != null)
+            {
+                bool reformatted;
+                if (!WaitForTextEdit(delegate { return ReadElementText(editor); }, before, expectedText, true, out reformatted)) res["text_verified"] = false;
+                if (reformatted) res["text_reformatted"] = true;
+            }
             res["clipboard_restored"] = restored;
             if (lost > 0) res["clipboard_formats_lost"] = lost;
             if (userChanged) res["clipboard_changed_by_user"] = true;
