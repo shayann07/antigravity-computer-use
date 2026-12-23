@@ -163,3 +163,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-summon-short
 ```
 
 This binds **`Ctrl+Alt+A`** to your `Antigravity.lnk` Start Menu shortcut. Pass `-Hotkey Ctrl+Shift+A` to choose another chord (two modifiers plus `A–Z`, `0–9`, or `F1–F11`), `-DryRun` to preview without changing anything, or `-Clear` to remove it. Emergency Stop keys (**`Esc`**, **`Ctrl+Alt+F12`**, and **`Ctrl+Alt+Shift+F12`**) and reserved Windows shortcuts (`Alt+F4`, `Ctrl+Alt+Del`, `Win+*`) are rejected.
+
+On Windows 10/11, Explorer often does not register a programmatically updated `.lnk` hotkey right away. The script reports `active_in_shell` in its JSON output; if it is `false`, restart Explorer, sign out and back in, or open the shortcut's **Properties** dialog and click **OK** to activate it.

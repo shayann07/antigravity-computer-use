@@ -102,8 +102,67 @@ if ($DryRun) {
     return
 }
 
+function Get-HotkeyModifierAndVk {
+    param([Parameter(Mandatory = $true)][string]$CanonicalHotkey)
+    $parts = @($CanonicalHotkey -split '\+' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    [uint32]$mods = 0x4000 # MOD_NOREPEAT
+    $key = $null
+    foreach ($part in $parts) {
+        switch -Regex ($part) {
+            '^(?i)ctrl$' { $mods = $mods -bor 0x0002; continue }
+            '^(?i)alt$' { $mods = $mods -bor 0x0001; continue }
+            '^(?i)shift$' { $mods = $mods -bor 0x0004; continue }
+            default { $key = $part.ToUpperInvariant() }
+        }
+    }
+    if (-not $key) { return $null }
+    if ($key -match '^[A-Z0-9]$') {
+        [uint32]$vk = [int][char]$key
+    } elseif ($key -match '^F([1-9]|1[0-1])$') {
+        [uint32]$vk = 0x70 + ([int]$Matches[1] - 1)
+    } else {
+        return $null
+    }
+    return @{ Modifiers = $mods; Vk = $vk }
+}
+
+function Test-ShellHotkeyRegistered {
+    param(
+        [Parameter(Mandatory = $true)][string]$ShortcutFile,
+        [Parameter(Mandatory = $true)][string]$CanonicalHotkey
+    )
+    if (-not ('AgcuShortcutShell' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class AgcuShortcutShell {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll")]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+}
+"@
+    }
+    $dir = Split-Path -Parent $ShortcutFile
+    [AgcuShortcutShell]::SHChangeNotify(0x00002000, 0x0005, $ShortcutFile, [IntPtr]::Zero) # SHCNE_UPDATEITEM
+    if ($dir) {
+        [AgcuShortcutShell]::SHChangeNotify(0x00001000, 0x0005, $dir, [IntPtr]::Zero) # SHCNE_UPDATEDIR
+    }
+    $spec = Get-HotkeyModifierAndVk -CanonicalHotkey $CanonicalHotkey
+    if ($null -eq $spec) { return $null }
+    # If RegisterHotKey succeeds, nothing (including Explorer) has bound this chord yet.
+    if ([AgcuShortcutShell]::RegisterHotKey([IntPtr]::Zero, 0x4147, $spec.Modifiers, $spec.Vk)) {
+        [void][AgcuShortcutShell]::UnregisterHotKey([IntPtr]::Zero, 0x4147)
+        return $false
+    }
+    return $true
+}
+
 $shell = New-Object -ComObject WScript.Shell
 $exists = Test-Path -LiteralPath $ShortcutPath
+$activeInShell = $null
 if ($Clear) {
     if (-not $exists) {
         throw "Shortcut not found: $ShortcutPath"
@@ -130,6 +189,7 @@ if ($Clear) {
     $shortcut.Hotkey = $normalized
     $shortcut.Save()
     $savedHotkey = $shell.CreateShortcut($ShortcutPath).Hotkey
+    $activeInShell = Test-ShellHotkeyRegistered -ShortcutFile $ShortcutPath -CanonicalHotkey $normalized
 }
 
 [ordered]@{
@@ -139,4 +199,8 @@ if ($Clear) {
     shortcut_path = $ShortcutPath
     target_path = $shortcut.TargetPath
     hotkey = $savedHotkey
+    active_in_shell = $activeInShell
+    activation_note = $(if ($activeInShell -eq $false) {
+        'Saved to .lnk, but Explorer has not registered this hotkey yet. Restart Explorer, sign out and back in, or open the shortcut Properties dialog and click OK.'
+    } else { $null })
 } | ConvertTo-Json -Compress

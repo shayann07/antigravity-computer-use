@@ -71,6 +71,7 @@ test('setup-summon-shortcut sets, updates and clears a .lnk inside test storage'
   const setPayload = JSON.parse(setRes.stdout.trim());
   assert.equal(setPayload.ok, true);
   assert.equal(normalizeTokens(setPayload.hotkey), 'a+alt+ctrl');
+  assert.equal(typeof setPayload.active_in_shell, 'boolean');
   assert.equal(fs.existsSync(lnk), true);
 
   const updateRes = runHelper(['-ShortcutPath', lnk, '-Hotkey', 'Ctrl+Shift+K']);
