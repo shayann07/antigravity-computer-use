@@ -25,10 +25,10 @@ fail() { echo "$1" >&2; exit 1; }
 # hardware rather than the current process.
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
   ARCH=macos-arm64
-  EXPECTED=bea702b9961e1d316ed6aa194c8752821f04d314a2da5107a8f87e14e3f0f1ef
+  EXPECTED=35a1fb2c4116b56a65708d2512f2cfb65919ea832c474d83385a69a832d5505f
 else
   case "$(uname -m)" in
-    x86_64) ARCH=macos-x64; EXPECTED=9560acaa8f59af1d7a2bc61cb570777af36d8665d8a268d8c77a7eb8c09fcda3 ;;
+    x86_64) ARCH=macos-x64; EXPECTED=864e5e921ebe9baf19d2a57b263adf5dc2c40dcdbe8002fcc28052504c2b245a ;;
     *) fail "Unsupported Mac architecture: $(uname -m)" ;;
   esac
 fi
