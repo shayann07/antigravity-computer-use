@@ -4,6 +4,56 @@
 > the next task starts fresh. Rows below that mention re-arm describe the builds
 > tested at the time, not current behaviour (see docs/MACOS.md).
 
+## 23 December 2026: last full run for 2.0.4, Intel
+
+Branch `fix/mac-final-2.0.4`, based on `main` `b15a2f6`. Live checks used a
+checkout build or a throwaway install, never the installed app.
+
+- MacBook Pro 16,1, Core i7-9750H, 16 GB, one built-in display.
+- macOS 26.7.3 (25G342), Antigravity 2.43.0, Node v24.20.0 darwin-x64.
+- **Apple silicon and macOS 27 were not tested live.** CI builds and runs the
+  headless checks on both architectures.
+
+### Faults found and fixed
+
+| Fault | Evidence before | After |
+| --- | --- | --- |
+| A key could stay down after a helper died. The release helper posted the key-up and exited; macOS handles a new process's first event about 40 ms later and drops it if the process is gone. The journal already said that nothing was held | key down 57 s; an event followed by an immediate exit was lost 19 of 19 times | guardian 11 of 11, worker 9 of 9 and controller 1 of 1 released within 0.8 s; every key-up and button-up is seen up before it leaves the journal |
+| With Terminal in front and its last window closed, text for another app went to Terminal and was reported as typed, past the click-only tier (since 1.0.5) | 3 of 3 lost | 2 of 2 arrived in the approved app |
+| `file_dialog` could not confirm Open or Save | refused on every new file | see the picker row below |
+| A refused click or drag was reported as `input_outcome_unknown`, or said that nothing was sent when part was | reproduced | plain `obscured` before input; a partly sent action says so |
+| `scroll --into-view` refused ordinary AppKit buttons | `unsupported_action` | scrolled into view and clicked in four positions |
+| Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
+| Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
+
+### Live checks
+
+| Check | Result |
+| --- | --- |
+| Unicode typing and paste, saved bytes compared, clipboard restored | pass |
+| Open and Save pickers in TextEdit: new file, Unicode folder and name, existing file (question left unanswered, file intact), wrong extension named, missing path refused; Open in icon, list and column view; a Save without `--action save` refused | pass |
+| Two approved apps in one task, an app's own panel, no new prompt | pass |
+| Terminal: left click allowed; type, key, paste and drag refused. Browser and TextEdit: full | pass |
+| Minimised, hidden, full-screen and other-Space windows are named; focus restores the first two; no Space is switched | pass |
+| Killing the guardian, worker, lease helper or controller during a hold: key up, no glow or bar left, next `ready` works | pass |
+| Drawing in Preview, saved to the file: about 2.7 s per click and 3.2 s per three-point stroke, each with its new picture | pass |
+| A window that appears in the middle of a stroke stops it, button up, outcome reported as unknown | pass |
+| Notification Center's full-display layer is looked through; a real banner still counts as covering | pass |
+| Holds and bursts end on deadline, release, end, Stop, focus loss, worker death and Esc | pass |
+| Six installs in a row: running release, two newest backups and a linked folder kept; rollbacks work; a trimmed one is refused with nothing changed | pass |
+| 2.0.3 replaced by this build, idle and stuck; rollback; restart of a frozen controller only with `--approved` | pass |
+| `reflex`, `--read`, `--listen`, `--record`, `--pacing`, `burst --ms`, `record_human` and `pad.` are refused and send nothing | pass |
+| Soak | @@SOAK@@ |
+
+The time of every action grows with the number of open windows on the Mac: a key
+took 2.0 s with a few windows open and 8.1 s with 26 TextEdit windows, of which
+the input itself was 74 ms.
+
+### Not checked
+
+- Apple silicon, macOS 27, a second or mixed-scale display.
+@@PERSON@@
+
 ## 16 November 2026: issue #99 umbrella, Intel (in progress)
 
 Branch `mac/umbrella-x86_64` (draft PR #105), built on `feat/final-native`

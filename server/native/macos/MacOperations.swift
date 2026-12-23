@@ -421,6 +421,16 @@ func macTopWindowVerdict(_ rows: [MacStackRow], point: CGPoint, expected: CGWind
     return .none
 }
 
+// Whether a normal window of another app overlaps the window from above.
+func macIsBehindAnotherApp(_ rows: [MacStackRow], window: CGWindowID, pid: Int32) -> Bool {
+    guard let own = rows.first(where: { $0.number == window }) else { return false }
+    for row in rows {
+        if row.number == window { return false }
+        if !row.own && !row.passThrough && !row.lookThrough && row.alpha > 0 && row.layer == 0 && row.owner != pid && row.bounds.intersects(own.bounds) { return true }
+    }
+    return false
+}
+
 func macBringToFront(_ args: [String: Any]) throws {
     let (window, pid, title, _) = try resolveWindow(args)
     let state = macInspectWindowState(window: window, pid: pid, title: title, rect: axRect(window))
@@ -454,6 +464,13 @@ func macBringToFront(_ args: [String: Any]) throws {
             }
             Thread.sleep(forTimeInterval: 0.03)
         }
+        // The app is reported in front some 50 ms before its window is on top; a
+        // click checked in between was refused as covered by the app before it.
+        // This only waits: the point check still decides.
+        let raised = Date().addingTimeInterval(0.6)
+        while Date() < raised, let number = windowNumber(window: window, pid: pid, title: title, rect: axRect(window), onScreenOnly: true),
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              macIsBehindAnotherApp(macStackRows(windows), window: number, pid: pid) { Thread.sleep(forTimeInterval: 0.015) }
     }
     guard macFrontmostPid() == pid else { throw AxonError("focus_changed", "The approved app did not become foreground.") }
     guard windowNumber(window: window, pid: pid, title: title, rect: axRect(window), onScreenOnly: true) != nil else {
@@ -596,8 +613,15 @@ func macVisibleRectContractTest() throws {
 
 // What a refused action reports: its own code while only the approach ran,
 // and never "no input was sent" once part of it was.
+// A release probe whose window server handles every event at once.
+func seen(_ isDown: @escaping (Bool, Int) -> Bool) -> MacReleaseProbe {
+    var handled: UInt32 = 0
+    return MacReleaseProbe(isDown: isDown, count: { _ in handled += 100; return handled })
+}
 func macOutcomeContractTest() throws {
     func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    let tier = "A click-only app (terminal or IDE) is in front, so this input was refused and nothing was sent. Bring the target app to the front, observe again, then retry."
+    guard MacFence.outcomeMessage(tier, sent: false) == tier, !MacFence.outcomeMessage(tier, sent: true).contains("nothing was sent"), !MacFence.outcomeMessage(tier, sent: true).contains("retry") else { throw fail("A partly sent action stopped by the tier claims that nothing was sent.") }
     for op in ["click", "drag", "type", "key", "hold", "scroll", "paste", "file_dialog"] where !MacFence.approachOperations.contains(op) { throw fail("The approach of \(op) counts as the action.") }
     for op in ["move", "look", "focus", "window_state", "fit_window", "resize_window", "launch"] where MacFence.approachOperations.contains(op) { throw fail("\(op) is itself the action and must count as sent.") }
     let covered = "Another window covers this point. No click was sent."
@@ -618,6 +642,9 @@ func macOutcomeContractTest() throws {
 // are recorded by injected closures; nothing is posted to the desktop.
 func macHoldContractTest() throws {
     func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    func row(_ n: CGWindowID, _ owner: Int32, _ x: Double, layer: Int32 = 0, own: Bool = false) -> MacStackRow { MacStackRow(number: n, owner: owner, ownerName: "", layer: layer, alpha: 1, bounds: CGRect(x: x, y: 0, width: 100, height: 100), own: own) }
+    guard macIsBehindAnotherApp([row(1, 9, 50), row(2, 5, 0)], window: 2, pid: 5), !macIsBehindAnotherApp([row(2, 5, 0), row(1, 9, 50)], window: 2, pid: 5),
+          !macIsBehindAnotherApp([row(1, 9, 500), row(3, 5, 0), row(4, 9, 0, layer: 21), row(6, 9, 0, own: true), row(2, 5, 0)], window: 2, pid: 5) else { throw fail("Whether another app's window is on top was judged wrongly.") }
     var posted: [Int] = [], downs = 0
     let record: (CGEvent) -> Void = { event in
         if event.type == .keyDown { downs += 1 }
@@ -625,19 +652,19 @@ func macHoldContractTest() throws {
     }
     func journalKeys() throws -> [Int] { try MacInputLedger.read()["keys"] as? [Int] ?? [-1] }
     try MacInputLedger.save(["keys": [13, 0], "buttons": [Int]()])
-    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, isDown: { _, _ in false }), posted == [0], try journalKeys() == [13] else {
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [0], try journalKeys() == [13] else {
         throw fail("Post-operation cleanup did not keep exactly the held key.")
     }
     posted = []
-    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, isDown: { _, _ in false }), posted.isEmpty, try journalKeys() == [13] else {
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted.isEmpty, try journalKeys() == [13] else {
         throw fail("Cleanup posted events for a journal holding only kept keys.")
     }
-    guard MacInputLedger.recover(poster: record, canPost: { true }, isDown: { _, _ in false }), posted == [13], try journalKeys().isEmpty else {
+    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [13], try journalKeys().isEmpty else {
         throw fail("A full cleanup did not release a held key.")
     }
     posted = []
     try MacInputLedger.save(["keys": [13, 2], "buttons": [Int]()])
-    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }, isDown: { _, _ in false }), posted == [13], try journalKeys() == [2] else {
+    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [13], try journalKeys() == [2] else {
         throw fail("A hold release lifted keys other than its own.")
     }
     posted = []
@@ -647,15 +674,15 @@ func macHoldContractTest() throws {
     // A release that never takes effect stays in the journal, so the next
     // cleanup tries again; one that is lost once is sent again.
     posted = []
-    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { true }, isDown: { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { true }, probe: seen { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
         throw fail("A key still down was taken for released.")
     }
     posted = []
-    guard !MacInputLedger.recover(poster: record, canPost: { true }, isDown: { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+    guard !MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
         throw fail("Cleanup cleared the journal with a key still down.")
     }
     posted = []
-    guard MacInputLedger.recover(poster: record, canPost: { true }, isDown: { _, _ in posted.count < 2 }), posted == [2, 2], try journalKeys().isEmpty else {
+    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in posted.count < 2 }), posted == [2, 2], try journalKeys().isEmpty else {
         throw fail("A lost key-up was not sent again.")
     }
     // An ordinary key-up or button-up that Stop could cut off stays recorded
@@ -665,10 +692,12 @@ func macHoldContractTest() throws {
           let buttonUp = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left) else { throw fail("Cannot construct test events.") }
     var sent = 0
     for event in [keyUp, buttonUp] {
-        guard !MacInputLedger.arrived(event, poster: { _ in sent += 1 }, isDown: { _, _ in true }) else { throw fail("A release still down may be cleared from the journal.") }
-        guard MacInputLedger.arrived(event, poster: { _ in sent += 1 }, isDown: { _, _ in false }) else { throw fail("A confirmed release would stay in the journal.") }
+        guard !MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: seen { _, _ in true }) else { throw fail("A release still down may be cleared from the journal.") }
+        guard MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: seen { _, _ in false }) else { throw fail("A confirmed release would stay in the journal.") }
     }
     guard sent == 4 else { throw fail("A release was not posted exactly once.") }
+    // Up, but only because the press was not handled yet either.
+    guard !MacInputLedger.arrived(keyUp, poster: { _ in }, probe: MacReleaseProbe(isDown: { _, _ in false }, count: { _ in 7 })) else { throw fail("A release nobody handled was taken for confirmed.") }
     guard macStrokeRefusal("bad_point", pressed: false).message.contains("No input was sent"), !macStrokeRefusal("bad_point", pressed: true).message.contains("No input"),
           macStrokeRefusal("obscured", pressed: true).message.contains("No more input") else { throw fail("A stroke refusal says the wrong thing about what was sent.") }
     var pauses = 0
@@ -1356,7 +1385,7 @@ func macContractTest() throws {
     do {
         var lifted: [Int] = []
         try MacInputLedger.save(["keys": [13], "buttons": [Int]()])
-        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }, isDown: { _, _ in false }),
+        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }, probe: seen { _, _ in false }),
               lifted == [13], (try MacInputLedger.read()["keys"] as? [Int]) == [13] else {
             throw AxonError("contract_test_failed", "A hold release ignored another process's input lock.")
         }
@@ -2597,12 +2626,12 @@ func macWhereItems(_ dialog: AXUIElement, search: ((AXUIElement) -> Bool) -> AXU
     // Whatever happens, the menu does not stay open: a press that reported an
     // error or a slow app can still show it.
     func openMenu() -> AXUIElement? { axChildren(popup).first { axString($0, kAXRoleAttribute as String) == "AXMenu" } }
-    func close() throws {
-        let until = Date().addingTimeInterval(1.5)
+    func close(late: Bool = false) throws {
+        let from = Date(), until = from.addingTimeInterval(1.5)
         repeat {
             if let menu = openMenu() { _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
             Thread.sleep(forTimeInterval: 0.03)
-        } while Date() < until && !axChildren(popup).isEmpty
+        } while Date() < until && (late || !axChildren(popup).isEmpty)
         guard axChildren(popup).isEmpty else { throw AxonError("input_outcome_unknown", "The Where menu did not close. Observe before continuing.") }
     }
     let pressed = AXUIElementPerformAction(popup, kAXPressAction as CFString) == .success
@@ -2611,7 +2640,7 @@ func macWhereItems(_ dialog: AXUIElement, search: ((AXUIElement) -> Bool) -> AXU
         menu = openMenu().flatMap { axChildren($0).isEmpty ? nil : $0 }
         if menu == nil { Thread.sleep(forTimeInterval: 0.03) }
     }
-    guard let menu else { try close(); return [] }
+    guard let menu else { try close(late: true); return [] }
     let entries = axChildren(menu)
     let checked = entries.first.map { axString($0, "AXMenuItemMarkChar") == "\u{2713}" } ?? false
     var titles: [String] = []

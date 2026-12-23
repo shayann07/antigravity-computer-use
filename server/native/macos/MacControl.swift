@@ -369,6 +369,8 @@ enum MacFence {
         guard sent else { return message }
         return message.replacingOccurrences(of: "\\b(?:No (?:input|click|scroll|text)(?: and no (?:text|input))? (?:was|were) sent|Nothing was (?:sent|pasted))([.;])",
                                             with: "Part of this action may already have been sent$1", options: .regularExpression)
+            .replacingOccurrences(of: "was refused and nothing was sent.", with: "was stopped; part of this action may already have been sent.")
+            .replacingOccurrences(of: "observe again, then retry.", with: "then observe before continuing.")
     }
     static func approvalStateMatches(_ expected: MacFenceState, _ current: MacFenceState,
                                      latched: Bool, wallNow: Int64, bootNow: UInt64) -> Bool {
@@ -502,17 +504,28 @@ enum MacWorkerLifetime {
 // one from before the press. A round is about 200 ms; the clock ends it all well
 // inside the second for which another process waits for the input lock.
 func macReleaseUntilUp(rounds: Int = 3, send: () -> Void, isUp: () -> Bool, seen: () -> (() -> Bool), pause: () -> Void) -> Bool {
-    for _ in 0..<rounds {
+    for round in 1...rounds {
         let handled = seen(), started = MacDeadline.now
         send()
         for n in 1...40 {
             pause()
             let spent = MacDeadline.now &- started
-            if (n >= 20 || spent >= 100 || handled()) && isUp() { return true }
+            // Events never seen handled: only the last round takes the state alone.
+            if (handled() || round == rounds && (n >= 20 || spent >= 100)) && isUp() { return true }
             if spent >= 200 { break }
         }
     }
     return false
+}
+
+// How a release is seen: whether a key or button is down, and how many events
+// of a type the window server has handled. The contract self-test fakes both.
+struct MacReleaseProbe {
+    let isDown: (Bool, Int) -> Bool, count: (CGEventType) -> UInt32
+    static let system = MacReleaseProbe(isDown: { isKey, n in
+        isKey ? CGEventSource.keyState(.hidSystemState, key: CGKeyCode(n))
+              : CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: UInt32(n)) ?? .left)
+    }, count: { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) })
 }
 
 enum MacInputLedger {
@@ -593,20 +606,17 @@ enum MacInputLedger {
     // button-up may only once it is seen up: Stop can end this process right after the post,
     // the event is then lost, and an empty journal would call that clean. One
     // not seen within 100 ms stays recorded, so the next cleanup sends it again.
-    static func arrived(_ event: CGEvent, poster: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
+    static func arrived(_ event: CGEvent, poster: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }, probe: MacReleaseProbe = .system) -> Bool {
         let key = event.type == .keyUp
         guard key || [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type) else {
             poster(event); return true
         }
         let number = Int(event.getIntegerValueField(key ? .keyboardEventKeycode : .mouseEventButtonNumber))
-        let before = CGEventSource.counterForEventType(.hidSystemState, eventType: event.type), started = MacDeadline.now
+        let before = probe.count(event.type), started = MacDeadline.now
         poster(event)
         while true {
-            let late = MacDeadline.now &- started >= 100
-            if (late || CGEventSource.counterForEventType(.hidSystemState, eventType: event.type) != before) && !isDown(key, number) {
-                return true
-            }
-            if late { return false }
+            if probe.count(event.type) != before && !probe.isDown(key, number) { return true }
+            if MacDeadline.now &- started >= 100 { return false }
             Thread.sleep(forTimeInterval: 0.0005)
         }
     }
@@ -614,18 +624,14 @@ enum MacInputLedger {
     // self-test, which records the events instead of sending them.
     static let systemPost: (CGEvent) -> Void = { markedEvent($0)?.post(tap: .cghidEventTap) }
     static let systemCanPost: () -> Bool = { CGPreflightPostEventAccess() }
-    static let systemIsDown: (Bool, Int) -> Bool = { isKey, n in
-        isKey ? CGEventSource.keyState(.hidSystemState, key: CGKeyCode(n))
-              : CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: UInt32(n)) ?? .left)
-    }
-    private static func confirmUp(_ events: [CGEvent], keys: [Int], buttons: [Int], poster: (CGEvent) -> Void, isDown: (Bool, Int) -> Bool) -> Bool {
+    private static func confirmUp(_ events: [CGEvent], keys: [Int], buttons: [Int], poster: (CGEvent) -> Void, probe: MacReleaseProbe) -> Bool {
         if events.isEmpty { return true }
         let types = Set(events.map { $0.type.rawValue }).compactMap { CGEventType(rawValue: $0) }
-        func counts() -> [UInt32] { types.map { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) } }
+        func counts() -> [UInt32] { types.map { probe.count($0) } }
         let wanted = types.map { t in UInt32(events.filter { $0.type == t }.count) }
         return macReleaseUntilUp(
             send: { for event in events { poster(event) } },
-            isUp: { !keys.contains { isDown(true, $0) } && !buttons.contains { isDown(false, $0) } },
+            isUp: { !keys.contains { probe.isDown(true, $0) } && !buttons.contains { probe.isDown(false, $0) } },
             seen: { let before = counts(); return { zip(zip(counts(), before), wanted).allSatisfy { $0.0 &- $0.1 >= $1 } } },
             pause: { Thread.sleep(forTimeInterval: 0.005) })
     }
@@ -634,12 +640,12 @@ enum MacInputLedger {
     // the hold (guardian, watchdog, --release-inputs, activate, clear_stop)
     // always pass nothing and release everything.
     static func recover(keeping: Set<Int> = [], location: () -> CGPoint? = { CGEvent(source: nil)?.location },
-                        poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
+                        poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, probe: MacReleaseProbe = .system) -> Bool {
         do {
-            return try withLock { try recoverLocked(keeping: keeping, location: location, poster: poster, canPost: canPost, isDown: isDown) }
+            return try withLock { try recoverLocked(keeping: keeping, location: location, poster: poster, canPost: canPost, probe: probe) }
         } catch { return false }
     }
-    private static func recoverLocked(keeping: Set<Int>, location: () -> CGPoint?, poster: (CGEvent) -> Void, canPost: () -> Bool, isDown: (Bool, Int) -> Bool) throws -> Bool {
+    private static func recoverLocked(keeping: Set<Int>, location: () -> CGPoint?, poster: (CGEvent) -> Void, canPost: () -> Bool, probe: MacReleaseProbe) throws -> Bool {
             let value = try read()
             let keys = value["keys"] as! [Int], lifted = keys.filter { !keeping.contains($0) }
             if lifted.isEmpty && (value["buttons"] as! [Int]).isEmpty { return true }
@@ -667,14 +673,14 @@ enum MacInputLedger {
             }
             // The journal is the proof every later cleanup reads: keep it unless
             // the keys and buttons are seen up.
-            guard confirmUp(releases, keys: lifted, buttons: buttons, poster: poster, isDown: isDown) else { return false }
+            guard confirmUp(releases, keys: lifted, buttons: buttons, poster: poster, probe: probe) else { return false }
             try save(["keys": keys.filter { keeping.contains($0) }, "buttons": [Int]()]); return true
     }
     // The hold thread's only output: key-ups for its own keys, posted directly
     // (the Stop fence is skipped by design, as recover does: letting go is
     // never refused), then the keys leave the journal. If the lock cannot be
     // had, the key-ups still go out and false says the journal is unconfirmed.
-    static func releaseKeys(_ keys: [Int], poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
+    static func releaseKeys(_ keys: [Int], poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, probe: MacReleaseProbe = .system) -> Bool {
         func lift() -> Bool {
             guard canPost() else { return false }
             let source = CGEventSource(stateID: .hidSystemState)
@@ -684,7 +690,7 @@ enum MacInputLedger {
                 event.flags = []
                 releases.append(event)
             }
-            return confirmUp(releases, keys: keys, buttons: [], poster: poster, isDown: isDown)
+            return confirmUp(releases, keys: keys, buttons: [], poster: poster, probe: probe)
         }
         do {
             return try withLock {

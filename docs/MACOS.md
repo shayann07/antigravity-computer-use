@@ -32,8 +32,9 @@ tool or permission API.
 Since then the Mac adapter has been tested by hand on a real Intel Mac: access
 cards with Allow, Deny and timeout, Esc and Stop, installation, and a 177-step
 drawing in Preview with no failures or retries. The record is in
-[MACOS-QUALIFICATION.md](MACOS-QUALIFICATION.md). Apple silicon is covered by CI
-on every change.
+[MACOS-QUALIFICATION.md](MACOS-QUALIFICATION.md), last run on 23 December 2026
+(Intel, macOS 26.7.3). Apple silicon is covered by CI on every change, but not
+tested by hand; macOS 27 is not tested either.
 
 ## Install
 
