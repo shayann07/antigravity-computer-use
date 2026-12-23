@@ -105,6 +105,15 @@ test('every long-lived macOS thread drains its temporary objects, so memory does
  assert.match(control,/while autoreleasepool\(invoking: \{ tick\(h, full: ticks % 7 == 0\) \}\)/);
 });
 
+test('a raised window is waited for until it is on top, and a Where menu that opens late is closed',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const front=ops.slice(ops.indexOf('func macBringToFront('),ops.indexOf('func macRole('));
+ assert.match(front,/while Date\(\) < raised,[\s\S]*?macIsBehindAnotherWindow\(macStackRows\(windows\), window: number\) \{ Thread\.sleep/);
+ // Waiting never replaces the checks behind it.
+ assert.ok(front.indexOf('raised')<front.indexOf('guard macFrontmostPid() == pid'));
+ assert.match(ops,/guard let menu else \{ try close\(late: true\); return \[\] \}/);
+});
+
 test('without a focused app from accessibility, the front process decides who gets keys, never the front window',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const front=ops.slice(ops.indexOf('func macFrontmostPid('),ops.indexOf('func macWindowServerFrontPid('));

@@ -421,12 +421,12 @@ func macTopWindowVerdict(_ rows: [MacStackRow], point: CGPoint, expected: CGWind
     return .none
 }
 
-// Whether a normal window of another app overlaps the window from above.
-func macIsBehindAnotherApp(_ rows: [MacStackRow], window: CGWindowID, pid: Int32) -> Bool {
+// Whether another normal window, of any app, overlaps the window from above.
+func macIsBehindAnotherWindow(_ rows: [MacStackRow], window: CGWindowID) -> Bool {
     guard let own = rows.first(where: { $0.number == window }) else { return false }
     for row in rows {
         if row.number == window { return false }
-        if !row.own && !row.passThrough && !row.lookThrough && row.alpha > 0 && row.layer == 0 && row.owner != pid && row.bounds.intersects(own.bounds) { return true }
+        if !row.own && !row.passThrough && !row.lookThrough && row.alpha > 0 && row.layer == 0 && row.bounds.intersects(own.bounds) { return true }
     }
     return false
 }
@@ -465,12 +465,12 @@ func macBringToFront(_ args: [String: Any]) throws {
             Thread.sleep(forTimeInterval: 0.03)
         }
         // The app is reported in front some 50 ms before its window is on top; a
-        // click checked in between was refused as covered by the app before it.
-        // This only waits: the point check still decides.
+        // click checked in between was refused as covered by the window before it,
+        // also one of the same app. This only waits: the point check still decides.
         let raised = Date().addingTimeInterval(0.6)
         while Date() < raised, let number = windowNumber(window: window, pid: pid, title: title, rect: axRect(window), onScreenOnly: true),
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-              macIsBehindAnotherApp(macStackRows(windows), window: number, pid: pid) { Thread.sleep(forTimeInterval: 0.015) }
+              macIsBehindAnotherWindow(macStackRows(windows), window: number) { Thread.sleep(forTimeInterval: 0.015) }
     }
     guard macFrontmostPid() == pid else { throw AxonError("focus_changed", "The approved app did not become foreground.") }
     guard windowNumber(window: window, pid: pid, title: title, rect: axRect(window), onScreenOnly: true) != nil else {
@@ -611,13 +611,14 @@ func macVisibleRectContractTest() throws {
     guard macClips([("AXScrollArea", scroll), ("AXWindow", window), ("AXScrollArea", [0, 0, 1, 1])]) == [scroll, window] else { throw fail("Clipping went past the window.") }
 }
 
-// What a refused action reports: its own code while only the approach ran,
-// and never "no input was sent" once part of it was.
 // A release probe whose window server handles every event at once.
-func seen(_ isDown: @escaping (Bool, Int) -> Bool) -> MacReleaseProbe {
+func macHandledProbe(_ isDown: @escaping (Bool, Int) -> Bool) -> MacReleaseProbe {
     var handled: UInt32 = 0
     return MacReleaseProbe(isDown: isDown, count: { _ in handled += 100; return handled })
 }
+
+// What a refused action reports: its own code while only the approach ran,
+// and never "no input was sent" once part of it was.
 func macOutcomeContractTest() throws {
     func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
     let tier = "A click-only app (terminal or IDE) is in front, so this input was refused and nothing was sent. Bring the target app to the front, observe again, then retry."
@@ -643,8 +644,9 @@ func macOutcomeContractTest() throws {
 func macHoldContractTest() throws {
     func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
     func row(_ n: CGWindowID, _ owner: Int32, _ x: Double, layer: Int32 = 0, own: Bool = false) -> MacStackRow { MacStackRow(number: n, owner: owner, ownerName: "", layer: layer, alpha: 1, bounds: CGRect(x: x, y: 0, width: 100, height: 100), own: own) }
-    guard macIsBehindAnotherApp([row(1, 9, 50), row(2, 5, 0)], window: 2, pid: 5), !macIsBehindAnotherApp([row(2, 5, 0), row(1, 9, 50)], window: 2, pid: 5),
-          !macIsBehindAnotherApp([row(1, 9, 500), row(3, 5, 0), row(4, 9, 0, layer: 21), row(6, 9, 0, own: true), row(2, 5, 0)], window: 2, pid: 5) else { throw fail("Whether another app's window is on top was judged wrongly.") }
+    guard macIsBehindAnotherWindow([row(1, 9, 50), row(2, 5, 0)], window: 2), !macIsBehindAnotherWindow([row(2, 5, 0), row(1, 9, 50)], window: 2),
+          macIsBehindAnotherWindow([row(3, 5, 50), row(2, 5, 0)], window: 2),
+          !macIsBehindAnotherWindow([row(1, 9, 500), row(4, 9, 0, layer: 21), row(6, 9, 0, own: true), row(2, 5, 0)], window: 2) else { throw fail("Whether another window is on top was judged wrongly.") }
     var posted: [Int] = [], downs = 0
     let record: (CGEvent) -> Void = { event in
         if event.type == .keyDown { downs += 1 }
@@ -652,19 +654,19 @@ func macHoldContractTest() throws {
     }
     func journalKeys() throws -> [Int] { try MacInputLedger.read()["keys"] as? [Int] ?? [-1] }
     try MacInputLedger.save(["keys": [13, 0], "buttons": [Int]()])
-    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [0], try journalKeys() == [13] else {
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: macHandledProbe { _, _ in false }), posted == [0], try journalKeys() == [13] else {
         throw fail("Post-operation cleanup did not keep exactly the held key.")
     }
     posted = []
-    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted.isEmpty, try journalKeys() == [13] else {
+    guard MacInputLedger.recover(keeping: [13], poster: record, canPost: { true }, probe: macHandledProbe { _, _ in false }), posted.isEmpty, try journalKeys() == [13] else {
         throw fail("Cleanup posted events for a journal holding only kept keys.")
     }
-    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [13], try journalKeys().isEmpty else {
+    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: macHandledProbe { _, _ in false }), posted == [13], try journalKeys().isEmpty else {
         throw fail("A full cleanup did not release a held key.")
     }
     posted = []
     try MacInputLedger.save(["keys": [13, 2], "buttons": [Int]()])
-    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }, probe: seen { _, _ in false }), posted == [13], try journalKeys() == [2] else {
+    guard MacInputLedger.releaseKeys([13], poster: record, canPost: { true }, probe: macHandledProbe { _, _ in false }), posted == [13], try journalKeys() == [2] else {
         throw fail("A hold release lifted keys other than its own.")
     }
     posted = []
@@ -674,15 +676,15 @@ func macHoldContractTest() throws {
     // A release that never takes effect stays in the journal, so the next
     // cleanup tries again; one that is lost once is sent again.
     posted = []
-    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { true }, probe: seen { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { true }, probe: macHandledProbe { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
         throw fail("A key still down was taken for released.")
     }
     posted = []
-    guard !MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+    guard !MacInputLedger.recover(poster: record, canPost: { true }, probe: macHandledProbe { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
         throw fail("Cleanup cleared the journal with a key still down.")
     }
     posted = []
-    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: seen { _, _ in posted.count < 2 }), posted == [2, 2], try journalKeys().isEmpty else {
+    guard MacInputLedger.recover(poster: record, canPost: { true }, probe: macHandledProbe { _, _ in posted.count < 2 }), posted == [2, 2], try journalKeys().isEmpty else {
         throw fail("A lost key-up was not sent again.")
     }
     // An ordinary key-up or button-up that Stop could cut off stays recorded
@@ -692,8 +694,8 @@ func macHoldContractTest() throws {
           let buttonUp = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left) else { throw fail("Cannot construct test events.") }
     var sent = 0
     for event in [keyUp, buttonUp] {
-        guard !MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: seen { _, _ in true }) else { throw fail("A release still down may be cleared from the journal.") }
-        guard MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: seen { _, _ in false }) else { throw fail("A confirmed release would stay in the journal.") }
+        guard !MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: macHandledProbe { _, _ in true }) else { throw fail("A release still down may be cleared from the journal.") }
+        guard MacInputLedger.arrived(event, poster: { _ in sent += 1 }, probe: macHandledProbe { _, _ in false }) else { throw fail("A confirmed release would stay in the journal.") }
     }
     guard sent == 4 else { throw fail("A release was not posted exactly once.") }
     // Up, but only because the press was not handled yet either.
@@ -703,6 +705,14 @@ func macHoldContractTest() throws {
     var pauses = 0
     guard macReleaseUntilUp(send: {}, isUp: { true }, seen: { { pauses >= 8 } }, pause: { pauses += 1 }), pauses == 8 else {
         throw fail("A release was confirmed before its event was handled.")
+    }
+    // Up, but never seen handled: sent again, and the state alone counts only in the last round.
+    var lookups = 0
+    guard (try? macProcessPath(getpid(), lookup: { _ in lookups += 1; return lookups < 3 ? nil : URL(fileURLWithPath: "/usr/bin/true") }, pause: {})) == "/usr/bin/true",
+          (try? macProcessPath(getpid(), lookup: { _ in nil }, pause: {})) == nil else { throw fail("A program macOS could not name for a moment was refused, or an unnamed one accepted.") }
+    var sends = 0
+    guard macReleaseUntilUp(send: { sends += 1 }, isUp: { true }, seen: { { false } }, pause: { Thread.sleep(forTimeInterval: 0.01) }), sends == 3 else {
+        throw fail("A release nobody handled was not sent again.")
     }
     try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
     guard downs == 0 else { throw fail("Cleanup produced a key-down.") }
@@ -1385,7 +1395,7 @@ func macContractTest() throws {
     do {
         var lifted: [Int] = []
         try MacInputLedger.save(["keys": [13], "buttons": [Int]()])
-        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }, probe: seen { _, _ in false }),
+        guard !MacInputLedger.releaseKeys([13], poster: { lifted.append(Int($0.getIntegerValueField(.keyboardEventKeycode))) }, canPost: { true }, probe: macHandledProbe { _, _ in false }),
               lifted == [13], (try MacInputLedger.read()["keys"] as? [Int]) == [13] else {
             throw AxonError("contract_test_failed", "A hold release ignored another process's input lock.")
         }
@@ -2550,7 +2560,7 @@ func macFileDialog(_ args: [String: Any]) throws -> [String: Any] {
         let items = try macWhereItems(dialog, search: { m in search(dialog, limit: 400, m) })
         let real = macRealFolder(folder)
         guard macWhereMatches(items, chain: macFolderChain(folder)) || macWhereMatches(items, chain: macFolderChain(real)) else {
-            throw unconfirmed("file_dialog_path_mismatch", "The Save panel did not show the exact folder.", "Choose the folder in the panel yourself with clicks, observe, then save.")
+            throw unconfirmed("file_dialog_path_mismatch", "The Save panel did not show the exact folder.", "If its Where menu is open, close it with Esc. Choose the folder in the panel yourself with clicks, observe, then save.")
         }
     } else {
         // Go to Folder leaves the focus on the list that holds the file. Its

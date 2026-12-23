@@ -43,11 +43,17 @@ func macProcessStart(_ pid: pid_t) throws -> String {
     return "\(start.tv_sec).\(start.tv_usec)"
 }
 
-func macProcessPath(_ pid: pid_t) throws -> String {
-    guard let app = NSRunningApplication(processIdentifier: pid), let executable = app.executableURL else {
-        throw AxonError("identity_changed", "Cannot identify the target executable.")
+// macOS can fail to name a running app's program for a moment (seen once in
+// 100 actions, on an app that was running all along), so a missing answer is
+// asked for again. No answer is still a refusal.
+func macProcessPath(_ pid: pid_t, lookup: (pid_t) -> URL? = { NSRunningApplication(processIdentifier: $0)?.executableURL },
+                    pause: () -> Void = { Thread.sleep(forTimeInterval: 0.03) }) throws -> String {
+    for attempt in 0..<4 {
+        if let executable = lookup(pid) { return executable.resolvingSymlinksInPath().path }
+        if attempt == 3 || (kill(pid, 0) != 0 && errno == ESRCH) { break }
+        pause()
     }
-    return executable.resolvingSymlinksInPath().path
+    throw AxonError("identity_changed", "Cannot identify the target executable.")
 }
 
 func macIdentity(_ pid: pid_t) throws -> [String: Any] {

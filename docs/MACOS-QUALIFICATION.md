@@ -23,8 +23,9 @@ checkout build or a throwaway install, never the installed app.
 | `file_dialog` could not confirm Open or Save | refused on every new file | see the picker row below |
 | A refused click or drag was reported as `input_outcome_unknown`, or said that nothing was sent when part was | reproduced | plain `obscured` before input; a partly sent action says so |
 | `scroll --into-view` refused ordinary AppKit buttons | `unsupported_action` | scrolled into view and clicked in four positions |
-| The first click after switching from another window was refused as `obscured`: the app is reported in front about 50 ms before its window is on top | 4 of 4 refused after Preview | 4 of 4 land; the covering check itself is unchanged |
+| The first click after switching from another window was refused as `obscured`: the app is reported in front about 50 ms before its window is on top | 4 of 4 refused after Preview; 4 of 10 between two overlapping windows of one app | 4 of 4 and 10 of 10 land; the covering check itself is unchanged |
 | The worker's memory grew with every request: its request thread had no autorelease pool | 8 to 86 MB over 50 snapshots, still rising | 22 MB after 10 snapshots and flat |
+| One action in 100 was refused because macOS could not name a running app's program for a moment | `identity_changed` once in the soak | asked again for up to 0.1 s; still refused without an answer (contract test only, too rare to repeat live) |
 | Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
 | Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
 
@@ -45,7 +46,7 @@ checkout build or a throwaway install, never the installed app.
 | Six installs in a row: running release, two newest backups and a linked folder kept; rollbacks work; a trimmed one is refused with nothing changed | pass |
 | 2.0.3 replaced by this build, idle and stuck; rollback; restart of a frozen controller only with `--approved` | pass |
 | `reflex`, `--read`, `--listen`, `--record`, `--pacing`, `burst --ms`, `record_human` and `pad.` are refused and send nothing | pass |
-| Soak | @@SOAK@@ |
+| Soak | 100 actions in TextEdit, Preview and Finder over about 8 minutes: 99 sent, one refused with nothing sent (the `identity_changed` row above); the saved text matches byte for byte, no key held, helper memory flat at 24 MB from action 20 on |
 
 The time of every action grows with the number of open windows on the Mac: a key
 took 2.0 s with a few windows open and 8.1 s with 26 TextEdit windows, of which
