@@ -400,7 +400,7 @@ func macBringToFront(_ args: [String: Any]) throws {
     let needsRestore = state.minimized || state.hidden
     let needsFront = macFrontmostPid() != pid || axBool(window, kAXMainAttribute as String) != true
     if needsRestore || needsFront {
-        try MacFence.dispatched()
+        try MacFence.approached()
         if state.hidden { _ = app?.unhide() }
         if state.minimized { _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         guard app?.activate(options: []) == true else {
@@ -528,6 +528,25 @@ func macVisibleRectContractTest() throws {
     guard macVisibleRect([20, 220, 120, 30], clips: [scroll]) == nil else { throw fail("A control touching only the edge was given a click point.") }
     guard macVisibleRect([-50, 20, 120, 30], clips: [scroll]) == [0, 20, 70, 30] else { throw fail("A control left of the view was not cut.") }
     guard macVisibleRect([20, 20, 120, 30], clips: []) == [20, 20, 120, 30] else { throw fail("A control with no clips was changed.") }
+}
+
+// What a refused action reports: its own code while only the approach ran,
+// and never "no input was sent" once part of it was.
+func macOutcomeContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    for op in ["click", "drag", "type", "key", "hold", "scroll", "paste", "file_dialog"] where !MacFence.approachOperations.contains(op) { throw fail("The approach of \(op) counts as the action.") }
+    for op in ["move", "look", "focus", "window_state", "fit_window", "resize_window", "launch"] where MacFence.approachOperations.contains(op) { throw fail("\(op) is itself the action and must count as sent.") }
+    let covered = "Another window covers this point. No click was sent."
+    guard MacFence.outcomeMessage(covered, sent: false) == covered else { throw fail("A plain refusal lost its text.") }
+    for text in [covered, "The human stopped this task. No input was sent. Report and wait for the human; the next ready starts a fresh task.",
+                 "Out of view. No click and no text were sent.", "A format cannot be preserved. Nothing was pasted.", "Out of view. No scroll was sent."] {
+        let sent = MacFence.outcomeMessage(text, sent: true)
+        guard !sent.contains("No click"), !sent.contains("No input"), !sent.contains("No scroll"), !sent.contains("Nothing was"), sent.contains("may already have been sent") else {
+            throw fail("A partly sent action claims that nothing was sent: \(sent)")
+        }
+    }
+    let stroke = "Another window covers this point. No more input was sent."
+    guard MacFence.outcomeMessage(stroke, sent: true) == stroke else { throw fail("The mid-stroke text was changed.") }
 }
 
 // Keys held between calls (#203): the post-operation cleanup keeps a live
@@ -1218,6 +1237,9 @@ func macContractTest() throws {
     guard MacInputLedger.recover() else { throw AxonError("contract_test_failed","Input lock was not released.") }
     try macHoldContractTest()
     try macVisibleRectContractTest()
+    try macOutcomeContractTest()
+    try macFileDialogContractTest()
+    try macScrollDeltaContractTest()
     // Exercise the kernel lock across actual native processes, including owner
     // death. The child posts no desktop events and holds the lock until killed.
     let holder = Process(), output = Pipe(), input = Pipe()
@@ -1532,7 +1554,7 @@ func macContractTest() throws {
           MacBarPlacement.avoid(hud: barAtTop, target: CGRect(x: 700, y: 830, width: 0, height: 4), work: barWork) == nil else {
         throw AxonError("contract_test_failed", "Bar avoidance differs from WindowGeometry.AvoidHud.")
     }
-    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "indexed clicks only where the control shows", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
+    emit(["ok": true, "control_contract": 1, "checks": ["shared state codec", "own HUD chrome excluded from occlusion", "an app's own alert above layer 0 is a valid target", "typed characters carry text without modifiers", "saved approvals expire and are capped", "malformed state refusal", "canonical approval fingerprint", "sensitive action classification", "kernel process birth identity", "native idle/paused/stopped/expired/session/monitor/Stop refusals", "empty cleanup and malformed input-journal refusal", "held keys between calls: kept by cleanup, every release path ends the hold once", "official Phosphor resource rendering", "bar words, states and geometry; menu layout, page timing; drag band and spring", "capture visibility and dismissal lifecycle", "access tier enforcement for target and frontmost app", "conversation-scoped remembered approvals", "confirmed-only Stop clearing", "approval completion fenced by Stop and legacy pause", "shared motion curves", "access prompt layout and placement", "access card stays visible when the helper is inactive", "window glow falloff, mask, matching and levels", "glow lit inside on full-screen edges, entrance widens, panel never moved under the menu bar", "bar docks, drag landing and avoidance", "shared Cmd/Ctrl key rule through ICU", "pixel drags and unreachable click targets stay unnamed", "indexed clicks only where the control shows", "a refusal before the action keeps its code; a partly sent one never claims nothing was sent", "file pickers: exact folder chain and name, refusals before input", "panes scroll a control into view", "polyline stroke hops match Windows", "app rows: tiers, words, heading and scrolling details"], "hud_icon_assets": iconAssets, "hud_material": "ink_surface", "desktop_input_sent": false])
 }
 
 func macMoveCursor(_ point: CGPoint, _ args: [String: Any]) throws -> [String: Any] {
@@ -1557,6 +1579,69 @@ func macMoveCursor(_ point: CGPoint, _ args: [String: Any]) throws -> [String: A
     return ["frames": frames + 1, "duration_ms": Int(duration), "animated": duration > 0]
 }
 
+// How far to move a pane, in points, so that an element shows in it: 0 when it
+// already does. An element larger than the pane is shown from its start.
+func macScrollDelta(itemStart: Double, itemLength: Double, viewStart: Double, viewLength: Double, margin: Double = 8) -> Double {
+    let room = max(0, min(margin, (viewLength - itemLength) / 2)), start = itemStart - viewStart, end = start + itemLength
+    if start >= 0 && end <= viewLength { return 0 }
+    if itemLength >= viewLength || start < 0 { return start - room }
+    return end - viewLength + room
+}
+// Brings a control into view by setting the scroll bars of the panes around it
+// through accessibility, for controls with no AXScrollToVisible (ordinary
+// AppKit buttons). No pointer and no wheel event is used, and the control's own
+// rectangle, read again after each step, decides whether it worked.
+func macScrollPanesTo(_ element: AXUIElement) throws -> [String: Any] {
+    var panes: [AXUIElement] = [], cursor = axAttr(element, kAXParentAttribute as String)
+    for _ in 0..<256 {
+        guard let raw = cursor, CFGetTypeID(raw) == AXUIElementGetTypeID() else { break }
+        let node = raw as! AXUIElement, role = axString(node, kAXRoleAttribute as String) ?? ""
+        if role == "AXScrollArea" { panes.append(node) }
+        if role == "AXWindow" { break }
+        cursor = axAttr(node, kAXParentAttribute as String)
+    }
+    var moved = false
+    func settle(_ pane: AXUIElement, vertical: Bool) throws {
+        for _ in 0..<12 {
+            guard let item = axRect(element), let view = axRect(pane) else { return }
+            let axis = vertical ? 1 : 0
+            let delta = macScrollDelta(itemStart: Double(item[axis]), itemLength: Double(item[axis + 2]), viewStart: Double(view[axis]), viewLength: Double(view[axis + 2]))
+            if abs(delta) < 1 { return }
+            guard let raw = axAttr(pane, (vertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute) as String), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return }
+            let bar = raw as! AXUIElement
+            var settable = DarwinBoolean(false)
+            guard AXUIElementIsAttributeSettable(bar, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,
+                  let value = (axAttr(bar, kAXValueAttribute as String) as? NSNumber)?.doubleValue else { return }
+            // The bar runs 0 to 1 over what the pane hides. The document's length
+            // gives the step; without it a small step is taken and measured.
+            let document = (axAttr(pane, kAXContentsAttribute as String) as? [AXUIElement])?.compactMap { axRect($0) }.map { Double($0[axis + 2]) }.max() ?? 0
+            let hidden = document - Double(view[axis + 2])
+            let next = min(1, max(0, value + (hidden > 1 ? delta / hidden : (delta > 0 ? 0.1 : -0.1))))
+            if abs(next - value) < 0.00001 { return }
+            try MacFence.dispatched()
+            guard AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, next as CFNumber) == .success else { return }
+            moved = true
+            Thread.sleep(forTimeInterval: 0.06)
+        }
+    }
+    // The innermost pane first; an outer pane then shows the inner one's part.
+    for pane in panes { try settle(pane, vertical: true); try settle(pane, vertical: false) }
+    guard let full = axRect(element), let shown = macVisibleRect(full, clips: macClipRects(element)),
+          shown[2] * 2 >= min(full[2], 40), shown[3] * 2 >= min(full[3], 20) else {
+        throw AxonError("unsupported_action", "This control cannot be scrolled into view by itself\(moved ? "; the pane around it moved but it still does not show" : ""). No click was sent.",
+                        "Scroll the pane that holds it instead: run scroll with that pane's index (a Pane, List, Table or Tree around it) and amount -5 to go down or 5 to go up, observe, and repeat until it shows.",
+                        details: moved ? ["scrolled": true] : nil)
+    }
+    return ["method": moved ? "ax_scroll_bar" : "already_visible", "visible_rect": shown]
+}
+func macScrollDeltaContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    func d(_ s: Double, _ l: Double) -> Double { macScrollDelta(itemStart: s, itemLength: l, viewStart: 100, viewLength: 200) }
+    guard d(120, 30) == 0, d(100, 200) == 0 else { throw fail("A control in view asked for a scroll.") }
+    guard d(400, 30) == 138, d(290, 30) == 28, d(50, 30) == -58 else { throw fail("The distance to a control out of view is wrong.") }
+    guard d(400, 500) == 300 else { throw fail("A control taller than its pane is not shown from its start.") }
+}
+
 func macScroll(_ args: [String:Any]) throws -> [String:Any] {
     try macBringToFront(args)
     let point: CGPoint
@@ -1564,7 +1649,7 @@ func macScroll(_ args: [String:Any]) throws -> [String:Any] {
     else {
         let (element, _) = try snapshotElement(args)
         if bool(args["into_view"],false) {
-            guard axActions(element).contains("AXScrollToVisible") else { throw AxonError("unsupported_action","This control has no ScrollToVisible accessibility action.") }
+            guard axActions(element).contains("AXScrollToVisible") else { return try macScrollPanesTo(element) }
             try MacFence.dispatched()
             guard AXUIElementPerformAction(element,"AXScrollToVisible" as CFString) == .success else { throw AxonError("input_outcome_unknown","The provider did not confirm scrolling. Observe before continuing.") }
             return ["method":"ax_scroll_to_visible"]
@@ -1611,7 +1696,7 @@ func macEnsureTyping(_ args: [String: Any]) throws {
     if args["index"] != nil {
         let (target, _) = try snapshotElement(args)
         requestedTarget = target
-        try MacFence.dispatched()
+        try MacFence.approached()
         let outcome = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, true as CFTypeRef)
         if outcome != .success || axBool(target, kAXFocusedAttribute as String) != true {
             Thread.sleep(forTimeInterval: 0.04)
@@ -2140,62 +2225,281 @@ func macRecognizeText(_ image: CGImage) -> [[String: Any]] {
     return items
 }
 
+// The folder chain the Save panel's Where menu shows: the folder first, then
+// each parent up to the volume, by the names Finder shows.
+func macFolderChain(_ folder: String, displayName: (String) -> String = { FileManager.default.displayName(atPath: $0) }, volume: (String) -> String? = { (try? URL(fileURLWithPath: $0).resourceValues(forKeys: [.volumeURLKey]))?.volume?.path }) -> [String] {
+    var chain: [String] = [], current = folder
+    let root = volume(folder) ?? "/"
+    for _ in 0..<128 {
+        chain.append(macPlainName(displayName(current)))
+        if current == root || current == "/" { break }
+        let parent = (current as NSString).deletingLastPathComponent
+        if parent == current || parent.isEmpty { break }
+        current = parent
+    }
+    return chain
+}
+// Names compare in one Unicode form, without the direction marks macOS wraps
+// around some of them.
+func macPlainName(_ name: String) -> String {
+    name.replacingOccurrences(of: "[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]", with: "", options: .regularExpression).precomposedStringWithCanonicalMapping
+}
+// Whether the Where menu, read from its first item, spells out exactly this
+// folder. A name alone is not proof: two folders can share it.
+func macWhereMatches(_ items: [String], chain: [String]) -> Bool {
+    guard chain.count >= 1, items.count >= chain.count else { return false }
+    return Array(items.prefix(chain.count)).map(macPlainName) == chain
+}
+// The name field holds the file name, or the name without its extension when
+// the panel hides extensions.
+func macSaveNameMatches(_ shown: String?, name: String) -> Bool {
+    guard let shown, !shown.isEmpty else { return false }
+    let a = macPlainName(shown), b = macPlainName(name)
+    return a == b || a == macPlainName((name as NSString).deletingPathExtension)
+}
+// realpath, because Foundation leaves /private out of a resolved /tmp path.
+func macRealFolder(_ folder: String) -> String {
+    guard let real = realpath(folder, nil) else { return folder }
+    defer { free(real) }
+    return String(cString: real)
+}
+func macSamePath(_ url: URL, _ path: String) -> Bool {
+    guard url.isFileURL else { return false }
+    func form(_ p: String) -> String {
+        ((macRealFolder((p as NSString).deletingLastPathComponent) as NSString).appendingPathComponent((p as NSString).lastPathComponent)).precomposedStringWithCanonicalMapping
+    }
+    return form(url.path) == form(path)
+}
+struct MacFileMark: Equatable { let inode: UInt64; let modified: Int; let nanos: Int; let size: Int64 }
+func macFileMark(_ path: String) -> MacFileMark? {
+    var info = stat(); guard stat(path, &info) == 0 else { return nil }
+    return MacFileMark(inode: info.st_ino, modified: info.st_mtimespec.tv_sec, nanos: info.st_mtimespec.tv_nsec, size: info.st_size)
+}
+enum MacPathKind { case file, folder, missing, unknown }
+func macPathKind(_ path: String) -> MacPathKind {
+    var info = stat()
+    if stat(path, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR ? .folder : .file }
+    // A folder this helper may not read is judged by the picker, not here.
+    return errno == ENOENT || errno == ENOTDIR ? .missing : .unknown
+}
+// Why this path cannot be opened or saved, before anything is sent; nil if it can.
+func macFilePathRefusal(_ path: String, save: Bool, kind: (String) -> MacPathKind = macPathKind) -> AxonError? {
+    guard path.hasPrefix("/"), !path.contains("\n"), !path.contains("\r"), !path.contains("\0"), !path.hasSuffix("/") else {
+        return AxonError("bad_path", "The picker needs an exact absolute path to a file. No input was sent.")
+    }
+    if save {
+        switch kind((path as NSString).deletingLastPathComponent) {
+        case .missing: return AxonError("bad_path", "The folder to save into does not exist. No input was sent.", "Use an existing folder, or create it first.")
+        case .file: return AxonError("bad_path", "The folder part of that path is a file. No input was sent.")
+        default: break
+        }
+        // A folder of that name may be a document package (an .rtfd), which the picker asks about.
+        return nil
+    }
+    return kind(path) == .missing ? AxonError("bad_path", "That file does not exist. No input was sent.", "Check the path; list the folder if you are unsure.") : nil
+}
+
+func macFileDialogContractTest() throws {
+    func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    let names = ["/": "Macintosh HD", "/Users": "Users", "/Users/a": "a", "/Users/a/docs": "docs", "/Users/a/docs/sub": "sub"]
+    let chain = macFolderChain("/Users/a/docs/sub", displayName: { names[$0] ?? "?" }, volume: { _ in "/" })
+    guard chain == ["sub", "docs", "a", "Users", "Macintosh HD"] else { throw fail("The folder chain is wrong: \(chain)") }
+    guard macFolderChain("/Volumes/USB/x", displayName: { ($0 as NSString).lastPathComponent }, volume: { _ in "/Volumes/USB" }) == ["x", "USB"] else { throw fail("The chain did not stop at the volume.") }
+    guard macWhereMatches(chain + ["My Mac", "", "Recent Places"], chain: chain) else { throw fail("The exact folder was refused.") }
+    guard !macWhereMatches(["sub", "other", "a", "Users", "Macintosh HD"], chain: chain) else { throw fail("Another folder of the same name was accepted.") }
+    guard !macWhereMatches(["sub"], chain: chain), !macWhereMatches([], chain: []) else { throw fail("A folder name alone was accepted as proof.") }
+    guard macPlainName("\u{2068}u\u{308}n\u{2069}") == "\u{fc}n" else { throw fail("Names were not compared in one form.") }
+    guard macSaveNameMatches("new name", name: "new name.txt"), macSaveNameMatches("new name.txt", name: "new name.txt"),
+          !macSaveNameMatches("Untitled 5", name: "new name.txt"), !macSaveNameMatches("", name: ".txt"), !macSaveNameMatches(nil, name: "a.txt") else { throw fail("The Save name check is wrong.") }
+    guard macSamePath(URL(fileURLWithPath: "/tmp/a"), "/private/tmp/a"), !macSamePath(URL(fileURLWithPath: "/tmp/a"), "/tmp/b") else { throw fail("The picked file was compared wrongly.") }
+    let kinds: (String) -> MacPathKind = { ["/d": .folder, "/d/f": .file][$0] ?? .missing }
+    guard macFilePathRefusal("/d/new.txt", save: true, kind: kinds) == nil else { throw fail("A new file in a Save panel was refused.") }
+    guard macFilePathRefusal("/d/f", save: false, kind: kinds) == nil, macFilePathRefusal("/d/new.txt", save: false, kind: kinds)?.code == "bad_path",
+          macFilePathRefusal("/no/new.txt", save: true, kind: kinds)?.code == "bad_path", macFilePathRefusal("/d/f/x", save: true, kind: kinds)?.code == "bad_path",
+          macFilePathRefusal("d/f", save: false, kind: kinds)?.code == "bad_path", macFilePathRefusal("/d/", save: true, kind: kinds)?.code == "bad_path" else { throw fail("A path that cannot work was not refused before input.") }
+}
+
+// Fills and confirms an already open Open or Save panel through accessibility.
+// Return is pressed once, only while Go to Folder's own field holds the focus
+// and reads back the exact path. The panel is confirmed only once it shows the
+// exact file (Open) or the exact folder chain and name (Save). A question the
+// panel then asks, such as replacing a file, is never answered here.
 func macFileDialog(_ args: [String: Any]) throws -> [String: Any] {
-    // Fail closed until a real AppKit picker can be identified and read back.
-    // Implemented below through AX sheets; never use blind Enter or shell paths.
     let (owner, pid, _, _) = try resolveWindow(args)
-    let sheets = axChildren(owner).filter { axString($0, kAXRoleAttribute as String) == "AXSheet" }
-    let ownRole = axString(owner, kAXRoleAttribute as String) ?? ""
-    let ownSubrole = axString(owner, kAXSubroleAttribute as String) ?? ""
-    let ownId = axString(owner, kAXIdentifierAttribute as String) ?? ""
-    let candidates = sheets + ((ownRole == "AXSheet" || ownSubrole == "AXDialog" || ownId == "open-panel" || ownId == "save-panel") ? [owner] : [])
+    func id(_ e: AXUIElement) -> String { axString(e, kAXIdentifierAttribute as String) ?? "" }
+    func role(_ e: AXUIElement) -> String { axString(e, kAXRoleAttribute as String) ?? "" }
+    func sheets(_ e: AXUIElement) -> [AXUIElement] { axChildren(e).filter { role($0) == "AXSheet" } }
+    let ownSubrole = axString(owner, kAXSubroleAttribute as String) ?? "", ownId = id(owner)
+    var candidates = sheets(owner) + ((role(owner) == "AXSheet" || ownSubrole == "AXDialog" || ownId == "open-panel" || ownId == "save-panel") ? [owner] : [])
+    // A panel is known by its identifier; a question sheet on it is not a second panel.
+    let named = candidates.filter { ["open-panel", "save-panel"].contains(id($0)) }
+    if !named.isEmpty { candidates = named }
     guard candidates.count == 1, macFrontmostPid() == pid else {
-        throw AxonError("file_dialog_not_found", "Observe an already-open native file picker attached to this owner.")
+        throw AxonError("file_dialog_not_found", "Observe an already-open native file picker attached to this owner. No input was sent.")
     }
     let dialog = candidates[0], path = str(args["path"]) ?? ""
-    guard path.hasPrefix("/"), !path.contains("\n"), !path.contains("\r"), !path.contains("\0") else {
-        throw AxonError("invalid_path", "The picker needs an exact absolute local path.")
+    // The sidebar lists hundreds of rows and never holds the answer.
+    func search(_ root: AXUIElement, limit: Int = 4000, _ match: (AXUIElement) -> Bool) -> AXUIElement? {
+        var pending = [root], seen = 0; let until = Date().addingTimeInterval(4)
+        while !pending.isEmpty && seen < limit && Date() < until {
+            let el = pending.removeFirst(); seen += 1
+            if match(el) { return el }
+            if role(el) == "AXOutline" && axString(el, kAXDescriptionAttribute as String) == "sidebar" { continue }
+            pending.append(contentsOf: axChildren(el))
+        }
+        return nil
+    }
+    func waitFor<T>(_ seconds: Double, _ body: () throws -> T?) rethrows -> T? {
+        let until = Date().addingTimeInterval(seconds)
+        repeat { if let value = try body() { return value }; Thread.sleep(forTimeInterval: 0.05) } while Date() < until
+        return nil
+    }
+    let nameField = search(dialog, limit: 400) { id($0) == "saveAsNameTextField" }
+    let saving = nameField != nil || id(dialog) == "save-panel"
+    if let wanted = str(args["action"]), (wanted == "save") != saving {
+        throw AxonError("bad_arguments", "This is \(saving ? "a Save" : "an Open") picker, but the action says \(wanted). No input was sent.")
+    }
+    if let refusal = macFilePathRefusal(path, save: saving) { throw refusal }
+    guard sheets(dialog).isEmpty else { throw AxonError("file_dialog_question", "The picker already shows a question or its Go to Folder sheet. No input was sent.", "Observe it and close that first.") }
+    // From here on nothing is saved or opened until the last press, and every
+    // refusal says so: its details keep its own code.
+    func unconfirmed(_ code: String, _ message: String, _ hint: String? = nil) -> AxonError {
+        AxonError(code, message + " Nothing was \(saving ? "saved" : "opened").", hint, details: ["confirmed": false])
     }
     MacFence.keyboardPID = pid
     MacFence.keyboardWindow = dialog
-    try macChord(5, [.maskCommand, .maskShift]); Thread.sleep(forTimeInterval: 0.2)
-    func descendants(_ root: AXUIElement) -> [AXUIElement] {
-        var pending = [root], result: [AXUIElement] = []
-        while !pending.isEmpty && result.count < 500 { let el = pending.removeLast(); result.append(el); pending.append(contentsOf: axChildren(el)) }
-        return result
+    let app = AXUIElementCreateApplication(pid)
+    try macChord(5, [.maskCommand, .maskShift])
+    func goSheet() -> AXUIElement? { sheets(dialog).first { id($0) == "GoToWindow" } }
+    let field: AXUIElement? = waitFor(3) {
+        guard let sheet = goSheet(), let focused = axAttr(app, kAXFocusedUIElementAttribute as String), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let el = focused as! AXUIElement
+        guard ["AXTextField", "AXComboBox"].contains(role(el)), macElementInWindow(el, sheet) else { return nil }
+        return el
     }
-    let started = MacDeadline.now
-    var fields: [AXUIElement] = []
-    while true {
-        fields = descendants(dialog).filter { (axString($0, kAXRoleAttribute as String) == "AXTextField" || axString($0, kAXRoleAttribute as String) == "AXComboBox") && axBool($0, kAXFocusedAttribute as String) == true }
-        if fields.count == 1 { break }
-        let now = MacDeadline.now
-        if now == 0 || now < started || now - started >= 2000 { break }
-        Thread.sleep(forTimeInterval: 0.05)
+    func closeGo() {
+        guard let sheet = goSheet(), let close = axChildren(sheet).first(where: { id($0) == "CloseButton" }), (try? MacFence.dispatched()) != nil else { return }
+        _ = AXUIElementPerformAction(close, kAXPressAction as CFString)
+        _ = waitFor(1) { goSheet() == nil ? true : nil }
     }
-    guard fields.count == 1 else { throw AxonError("file_dialog_field_not_found", "The Go to Folder field was not unambiguously observed. No filename was submitted.") }
+    // Closing the Go to Folder sheet or the Where menu gives the focus back a
+    // moment later. The fence refuses while it is anywhere but in this panel,
+    // so wait for it; the fence still decides.
+    func focusBack() {
+        _ = waitFor(2) { () -> Bool? in
+            guard let value = axAttr(app, kAXFocusedUIElementAttribute as String), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return macElementInWindow(value as! AXUIElement, dialog) ? true : nil
+        }
+    }
+    guard let field else { closeGo(); throw unconfirmed("file_dialog_field_not_found", "The Go to Folder field did not open.") }
     try MacFence.dispatched()
-    guard AXUIElementSetAttributeValue(fields[0], kAXValueAttribute as CFString, path as CFTypeRef) == .success,
-          axString(fields[0], kAXValueAttribute as String) == path else {
-        throw AxonError("file_dialog_path_mismatch", "Exact path readback failed. The picker was not confirmed.")
+    guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFTypeRef) == .success,
+          axString(field, kAXValueAttribute as String) == path else { closeGo(); throw unconfirmed("file_dialog_path_mismatch", "The Go to Folder field did not take the exact path.") }
+    Thread.sleep(forTimeInterval: 0.15)
+    guard axBool(field, kAXFocusedAttribute as String) == true, axString(field, kAXValueAttribute as String) == path else { closeGo(); throw unconfirmed("file_dialog_path_mismatch", "The Go to Folder field changed before it was submitted.") }
+    try macChord(36)
+    guard waitFor(3, { goSheet() == nil ? true : nil }) != nil else {
+        closeGo()
+        throw unconfirmed("file_dialog_path_mismatch", "The picker could not go to that path.", "Check that the path exists and that the app may read it.")
     }
-    try macChord(36); Thread.sleep(forTimeInterval: 0.2)
-    if !axAlive(dialog) { return ["dialog_closed": true, "path_verified": true, "verification_required": true] }
-    let expectedURL = URL(fileURLWithPath: path).standardizedFileURL
-    let selectionVerified = descendants(dialog).contains { element in
-        guard axBool(element, kAXSelectedAttribute as String) == true,
-              let selectedURL = axAttr(element, kAXURLAttribute as String) as? URL else { return false }
-        return selectedURL.standardizedFileURL == expectedURL
+    guard axAlive(dialog) else { return ["dialog_closed": true, "path_verified": false, "verification_required": true] }
+    if saving {
+        let name = (path as NSString).lastPathComponent, folder = (path as NSString).deletingLastPathComponent
+        guard let nameField = search(dialog, limit: 400, { id($0) == "saveAsNameTextField" }),
+              waitFor(2, { macSaveNameMatches(axString(nameField, kAXValueAttribute as String), name: name) ? true : nil }) != nil else {
+            throw unconfirmed("file_dialog_path_mismatch", "The Save panel did not take the exact file name.")
+        }
+        focusBack()
+        let items = try macWhereItems(dialog, search: { m in search(dialog, limit: 400, m) })
+        let real = macRealFolder(folder)
+        guard macWhereMatches(items, chain: macFolderChain(folder)) || macWhereMatches(items, chain: macFolderChain(real)) else {
+            throw unconfirmed("file_dialog_path_mismatch", "The Save panel did not show the exact folder.", "Choose the folder in the panel yourself with clicks, observe, then save.")
+        }
+    } else {
+        // Go to Folder leaves the focus on the list that holds the file. Its
+        // selection, exactly one item, names the file in every view; searching
+        // the whole panel instead took seconds beside a large folder.
+        let shown = waitFor(4) { () -> Bool? in
+            guard let value = axAttr(app, kAXFocusedUIElementAttribute as String), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            let list = value as! AXUIElement
+            guard macElementInWindow(list, dialog) else { return nil }
+            for key in [kAXSelectedRowsAttribute as String, kAXSelectedChildrenAttribute as String] {
+                guard let picked = axAttr(list, key) as? [AXUIElement], picked.count == 1 else { continue }
+                if search(picked[0], limit: 40, { (axAttr($0, kAXURLAttribute as String) as? URL).map { macSamePath($0, path) } ?? false }) != nil { return true }
+            }
+            return nil
+        }
+        guard shown != nil else { throw unconfirmed("file_dialog_path_mismatch", "The picker did not show exactly that file as selected.", "The app may not accept this kind of file here. Observe the picker.") }
     }
-    guard selectionVerified else {
-        throw AxonError("file_dialog_path_mismatch", "The picker did not expose an exact selected-file URL after navigation. It was not confirmed; inspect it without replaying input.")
+    func confirmButton() -> AXUIElement? {
+        if let named = search(dialog, limit: 1500, { id($0) == "OKButton" && role($0) == "AXButton" }) { return named }
+        guard let value = axAttr(dialog, kAXDefaultButtonAttribute as String), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
-    guard let value = axAttr(dialog, kAXDefaultButtonAttribute as String), CFGetTypeID(value) == AXUIElementGetTypeID() else {
-        throw AxonError("file_dialog_confirmation_required", "The original picker has no observed default button. Inspect it without replay.")
-    }
+    guard let button = confirmButton() else { throw unconfirmed("file_dialog_confirmation_required", "The picker has no button to confirm with.", "Observe it and click its button.") }
+    guard waitFor(2, { axBool(button, kAXEnabledAttribute as String) == false ? nil : true }) != nil else { throw unconfirmed("file_dialog_confirmation_required", "The picker's \(saving ? "Save" : "Open") button is switched off for this file.") }
+    focusBack()
+    let before = macFileMark(path)
     try MacFence.dispatched()
-    guard AXUIElementPerformAction(value as! AXUIElement, kAXPressAction as CFString) == .success else {
-        throw AxonError("input_outcome_unknown", "Picker confirmation was not acknowledged. Inspect before continuing.")
+    // The press can report an error while a question opens, so what the panel
+    // does next decides, not the return value.
+    let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    var question: AXUIElement?
+    let closed = waitFor(8) { () -> Bool? in
+        if !axAlive(dialog) { return true }
+        if let sheet = sheets(dialog).first { question = sheet; return false }
+        return nil
     }
-    return ["path_verified": true, "verification_required": true, "method": "accessibility_picker"]
+    if let question {
+        let text = axChildren(question).filter { role($0) == "AXStaticText" }.compactMap { axString($0, kAXValueAttribute as String) }.joined(separator: " ")
+        throw AxonError("file_dialog_question", "The picker asks before it goes on\(before != nil && saving ? "; that file already exists" : ""). It was not answered and nothing was \(saving ? "saved" : "opened"). It says: \(String(text.prefix(300)))",
+                        "Observe it. Replace a file only if the person wants that, with a click on its own button; otherwise choose Cancel.",
+                        details: ["confirmed": false, "file_exists": before != nil, "question": String(text.prefix(300))])
+    }
+    guard closed == true else {
+        throw AxonError("input_outcome_unknown", pressed ? "The picker was confirmed but did not close. Inspect before continuing." : "Picker confirmation was not acknowledged. Inspect before continuing.")
+    }
+    guard saving else { return ["dialog_closed": true, "path_verified": true, "verification_required": true, "method": "accessibility_picker"] }
+    // Only the file on disk proves the save: a panel that hides extensions can
+    // write another one (a rich text document saved as x.txt became x.rtf).
+    if waitFor(4, { () -> Bool? in let now = macFileMark(path); return now != nil && now != before ? true : nil }) != nil {
+        return ["dialog_closed": true, "path_verified": true, "file_on_disk": true, "verification_required": true, "method": "accessibility_picker"]
+    }
+    let other = macNewSibling(path, since: Date().addingTimeInterval(-20))
+    throw AxonError("file_dialog_other_name", other.map { "The app saved the file as \(($0 as NSString).lastPathComponent) instead, because its document has another format." } ?? "The picker closed, but no new file is at that path yet.",
+                    other != nil ? "Use a name with the extension of the document's format, or change the format in the app first. Do not save again until you have looked." : "Observe the app: it may still be saving or may ask something.",
+                    details: ["confirmed": true, "path_verified": false, "saved_path": other ?? NSNull()])
+}
+// A file with the requested name and another extension, written just now.
+func macNewSibling(_ path: String, since: Date) -> String? {
+    let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent, stem = (name as NSString).deletingPathExtension
+    let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    let fresh = entries.filter { entry in
+        let plain = macPlainName(entry)
+        guard plain != macPlainName(name), plain.hasPrefix(macPlainName(stem) + "."), let mark = macFileMark((folder as NSString).appendingPathComponent(entry)) else { return false }
+        return Double(mark.modified) >= since.timeIntervalSince1970
+    }
+    return fresh.count == 1 ? (folder as NSString).appendingPathComponent(fresh[0]) : nil
+}
+// Opens the Save panel's Where menu, reads the folder chain at its top (up to
+// the first separator) and closes the menu again without choosing anything.
+func macWhereItems(_ dialog: AXUIElement, search: ((AXUIElement) -> Bool) -> AXUIElement?) throws -> [String] {
+    guard let popup = search({ axString($0, kAXIdentifierAttribute as String) == "where popup" }) else { return [] }
+    try MacFence.dispatched()
+    guard AXUIElementPerformAction(popup, kAXPressAction as CFString) == .success else { return [] }
+    var menu: AXUIElement?, until = Date().addingTimeInterval(1.5)
+    while menu == nil && Date() < until {
+        menu = axChildren(popup).first { axString($0, kAXRoleAttribute as String) == "AXMenu" && !axChildren($0).isEmpty }
+        if menu == nil { Thread.sleep(forTimeInterval: 0.03) }
+    }
+    guard let menu else { return [] }
+    let entries = axChildren(menu)
+    let checked = entries.first.map { axString($0, "AXMenuItemMarkChar") == "\u{2713}" } ?? false
+    var titles: [String] = []
+    for item in entries { guard let title = axString(item, kAXTitleAttribute as String), !title.isEmpty else { break }; titles.append(title) }
+    _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+    until = Date().addingTimeInterval(1.5)
+    while Date() < until && !axChildren(popup).isEmpty { Thread.sleep(forTimeInterval: 0.03) }
+    guard axChildren(popup).isEmpty else { throw AxonError("input_outcome_unknown", "The Where menu did not close. Observe before continuing.") }
+    return checked ? titles : []
 }

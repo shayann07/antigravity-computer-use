@@ -857,7 +857,8 @@ func post(_ e: CGEvent?) throws {
     }
     try MacInputLedger.withLock {
         try MacInputLedger.record(event, before: true)
-        try MacFence.dispatched(); event.post(tap: .cghidEventTap)
+        if event.type == .mouseMoved { try MacFence.approached() } else { try MacFence.dispatched() }
+        event.post(tap: .cghidEventTap)
         try MacInputLedger.record(event, before: false)
     }
 }
@@ -2089,7 +2090,7 @@ func readLoop() {
             // Details are only attached when the partial outcome is known, so
             // they keep their own code instead of an unknown outcome.
             let known = cleaned && e.details != nil
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": e.message]
+            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch && !known)]
             if let h = e.hint { err["hint"] = h }
             if known, let d = e.details { err["details"] = d }
             emit(["id": reqId, "ok": false, "error": err])

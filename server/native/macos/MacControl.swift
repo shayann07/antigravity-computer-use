@@ -356,6 +356,20 @@ enum MacFence {
         return MacContract.pattern("sensitive_label_pattern", riskLabel)
     }
     static func dispatched() throws { try check(); didDispatch = true }
+    // Steps that only lead up to the action itself: bringing the window to the
+    // front, moving the pointer there with no button down, focusing the field.
+    // A refusal after them alone still sent nothing, so it keeps its own code
+    // (a covered click is "obscured", not an unknown outcome). For every other
+    // operation, move and look included, that step is the action.
+    static let approachOperations: Set<String> = ["click", "drag", "type", "key", "hold", "scroll", "paste", "file_dialog"]
+    static func approached() throws { try check(); if !approachOperations.contains(operation) { didDispatch = true } }
+    // Checks run before and during an action share their texts. Once part of
+    // it was sent, the reply must not say that nothing was.
+    static func outcomeMessage(_ message: String, sent: Bool) -> String {
+        guard sent else { return message }
+        return message.replacingOccurrences(of: "\\b(No (input|click|scroll|text)( and no (text|input))? (was|were) sent|Nothing was (sent|pasted))\\.",
+                                            with: "Part of this action may already have been sent.", options: .regularExpression)
+    }
     static func approvalStateMatches(_ expected: MacFenceState, _ current: MacFenceState,
                                      latched: Bool, wallNow: Int64, bootNow: UInt64) -> Bool {
         guard !latched, ["idle", "active"].contains(expected.state),
