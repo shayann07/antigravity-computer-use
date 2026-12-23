@@ -153,3 +153,13 @@ Specific real Agent Manager tasks and installed human Stop checks now have recor
 If the managed sidecar is not available, the agent's `ready` starts the controller. When the controller runs but no longer answers, the agent asks in chat and, after a yes, runs `restart --approved` itself. Only a terminal that cannot reach the visible desktop needs a person: double-click the printed `controller_start` file (**Start Computer Use.cmd**) from the normal Windows desktop, then invoke `/computer-use`. It uses only the installed pinned Node/runtime and accepts no forwarded arguments. It does not add a login task, change security settings, or grant approval. End/shutdown still cleans up normally; start it again after service expiry or reboot.
 
 Actual Agent Manager terminal jobs were attached to an isolated `exebox` desktop while the visible input desktop was `Default`, even with Turbo selected. Their detached children were also retired between commands. Host-owned `serve` fixed lifetime but could not supply visible-desktop access. The native preflight now returns `desktop_context_unavailable` rather than creating hidden app windows or failing later in UI Automation. A local companion started on the normal desktop is the supported bridge; do not use WMI or desktop-switching recovery. Background startup at login is not enabled by this build.
+
+## Optional global summon shortcut (Windows)
+
+Antigravity and `/computer-use` do not register a global launch hotkey by default. On Windows, you can opt in to a standard Start Menu `.lnk` hotkey that brings Antigravity forward from any app (no background daemon or elevation):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-summon-shortcut.ps1
+```
+
+This binds **`Ctrl+Alt+A`** to your `Antigravity.lnk` Start Menu shortcut. Pass `-Hotkey Ctrl+Shift+A` to choose another chord (two modifiers plus `A–Z`, `0–9`, or `F1–F11`), `-DryRun` to preview without changing anything, or `-Clear` to remove it. Emergency Stop keys (**`Esc`**, **`Ctrl+Alt+F12`**, and **`Ctrl+Alt+Shift+F12`**) and reserved Windows shortcuts (`Alt+F4`, `Ctrl+Alt+Del`, `Win+*`) are rejected.
