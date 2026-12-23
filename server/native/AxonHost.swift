@@ -385,6 +385,25 @@ struct WindowInfo {
     let focused: Bool
 }
 
+// The short limit on the system-wide element (macSystemWide) is the limit of
+// every accessibility call in this process. The first call to an app can take
+// longer while macOS connects to it, and its windows then went missing from
+// the first list of a task. So the first contact gets more time, once: an app
+// that hangs costs that only one time.
+final class MacFirstContact {
+    static let shared = MacFirstContact()
+    static let seconds: Float = 1.5
+    private let lock = NSLock()
+    private var met: Set<String> = []
+    // Apps are told apart by process and start time: numbers are reused.
+    func isFirst(_ pid: pid_t, started: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return met.insert("\(pid):\(started)").inserted
+    }
+    func allow(_ app: AXUIElement, pid: pid_t) {
+        if isFirst(pid, started: (try? macProcessStart(pid)) ?? "") { AXUIElementSetMessagingTimeout(app, Self.seconds) }
+    }
+}
 func enumerateWindows() -> [WindowInfo] {
     var out: [WindowInfo] = []
     var seenHandles: Set<Int> = []
@@ -408,6 +427,7 @@ func enumerateWindows() -> [WindowInfo] {
         let pid = app.processIdentifier
         appsByPid[pid] = app
         let axApp = AXUIElementCreateApplication(pid)
+        MacFirstContact.shared.allow(axApp, pid: pid)
         guard let wins = axAttr(axApp, kAXWindowsAttribute as String) as? [AXUIElement] else { continue }
         let focusedRaw = axAttr(axApp, kAXFocusedWindowAttribute as String)
         for win in wins {
@@ -545,8 +565,11 @@ func resolveWindow(_ a: [String: Any]) throws -> (AXUIElement, pid_t, String, In
         if registry.isRetired(wantHandle) || a["__pid"] != nil || a["__started"] != nil {
             throw AxonError("identity_changed", "The target window handle is stale because the window closed or its identity changed. Run apps once to discover current windows; do not poll the stale handle.")
         }
-        throw AxonError("window_not_found", "No window matched hwnd/title.",
-                        "Call list_apps and pass an hwnd from its result.")
+        // Accessibility leaves out windows on other Spaces; the window server
+        // still lists them, but also lists closed windows an app keeps.
+        let known = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(truncatingIfNeeded: wantHandle)) as? [[String: Any]])?.isEmpty == false
+        throw AxonError("window_not_found", known ? "macOS does not show that window here now: it is on another Space or was closed. No Space was switched." : "No window matched hwnd/title.",
+                        known ? "Run apps once. If the window is not listed but the person still has it open, ask them to bring it to this Space." : "Call list_apps and pass an hwnd from its result.")
     }
     // A handle is only ever minted by enumerateWindows(), so any hwnd the
     // caller could legitimately know about was already in the registry
@@ -857,8 +880,8 @@ func post(_ e: CGEvent?) throws {
     }
     try MacInputLedger.withLock {
         try MacInputLedger.record(event, before: true)
-        try MacFence.dispatched(); event.post(tap: .cghidEventTap)
-        try MacInputLedger.record(event, before: false)
+        if event.type == .mouseMoved { try MacFence.approached() } else { try MacFence.dispatched() }
+        if MacInputLedger.arrived(event) { try MacInputLedger.record(event, before: false) }
     }
 }
 
@@ -905,6 +928,9 @@ func opClick(_ a: [String: Any]) throws -> [String: Any] {
         // movement, nothing the user can feel. Only for a plain left click.
         if !forcePhysical && button == "left" && clicks == 1 && axActions(el).contains("AXPress") {
             try MacFence.dispatched()
+            // A button may answer only after its work, such as opening a panel.
+            AXUIElementSetMessagingTimeout(el, MacFirstContact.seconds)
+            defer { AXUIElementSetMessagingTimeout(el, 0) }
             if AXUIElementPerformAction(el, "AXPress" as CFString) == .success {
                 res["method"] = "ax_press"
                 Thread.sleep(forTimeInterval: 0.04)
@@ -1012,8 +1038,12 @@ func opDrag(_ a: [String: Any]) throws -> [String: Any] {
     // About 8 pt per hop, at most macMaxStrokeHops hops in total, whatever the point count.
     let hops = macStrokeHops(path, steps: steps)
     // Resolved once; every dragged event is still checked against it.
-    macStrokeTarget = try macStrokeTarget(a)
+    let stroke = try macStrokeTarget(a)
+    macStrokeTarget = stroke
     defer { macStrokeTarget = nil }
+    // The stroke's own check is the stricter one (no popover past the window's
+    // edge). Refuse here what it would refuse after the button is down.
+    for p in path { try macCheckStrokePoint(CGPoint(x: p[0], y: p[1]), stroke, pressed: false) }
     let waited = try guardDisturb(a)
     if waited > 0 { res["waited_for_user_ms"] = waited }
     try checkStop()
@@ -1484,11 +1514,19 @@ func macLookSteps(dx: Int, dy: Int, ms: Int) throws -> [(Int, Int)] {
     }
     return steps
 }
+// Where the pointer goes with a step: it never leaves the window's frame. At
+// an edge it waits on that axis while the delta still turns the camera, or
+// a game that hides the pointer could never be turned past that point.
+func macLookNext(_ at: CGPoint, _ dx: Int, _ dy: Int, _ frame: CGRect) -> CGPoint {
+    let x: CGFloat = max(frame.minX, min(frame.maxX - 1, at.x + CGFloat(dx)))
+    let y: CGFloat = max(frame.minY, min(frame.maxY - 1, at.y + CGFloat(dy)))
+    return CGPoint(x: x, y: y)
+}
 // Each step is a mouse move carrying its delta, so a game reads it as camera
 // motion. The pointer moves with it and must stay over the approved window:
-// the start point passes the full occlusion check, every step must land inside
-// the window's frame (checked before it is sent), and the end point passes
-// the occlusion check again. The app must keep the keyboard.
+// the start point passes the full occlusion check, every step lands inside
+// the window's frame on this display (macLookNext), and the end point and a
+// wait at the edge pass the occlusion check again. The app must keep the keyboard.
 func opLook(_ a: [String: Any]) throws -> [String: Any] {
     let steps = try macLookSteps(dx: int(a["dx"], 0), dy: int(a["dy"], 0), ms: int(a["ms"], 0))
     if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "look needs the approved window. No input was sent.", nil) }
@@ -1499,8 +1537,11 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
         throw AxonError("window_not_focused", "That window's app is not in front, so look would turn whatever is.", "Call focus on it first, or pass mode:\"take\" to bring it forward.")
     }
     guard let r = axRect(win) else { throw AxonError("invalid_window", "The approved window has no frame. No input was sent.", nil) }
-    let frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
+    var frame = CGRect(x: r[0], y: r[1], width: r[2], height: r[3])
     var at = CGEvent(source: nil)?.location ?? .zero
+    // A window can hang off its display; the pointer cannot.
+    var display: CGDirectDisplayID = 0, found: UInt32 = 0
+    if CGGetDisplaysWithPoint(at, 1, &display, &found) == .success, found > 0 { frame = frame.intersection(CGDisplayBounds(display)) }
     do { try macCheckTargetPoint(at, a) }
     catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" {
         throw AxonError("pointer_outside_window", "The pointer is not over the approved window, so look would move it onto other apps. No input was sent.", "Click into the window first, or move the pointer over it.")
@@ -1512,12 +1553,20 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
     let src = CGEventSource(stateID: .hidSystemState)
     let started = DispatchTime.now().uptimeNanoseconds
     func elapsed() -> Int { Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000) }
-    var sentX = 0, sentY = 0, done = 0, misses = 0
+    func covered(_ p: CGPoint) throws -> Bool {
+        do { try macCheckTargetPoint(p, a); return false }
+        catch let error as AxonError where ["obscured", "bad_point", "point_off_desktop"].contains(error.code) { return true }
+    }
+    var sentX = 0, sentY = 0, done = 0, misses = 0, waits = 0
     do {
         for (sx, sy) in steps {
             if macFrontmostPid() != pid { misses += 1; if misses >= 2 { res["focus_lost"] = true; break } } else { misses = 0 }
-            let next = CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy))
-            if !frame.contains(next) { res["stopped"] = "pointer_left_window"; break }
+            let next = macLookNext(at, sx, sy, frame)
+            if next != CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy)) {
+                // Another app can cover the edge the pointer waits at.
+                if waits % 25 == 0, try covered(next) { res["stopped"] = "pointer_left_window"; break }
+                waits += 1; res["pointer_at_edge"] = true
+            }
             let event = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left)
             event?.flags = []
             event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(sx))
@@ -1532,7 +1581,7 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
         throw AxonError(error.code, error.message, error.hint, details: details)
     }
     if done > 0 && res["stopped"] == nil && res["focus_lost"] == nil {
-        do { try macCheckTargetPoint(at, a) } catch let error as AxonError where error.code == "obscured" || error.code == "bad_point" { res["stopped"] = "pointer_left_window" }
+        if try covered(at) { res["stopped"] = "pointer_left_window" }
     }
     res["moved"] = [sentX, sentY]; res["steps"] = steps.count; res["steps_sent"] = done; res["ms"] = elapsed()
     // Keys held with hold stay down through look; say so, as Windows does.
@@ -1718,8 +1767,7 @@ func postRelease(_ e: CGEvent?) throws {
         throw AxonError("mac_permissions_required", "Native input permission was revoked. No further input was sent.")
     }
     try MacInputLedger.withLock {
-        event.post(tap: .cghidEventTap)
-        try MacInputLedger.record(event, before: false)
+        if MacInputLedger.arrived(event) { try MacInputLedger.record(event, before: false) }
     }
 }
 
@@ -2038,74 +2086,78 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
 }
 
 func readLoop() {
-    while let line = readLine(strippingNewline: true) {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { continue }
-        var reqId: Any = NSNull()
-        do {
-            guard let data = trimmed.data(using: .utf8),
-                  let req = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            reqId = req["id"] ?? NSNull()
-            let op = str(req["op"]) ?? ""
-            let a = req["args"] as? [String: Any] ?? [:]
-
-            if op == "shutdown" {
-                macHolds.end("shutdown", lift: true)
-                guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; shutdown was not acknowledged.") }
-                emit(["id": reqId, "ok": true, "result": ["bye": true]])
-                exit(0)
-            }
-            // release works in any state, also after a Stop: letting held keys
-            // go is never refused, so it skips the fence (MacFence.begin).
-            if op == "release" {
-                MacFence.didDispatch = false
-                let started = Date()
-                var result: [String: Any] = [:]
-                if let ended = macHolds.end("release", lift: true) { result["released"] = macHolds.report(ended) }
-                else { result["released"] = false; if let last = macHolds.last { result["last_hold"] = macHolds.report(last) } }
-                guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
-                emit(["id": reqId, "ok": true, "ms": Int(Date().timeIntervalSince(started) * 1000), "result": result])
-                continue
-            }
-            // Any other action ends a hold before it runs, so it never acts
-            // with the keys still down. A new hold replaces it (opHold).
-            // As on Windows, look keeps them down and a timed burst adopts them
-            // (macRunKeyBurst), so a car keeps driving while the camera turns.
-            let burst = op == "key" && (str(a["keys"]) ?? "").range(of: ":[0-9]", options: .regularExpression) != nil
-            if op != "hold" && op != "look" && !burst && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
-            let started = Date()
-            let result = try dispatch(op, a)
-            // Read-only operations keep a live hold's keys down; everything
-            // else the journal records is let go.
-            guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
-            emit(["id": reqId, "ok": true,
-                  "ms": Int(Date().timeIntervalSince(started) * 1000),
-                  "result": result])
-        } catch let e as AxonError {
-            // A failed operation ends a hold too: the safe direction.
-            macHolds.end("error", lift: true)
-            let cleaned = MacInputLedger.recover()
-            if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            // Details are only attached when the partial outcome is known, so
-            // they keep their own code instead of an unknown outcome.
-            let known = cleaned && e.details != nil
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": e.message]
-            if let h = e.hint { err["hint"] = h }
-            if known, let d = e.details { err["details"] = d }
-            emit(["id": reqId, "ok": false, "error": err])
-        } catch {
-            macHolds.end("error", lift: true)
-            let cleaned = MacInputLedger.recover()
-            if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            emit(["id": reqId, "ok": false,
-                  "error": ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : "host_error", "message": String(describing: error)]])
-        }
-    }
+    // This thread has no autorelease pool of its own. Without one here, every
+    // request leaves its temporary objects behind (over 1 MB per snapshot).
+    while let line = readLine(strippingNewline: true) { autoreleasepool { handleLine(line) } }
     // stdin closed: the server is gone, and so is any reason to keep pumping
     // the event tap. Without this a warm-up run would never exit.
     macHolds.end("shutdown", lift: true)
     if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }
     exit(0)
+}
+
+func handleLine(_ line: String) {
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return }
+    var reqId: Any = NSNull()
+    do {
+        guard let data = trimmed.data(using: .utf8),
+              let req = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        reqId = req["id"] ?? NSNull()
+        let op = str(req["op"]) ?? ""
+        let a = req["args"] as? [String: Any] ?? [:]
+
+        if op == "shutdown" {
+            macHolds.end("shutdown", lift: true)
+            guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; shutdown was not acknowledged.") }
+            emit(["id": reqId, "ok": true, "result": ["bye": true]])
+            exit(0)
+        }
+        // release works in any state, also after a Stop: letting held keys
+        // go is never refused, so it skips the fence (MacFence.begin).
+        if op == "release" {
+            MacFence.didDispatch = false
+            let started = Date()
+            var result: [String: Any] = [:]
+            if let ended = macHolds.end("release", lift: true) { result["released"] = macHolds.report(ended) }
+            else { result["released"] = false; if let last = macHolds.last { result["last_hold"] = macHolds.report(last) } }
+            guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+            emit(["id": reqId, "ok": true, "ms": Int(Date().timeIntervalSince(started) * 1000), "result": result])
+            return
+        }
+        // Any other action ends a hold before it runs, so it never acts
+        // with the keys still down. A new hold replaces it (opHold).
+        // As on Windows, look keeps them down and a timed burst adopts them
+        // (macRunKeyBurst), so a car keeps driving while the camera turns.
+        let burst = op == "key" && (str(a["keys"]) ?? "").range(of: ":[0-9]", options: .regularExpression) != nil
+        if op != "hold" && op != "look" && !burst && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
+        let started = Date()
+        let result = try dispatch(op, a)
+        // Read-only operations keep a live hold's keys down; everything
+        // else the journal records is let go.
+        guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+        emit(["id": reqId, "ok": true,
+              "ms": Int(Date().timeIntervalSince(started) * 1000),
+              "result": result])
+    } catch let e as AxonError {
+        // A failed operation ends a hold too: the safe direction.
+        macHolds.end("error", lift: true)
+        let cleaned = MacInputLedger.recover()
+        if !cleaned { MacFence.emergency("input_cleanup_failed") }
+        // Details are only attached when the partial outcome is known, so
+        // they keep their own code instead of an unknown outcome.
+        let known = cleaned && e.details != nil
+        var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch)]
+        if let h = e.hint { err["hint"] = h }
+        if known, let d = e.details { err["details"] = d }
+        emit(["id": reqId, "ok": false, "error": err])
+    } catch {
+        macHolds.end("error", lift: true)
+        let cleaned = MacInputLedger.recover()
+        if !cleaned { MacFence.emergency("input_cleanup_failed") }
+        emit(["id": reqId, "ok": false,
+              "error": ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : "host_error", "message": String(describing: error)]])
+    }
 }
 
 // MARK: - Shared-runtime entry

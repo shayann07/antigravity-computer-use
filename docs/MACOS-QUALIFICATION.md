@@ -4,6 +4,79 @@
 > the next task starts fresh. Rows below that mention re-arm describe the builds
 > tested at the time, not current behaviour (see docs/MACOS.md).
 
+## 23 December 2026: last full run for 2.0.4, Intel
+
+Branch `fix/mac-final-2.0.4`, based on `main` `b15a2f6`. Live checks used a
+checkout build or a throwaway install, never the installed app.
+
+- MacBook Pro 16,1, Core i7-9750H, 16 GB, one built-in display.
+- macOS 26.7.3 (25G342), Antigravity 2.43.0, Node v24.20.0 darwin-x64.
+- **Apple silicon and macOS 27 were not tested live.** CI builds and runs the
+  headless checks on both architectures.
+
+### Faults found and fixed
+
+| Fault | Evidence before | After |
+| --- | --- | --- |
+| A key could stay down after a helper died. The release helper posted the key-up and exited; macOS handles a new process's first event about 40 ms later and drops it if the process is gone. The journal already said that nothing was held | key down 57 s; an event followed by an immediate exit was lost 19 of 19 times | guardian 11 of 11, worker 9 of 9 and controller 1 of 1 released within 0.8 s; every key-up and button-up is seen up before it leaves the journal |
+| With Terminal in front and its last window closed, text for another app went to Terminal and was reported as typed, past the click-only tier (since 1.0.5) | 3 of 3 lost | 2 of 2 arrived in the approved app |
+| `file_dialog` could not confirm Open or Save | refused on every new file | see the picker row below |
+| A refused click or drag was reported as `input_outcome_unknown`, or said that nothing was sent when part was | reproduced | plain `obscured` before input; a partly sent action says so |
+| `scroll --into-view` refused ordinary AppKit buttons | `unsupported_action` | scrolled into view and clicked in four positions |
+| The first click after switching from another window was refused as `obscured`: the app is reported in front about 50 ms before its window is on top | 4 of 4 refused after Preview; 4 of 10 between two overlapping windows of one app | 4 of 4 and 10 of 10 land; the covering check itself is unchanged |
+| The worker's memory grew with every request: its request thread had no autorelease pool | 8 to 86 MB over 50 snapshots, still rising | 22 MB after 10 snapshots and flat |
+| One action in 100 was refused because macOS could not name a running app's program for a moment | `identity_changed` once in the soak | asked again for up to 0.1 s; still refused without an answer (contract test only, too rare to repeat live) |
+| `look` stopped a 3D game's camera when the hidden pointer reached the window's edge, and it could not be turned past that point | 659 of 900 px in a Safari game with a locked pointer, then 0 | 900 of 900 px twice in a row; the pointer never leaves the window |
+| The first `apps` list of a task left out running apps, and a semantic press of a button that opens a panel was reported as unknown: a 0.25 s limit meant for one check applied to every accessibility call (since 1.0.5) | 6 of 6 lists incomplete, 5 of 5 presses unknown | 5 of 5 complete, 5 of 5 confirmed |
+| After Antigravity quit with no task open, the next `ready` said to wait for a human, although nobody had pressed Stop | seen once with Antigravity, once with a simulated quit | the reply is `ready_again`; the second `ready` opens the task |
+| With a macOS permission missing, the reply said "The human denied this application" although nobody was asked | live, helper without Screen Recording and Input Monitoring | `mac_permissions_required` names the permissions; nothing sent |
+| Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
+| Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
+
+### Live checks
+
+| Check | Result |
+| --- | --- |
+| Unicode typing and paste, saved bytes compared, clipboard restored | pass |
+| Open and Save pickers in TextEdit: new file, Unicode folder and name, existing file (question left unanswered, file intact), wrong extension named, missing path refused; Open in icon, list and column view; a Save without `--action save` refused | pass |
+| Two approved apps in one task, an app's own panel, no new prompt | pass |
+| Terminal: left click allowed; type, key, paste and drag refused. Browser and TextEdit: full | pass |
+| Minimised, hidden, full-screen and other-Space windows are named; focus restores the first two; no Space is switched | pass |
+| Killing the guardian, worker, lease helper or controller during a hold: key up, no glow or bar left, next `ready` works | pass |
+| Drawing in Preview, saved to the file: about 2.7 s per click and 3.2 s per three-point stroke, each with its new picture | pass |
+| A window that appears in the middle of a stroke stops it, button up, outcome reported as unknown | pass |
+| Notification Center's full-display layer is looked through; a real banner still counts as covering | pass |
+| Holds and bursts end on deadline, release, end, Stop, focus loss, worker death and Esc | pass |
+| Six installs in a row: running release, two newest backups and a linked folder kept; rollbacks work; a trimmed one is refused with nothing changed | pass |
+| 2.0.3 replaced by this build, idle and stuck; rollback; restart of a frozen controller only with `--approved` | pass |
+| `reflex`, `--read`, `--listen`, `--record`, `--pacing`, `burst --ms`, `record_human` and `pad.` are refused and send nothing | pass |
+| Soak | 100 actions in TextEdit, Preview and Finder over about 8 minutes: 99 sent, one refused with nothing sent (the `identity_changed` row above); the saved text matches byte for byte, no key held, helper memory flat at 24 MB from action 20 on |
+
+### Checks with a person at the Mac
+
+| Check | Result |
+| --- | --- |
+| Antigravity quit and reopened with a task open and a key held (#222) | pass: key up, `ready` names `end`, after it a task opens and a click lands; no process was ended by hand |
+| Antigravity quit and reopened while idle | a second `ready` was needed; see `ready_again` above, re-run with a simulated quit |
+| Sleep for five minutes with a task open | pass: the open task clicks at once after waking, `end` and `ready` work |
+| Bar dragged, menu opened and closed, place remembered by the next task | pass |
+| Bar, menu and window with Reduce Motion, Increase Contrast and VoiceOver | pass, each setting put back |
+| Card for saving a file allowed: the file is written | pass |
+| Card for an app denied: refused with `permission_denied`, nothing sent, nothing saved | pass; the person found the card's path and process number confusing |
+| 3D game in Safari: hold, look, release | pass, "smooth", no key left down. Safari itself ignores the first Esc |
+| W held by the person and the agent together | pass, no Stop, no key left down |
+| Stop on the bar during one long drag | **not possible**: the pointer follows the agent until the drag ends. Esc and Control+Option+F12 stop it in the middle (tested with keys from another program: button up, nothing afterwards) |
+
+The time of every action grows with the number of open windows on the Mac: a key
+took 2.0 s with a few windows open and 8.1 s with 26 TextEdit windows, of which
+the input itself was 74 ms.
+
+### Not checked
+
+- Apple silicon, macOS 27, a second or mixed-scale display.
+- **Deny on the card for saving a file**: the person denied the app's own card before it, which uses the same refusal.
+- **Accessibility switched off during a task**: not done. Tested instead: a helper that never had Screen Recording or Input Monitoring; see the fault table. A click sent after Accessibility is withdrawn was not tried.
+
 ## 16 November 2026: issue #99 umbrella, Intel (in progress)
 
 Branch `mac/umbrella-x86_64` (draft PR #105), built on `feat/final-native`

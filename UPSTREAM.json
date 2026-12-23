@@ -11,7 +11,7 @@
     {
       "path": "server/driver.mjs",
       "upstream_sha256": "31c16f2c7d97d7c69a796a537996d1da3b6637150571a19361e1ba86dda8b6df",
-      "local_sha256": "9e3a23c6b90b96cb9f79707846b39f052e722132ef50a4c0f697859aab54fd7f",
+      "local_sha256": "3707a5089e9b8aa5d876302f833e42c79dcb67f5b98517f07aeb888ce3c1197f",
       "modified": true
     },
     {
@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "eafc0e267f23f3f90040a08fed264eedc431e8524359e42bd7c2a6bec23c1c1b",
+      "local_sha256": "02c26d4f2456d9b325843c1a8750a04bb36fe36b51c8a853af228f5ebd2e6c73",
       "modified": true
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "23a4a6d2e8d84da0f9c88b193422d8cd95e8506e09d0ab1bb2adcf5f5ed07c08"
+      "sha256": "f7cf3c461c0054cd42fd04bebff4beb8033fdfee0c863ac2031c4904624b8f98"
     },
     {
       "path": "server/mcp.mjs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "c2a8db0393085bcde70be2966572d4bc05c0c5114b3da9ceae3c32bf6b8f612d"
+      "sha256": "f4fbe98350c850e7059708eecf38c3c5bd240572c283bd81ff285d327d44ae1a"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -316,7 +316,7 @@
     },
     {
       "path": "scripts/desktop.mjs",
-      "sha256": "bae345b313ea459d635c042274939c3e3074317ab86ccdd194bbe622367062e0"
+      "sha256": "5bd36d666e222bd0e32b93b540462b3ff76990cb1fb496141339e24a42b21f13"
     },
     {
       "path": "server/version.mjs",
@@ -588,19 +588,19 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "eda12d6cf4151f6e73beb66729e44880dc636231466673661a3592431cbc3fc1"
+      "sha256": "7adadfd80639f793e2d3f70ce29f27f106e1ab28dcccec99fb646630b3f2565d"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "429fc86c81f4854d7818ff83b4543dfb0ab7bb40c2b9875e040c8cd3fc3b5e66"
+      "sha256": "dd466c20235dfe75d97973e6df6310fc2cd1dfece1c3c6dec4e55a51cef5b6bf"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "c161e0dbb2e9dd458b7f57960c7c8131cb0bac83fde36e4454235886cd3be1e9"
+      "sha256": "df850ee00b288fd7ae40bab8a246c7ad6092b8d9a912c9416f7de3e4d11e8534"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
-      "sha256": "1226982a0e30b544c67ba910e6f575047cb85a13e9e6df9e05026f2777a4e151"
+      "sha256": "9d2b78ba9263fa39954bfc3e184c3d43bd2f06e1d864bdf1909a4b997429ed5c"
     },
     {
       "path": "server/native/macos/PrivateStorage.swift",
@@ -628,7 +628,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "b5a465713c9c8a2b58ebbfa0630281a3c4666c548244e97ba4ca9f69734d79ce"
+      "sha256": "eb7a7b71a663553feb4b6783812ec4aee210a5904342cc6ab43271d2fd970037"
     },
     {
       "path": "server/update-core.mjs",
@@ -680,7 +680,7 @@
     },
     {
       "path": "tests/lifecycle.test.mjs",
-      "sha256": "9eb66dbea34b44086dd43a6035c2a446c566462c594c82f0761662deaf76b89a"
+      "sha256": "b34d90b24bb1ba728090dcad1b8073fc3f2b8b4db4c99c256c3b379fed50a358"
     },
     {
       "path": "server/native/GuardCleanup.cs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "e15247c7adb1d5696a7527ecba760b96d1dd4d6750ec0e1e9a27bfcea4b42e9f"
+      "sha256": "91ccf2ef544628d23793651fd35e79a29c7b8cacc1db0fe8231ce24ea00b739b"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
@@ -784,7 +784,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "b31b23705b12e0f3602c1dd110aacc301b5bca4d399e578dcb405b23b4d38996"
+      "sha256": "643e98ebb34a9d302964f543692d9b01955e3a5b3d5736f835cebb2a3c44a75b"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",

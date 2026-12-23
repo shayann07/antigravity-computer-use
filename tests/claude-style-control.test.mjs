@@ -221,3 +221,15 @@ test('a refusal sent back before any input keeps the observation; a sent action 
   seed();failWith=null;await key();assert.equal(r.frames.has('f1'),false);
  }finally{fs.unlinkSync(r.guardFile);}
 });
+
+test('a macOS permission missing in the guardian is named, never reported as the human denying the app',async()=>{
+ const source=fs.readFileSync(new URL('../server/native/macos/MacGuardian.swift',import.meta.url),'utf8');
+ assert.match(source,/"decision": "refused", "code": failure\.code, "message": failure\.message/,'the guardian passes its reason on');
+ const {approvalRefusal}=await import('../server/runtime.mjs');
+ const missing={allowed:false,decision:'refused',code:'mac_permissions_required',message:'Grant Accessibility yourself. Control has not started.'};
+ assert.deepEqual(approvalRefusal(missing,'timed out','denied'),['mac_permissions_required',missing.message]);
+ // Every other answer keeps its words: a person's Deny, a time-out, an unnamed refusal.
+ assert.deepEqual(approvalRefusal({allowed:false,decision:'denied'},'timed out','denied'),['permission_denied','denied']);
+ assert.deepEqual(approvalRefusal({allowed:false,decision:'timeout'},'timed out','denied'),['approval_timeout','timed out']);
+ assert.deepEqual(approvalRefusal({allowed:false,decision:'refused',message:'x'},'timed out','denied'),['permission_denied','denied']);
+});

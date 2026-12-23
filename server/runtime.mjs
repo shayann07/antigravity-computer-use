@@ -17,7 +17,8 @@ import {contract,nativePlatform,launchTarget,executableKey} from './platform.mjs
 import {Incidents} from './incidents.mjs';
 import {gamepadNotice} from './gamepad-driver.mjs';
 import {updateNotice} from './update-notice.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
+import {MAC_CLEANUP_STEPS} from './recovery-guide.mjs';
+import {settleOrphanMacStop,recordUnaskedStop,clearUnaskedStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 // record_human: the agent chooses the length; this is only a safety ceiling.
@@ -322,6 +323,12 @@ export function approvalText(op,args={},w=null,label=''){
 
 export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
 
+// Why native controls did not approve. macOS controls refuse by themselves when a
+// system permission is missing; nobody was asked then, so nobody denied anything.
+export function approvalRefusal(answer,timedOut,denied){
+  if(answer.decision==='refused'&&answer.code==='mac_permissions_required')return [answer.code,answer.message];
+  return answer.decision==='timeout'?['approval_timeout',timedOut]:['permission_denied',denied];
+}
 export class Runtime {
   constructor({driver=null,guardian=null,sessions=null,latchFile=undefined,taskFile=undefined,permissionMode=process.env.AGCU_PERMISSION_MODE||'standalone',takeoverMode=process.env.AGCU_TAKEOVER_MODE||'manual'}={}){
     if(!['standalone','host-managed'].includes(permissionMode))throw new Error('Invalid startup permission mode');
@@ -522,7 +529,7 @@ export class Runtime {
       // ordinary Stop clearing happens on the next ready, never in this call.
       let settled=null;
       try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});else this.priorStopCheck='A task is open';}catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
-      if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.next_action};}
+      if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.host_quit_idle?'ready_again':settled.next_action};}
     }
     if(this.state==='stopped'&&this.lastControlReason!=='guardian_stop_unconfirmed'&&!persistenceFailure(this.lastControlReason)&&!this.recoveredTask&&!this.recoveryFailure){
       const cleared=await Runtime.prototype.clearStop.call(this);
@@ -561,8 +568,8 @@ export class Runtime {
     // An open task of this controller that never sent input can settle the
     // Stop through end, which re-checks the same evidence.
     const unsentTask=this.priorStopCheck==='A task is open'&&this.taskOpen===true&&!this.recoveredTask&&this.dispatchStarted!==true&&this.driver?.inputMayBeHeld!==true;
-    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),...(this.priorStopCheck?{prior_stop_check:this.priorStopCheck}:{}),ready:false,controls_visible:null,next_action:unsentTask?'end_unsent_task':'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:unsentTask?'A Stop from an earlier controller is unconfirmed and this task never sent input. Run end once, then ready; do not replay.':'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
-    if(this.recoveredTask)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_prior_input_cleanup',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:'A previous task survived restart. Inspect its result without replay and verify its native input cleanup before re-arm or a new task.'}};
+    if(this.state==='stopped'&&this.lastControlReason==='guardian_stop_unconfirmed')return {...this.status(),...(this.priorStopCheck?{prior_stop_check:this.priorStopCheck}:{}),ready:false,controls_visible:null,next_action:unsentTask?'end_unsent_task':process.platform==='darwin'?'inspect_input_cleanup':'inspect_diagnostics',replay_allowed:false,error:{code:'guardian_stop_unconfirmed',message:unsentTask?'A Stop from an earlier controller is unconfirmed and this task never sent input. Run end once, then ready; do not replay.':process.platform==='darwin'?'Stop delivery to native controls is unconfirmed. '+MAC_CLEANUP_STEPS+' Do not replay.':'Stop delivery to native controls is unconfirmed. Inspect diagnostics and input cleanup; do not restart or replay.'}};
+    if(this.recoveredTask)return {...this.status(),ready:false,controls_visible:null,next_action:'inspect_prior_input_cleanup',replay_allowed:false,error:{code:'recovered_cleanup_unverified',message:process.platform==='darwin'?'A previous task survived a restart and had sent input. Run end once: it closes the task only with proof that nothing is held. Then run ready. Do not replay.':'A previous task survived restart. Inspect its result without replay and verify its native input cleanup before re-arm or a new task.'}};
     const unavailable=()=>({...this.status(),ready:false,controls_visible:this.recoveryVisibility??null,guardian_running:!!this.guardian.proc&&!this.guardian.proc.killed,guardian_exit:this.guardian.lastExit??null,...recoveryAdvice({error:this.recoveryFailure}),error:this.recoveryFailure});
     if(this.recoveryFailure)return unavailable();
     let controls;
@@ -742,7 +749,7 @@ export class Runtime {
       // message stays for controls that only show text.
       card:1,task:String(purpose).slice(0,500),notice:appNotice(this.guardian.stopHotkey),
       message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${w.path}\r\nPID ${w.pid}\r\n${tierText}\r\n\r\nTask: ${purpose}\r\n\r\n${appNotice(this.guardian.stopHotkey)}`});
-    if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Local application approval timed out.':'The human denied this application.');
+    if(!answer.allowed)fail(...approvalRefusal(answer,'Local application approval timed out.','The human denied this application.'));
     this.guardian.send({op:'attach',pid:this.driver.info?.pid});
     const current=await this.app(hwnd);if(appKey(current)!==key)fail('identity_changed','Application restarted during approval.');
     if(!this.token){this.sessionExpired=false;this.token=randomUUID();this.deadline=Date.now()+contract.session_ms;this.remaining=contract.action_budget;}
@@ -998,7 +1005,7 @@ export class Runtime {
       const filenameClipboard=op==='file_dialog'&&args.entry_method==='clipboard'?'\r\nFilename entry explicitly uses the local clipboard temporarily and restores preservable formats.\r\n':'';
       const answer=await this.guardian.prompt({kind:'action',hwnd:w?.hwnd,host_pid:this.driver.info?.pid,action_op:op,args:payload,label:preview.label||'',
         message:approvalText(op,args,w,preview.label)+(filenameClipboard?'\r\nThe file name goes in through your clipboard for a moment; it is put back afterwards.':'')});
-      if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Sensitive operation approval timed out.':'Human denied the sensitive operation.');payload.__permit=answer.permit;
+      if(!answer.allowed)fail(...approvalRefusal(answer,'Sensitive operation approval timed out.','Human denied the sensitive operation.'));payload.__permit=answer.permit;
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
     if(w&&appKey(await this.app(w.hwnd))!==appKey(w))fail('identity_changed','Approved process identity changed.');
@@ -1416,7 +1423,7 @@ export class Runtime {
     this.guardian.send({op:'attach',pid:this.driver.info.pid});
     payload.__worker_epoch=this.driver.epoch;
     const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:approvalText('launch',{app:app+(payload.args?.length?' '+payload.args.join(' '):''),reason:args.reason})+'\r\nIt runs with your account\'s rights.'});
-    if(!a.allowed)fail(a.decision==='timeout'?'approval_timeout':'permission_denied',a.decision==='timeout'?'Application launch approval timed out.':'Human denied application launch.');
+    if(!a.allowed)fail(...approvalRefusal(a,'Application launch approval timed out.','Human denied application launch.'));
     this.check();const launchGeneration=this.generation;
     const result=await this.sessions.withInput('launch',{title:path.basename(app)},async()=>{
       this.check();if(launchGeneration!==this.generation)fail('control_changed','Cancelled before launch.');
@@ -1514,13 +1521,22 @@ export class Runtime {
       return {released:false,reason:'worker_unresponsive',worker_replaced:true};
     }
   }
-  async stop(){
+  // ownershipLost: the service stops itself, nobody asked. Recorded (macOS) only
+  // when nothing was open or stopped before; any requested Stop erases the record.
+  // retry: close() asks again for a Stop already on record; who asked stays as it was.
+  async stop({ownershipLost=false,retry=false}={}){
     this.callerHost=null;
+    const mac=(this.platform??process.platform)==='darwin'&&!!this.latchFile;
+    if(!ownershipLost&&!retry){this.unaskedStop=false;if(mac)try{clearUnaskedStop(this.latchFile);}catch{}}
     if(this.stopping)return this.stopping;
+    if(ownershipLost)this.unaskedStop=mac&&this.state==='idle'&&this.taskOpen!==true&&!readStopLatch(this.latchFile);
     const priorUnconfirmed=this.lastControlReason==='guardian_stop_unconfirmed';
     this.generation++;this.frames.clear();this.grants.clear();this.state='stopped';this.lastControlReason='requested_stop';
     const work=Promise.resolve().then(()=>this.stopTransaction(priorUnconfirmed));this.stopping=work;
-    try{return await work;}finally{if(this.stopping===work)this.stopping=null;}
+    try{return await work;}finally{
+      if(this.stopping===work)this.stopping=null;
+      if(this.unaskedStop){this.unaskedStop=false;try{const nonce=currentStopNonce(this.latchFile,path.basename(this.guardFile));if(nonce)recordUnaskedStop(this.latchFile,nonce);}catch{}}
+    }
   }
   async exitedCurrentCleanupVerified(){
     if(this.recoveredTask||!this.taskFile||this.driver.inputMayBeHeld!==false||!this.dispatchStarted||!this.watchdogsComplete)return false;
@@ -1608,7 +1624,7 @@ export class Runtime {
     if((this.platform??process.platform)==='darwin'&&this.state==='stopped'&&this.taskOpen===false&&this.driver?.inputMayBeHeld!==true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
       try{const latch=readStopLatch(this.latchFile);settledExit=!!latch&&latch.unconfirmed!==true&&latch.invalid!==true;}catch{}
     }
-    if(!normal&&!confirmedStop&&!settledExit)await this.stop();else await this.driver.abort?.();
+    if(!normal&&!confirmedStop&&!settledExit)await this.stop({retry:true});else await this.driver.abort?.();
     await this.guardian.close({normal});this.sessions.close();
   }
 }

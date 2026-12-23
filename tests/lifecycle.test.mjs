@@ -158,7 +158,7 @@ test('durable unconfirmed Stop remains distinct across controller restart',async
  const dir=fs.mkdtempSync(path.join(testDirectory('tmp'),'agcu-unconfirmed-restart-')),latch=path.join(dir,'emergency.stop');fs.writeFileSync(latch,'unconfirmed:fixture');let requests=0;
  const guardian=new EventEmitter();guardian.send=()=>{};guardian.request=async()=>{requests++;return {state:'stopped',controls_visible:true};};
  const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:latch});
- try{assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');const ready=await r.ready();assert.equal(ready.error.code,'guardian_stop_unconfirmed');assert.equal(ready.next_action,'inspect_diagnostics');assert.equal(ready.replay_allowed,false);assert.equal(requests,0);guardian.emit('resume','idle','human_resume');assert.equal(r.state,'stopped');}
+ try{assert.equal(r.state,'stopped');assert.equal(r.lastControlReason,'guardian_stop_unconfirmed');const ready=await r.ready();assert.equal(ready.error.code,'guardian_stop_unconfirmed');assert.equal(ready.next_action,process.platform==='darwin'?'inspect_input_cleanup':'inspect_diagnostics');assert.equal(ready.replay_allowed,false);assert.equal(requests,0);guardian.emit('resume','idle','human_resume');assert.equal(r.state,'stopped');}
  finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('explicit controls lock resume after an unverified restart and refuse Stop failures before starting guardian',async()=>{

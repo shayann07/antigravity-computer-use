@@ -32,8 +32,9 @@ tool or permission API.
 Since then the Mac adapter has been tested by hand on a real Intel Mac: access
 cards with Allow, Deny and timeout, Esc and Stop, installation, and a 177-step
 drawing in Preview with no failures or retries. The record is in
-[MACOS-QUALIFICATION.md](MACOS-QUALIFICATION.md). Apple silicon is covered by CI
-on every change.
+[MACOS-QUALIFICATION.md](MACOS-QUALIFICATION.md), last run on 23 December 2026
+(Intel, macOS 26.7.3). Apple silicon is covered by CI on every change, but not
+tested by hand; macOS 27 is not tested either.
 
 ## Install
 
@@ -245,8 +246,8 @@ three in the setup case.
   - `identity_changed` (`next_action: "discover_apps_then_observe"`): Target
     window handle was closed or retired. Run `apps` to discover current windows.
   - `mac_permissions_required` / `accessibility_denied`
-    (`next_action: "await_human_permission_grant"`): Screen Recording or
-    Accessibility permission is missing in System Settings.
+    (`next_action: "await_human_permission_grant"`): Accessibility, Screen
+    Recording or Input Monitoring is missing in System Settings.
 - Physical input uses marked CGEvents, eased real-pointer travel and ownership
   checks. Semantic actions do not invent mouse movement. Ambiguous provider
   failures return unknown delivery without a physical retry.
@@ -291,7 +292,9 @@ three in the setup case.
   Everything else, browsers included, is full.
 - Human mouse and keyboard input never pauses or yields control; Smart takeover
   is gone and a saved `smart` preference is rewritten to manual. Only Esc,
-  Control+Option+F12 or the bar's Stop end the task. There is no Pause and no
+  Control+Option+F12 or the bar's Stop end the task. During one long drag the
+  pointer follows the agent, so the bar cannot be reached until the drag ends:
+  use Esc. On a Mac with a Touch Bar, hold fn to show F12. There is no Pause and no
   Resume (owner decision, #99): the guardian refuses both ops with
   `pause_removed`, and a `paused` record from an older build is treated as no
   control.
@@ -354,7 +357,20 @@ three in the setup case.
   modified. Directory or lease replacement invalidates control.
 - Native file pickers require an already-open owned dialog and exact path
   readback. If the picker cannot expose a verified target, confirmation refuses;
-  there is no blind Enter fallback. Save-dialog coverage needs real Mac testing.
+  there is no blind Enter fallback. Open confirms only when the picker's one
+  selected item is exactly the requested file. Save checks the folder through
+  the whole chain in the Where menu and the name field, presses the panel's own
+  Save button, and reports the file that appeared on disk. A path or folder that does not exist is
+  refused before any input. The question "already exists, replace?" is never
+  answered (`file_dialog_question`), and a document the app saved under another
+  extension is named (`file_dialog_other_name`). Tested in TextEdit on macOS
+  26.7.3, Intel (see `MACOS-QUALIFICATION.md`).
+- `scroll --into-view` moves the surrounding panes itself where a control has
+  no scroll-to-visible action, as ordinary AppKit buttons do not. A control
+  scrolled out of view, or one that takes no focus there, is refused with
+  `no_click_point`. Items of a popover, menu or sheet that reaches past its
+  window's edge can be used when accessibility places them inside the approved
+  window and no other app covers them.
 - Clipboard paste preserves readable formats and restores them if no other app
   changed the clipboard. Provider-owned/lazy clipboard formats can refuse.
 

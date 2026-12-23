@@ -231,9 +231,11 @@ final class MacGuardian: NSObject {
         RunLoop.main.add(timer!, forMode: .common); RunLoop.main.add(timer!, forMode: .modalPanel)
         Thread.detachNewThread { [weak self] in
             while let line = readLine() {
+                autoreleasepool {
                 guard line.utf8.count <= 1_048_576, let bytes = line.data(using: .utf8),
-                      let message = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { continue }
+                      let message = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return }
                 DispatchQueue.main.async { self?.receive(message) }
+                }
             }
             DispatchQueue.main.async {
                 if self?.state != "idle" { self?.stop("controller_exited") }
@@ -253,6 +255,8 @@ final class MacGuardian: NSObject {
     }
     func ensureWatchdog() throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
+            // Withdrawn while a task runs: earlier actions were sent, this one was not.
+            if state == "active" { throw AxonError("mac_permissions_required", "A macOS permission was switched off during this task. This action was not sent. Switch Accessibility, Screen Recording and Input Monitoring back on yourself in System Settings > Privacy & Security.") }
             throw AxonError("mac_permissions_required", macGrantsAreSettingsOnly
                 ? "Control has not started. " + macSettingsOnlySteps
                 : "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
@@ -551,6 +555,9 @@ final class MacGuardian: NSObject {
                 reply(result)
             default: reply(["allowed": false, "error": "unknown_guardian_operation"])
             }
+        } catch let failure as AxonError {
+            // The controller names a missing macOS permission instead of blaming the human.
+            reply(["allowed": false, "decision": "refused", "code": failure.code, "message": failure.message])
         } catch {
             reply(["allowed": false, "decision": "refused", "message": String(describing: error)])
         }

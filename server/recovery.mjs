@@ -286,6 +286,11 @@ export function writeMacControllerMarker(guardFile,{pid=process.pid,startOf=macP
  const start=startOf(pid);if(typeof start!=='number'||!Number.isFinite(start)||start<=0)return false;
  writeAtomicText(guardFile+'.controller',`${pid}|${start.toFixed(6)}`,{exclusive:true});return true;
 }
+// The nonce of an unconfirmed Stop that no human or agent asked for: the service
+// stopped itself because its ownership was lost while no task was open.
+export function recordUnaskedStop(file,nonce){writeAtomicText(file+'.unasked',nonce);}
+export function clearUnaskedStop(file,{io=fs}={}){io.rmSync(file+'.unasked',{force:true});}
+function unaskedStopNonce(file,{io=fs}={}){try{return readRecoveryFile(file+'.unasked',64,io).trim();}catch{return null;}}
 // macOS only. Settles an unconfirmed Stop whose guard no open task names (the
 // controller and its guardian ended together, for example when the host app
 // quit). ready calls it while no task is open; install.mjs calls it so a newer
@@ -297,7 +302,12 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
- return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
+ // Nobody asked for this Stop only when both agree: the guard is still "idle"
+ // (Esc and the bar's Stop write "stopped"), and the service recorded that it
+ // stopped itself. A requested Stop erases that record. Without proof, wait.
+ const nobody=readRecoveryFile(path.join(directory,context.guard),4096,io).split('|')[0]==='idle'&&unaskedStopNonce(file,{io})===context.nonce;
+ const settled=settleFreshStopLatch(file,context.nonce,root,{io});try{clearUnaskedStop(file,{io});}catch{}
+ return {...settled,prior_cleanup_verified:true,...(nobody?{host_quit_idle:true}:{})};
 }
 // Windows: a Stop that arrived after its controller had already ended (for
 // example an Esc after an idle release) stays unconfirmed because no guardian
@@ -490,6 +500,8 @@ export function recoveryAdvice(result,operation){
  if(code==='version_mismatch')return {...extra,next_action:'resolve_version_mismatch',replay_allowed:false};
  if(code==='recovered_task_requires_end')return {...extra,next_action:'inspect_recovered_task',replay_allowed:false};
  if(code==='global_stop_latched')return {...extra,next_action:'inspect_owner_stop',replay_allowed:false};
+ // Neither names a task that this controller can close, so end is not the step.
+ if(process.platform==='darwin'&&['global_owner_unverified','input_lease_stale'].includes(code))return {...extra,next_action:'inspect_unverified_owner',replay_allowed:false};
  if(code==='global_owner_unverified')return {...extra,next_action:'inspect_prior_input_cleanup',replay_allowed:false};
  if(code==='legacy_controller_running')return {...extra,next_action:'await_legacy_owner_shutdown',replay_allowed:false};
  if(code==='task_required')return {...extra,next_action:'ready_then_use_task_token',replay_allowed:false};
@@ -515,6 +527,10 @@ export function recoveryAdvice(result,operation){
  if(code==='invalid_application')return {...extra,next_action:'fix_app_path',replay_allowed:false};
  if(code==='capture_changed')return {...extra,next_action:'observe_again',replay_allowed:false};
  if(code==='window_capture_unavailable')return {...extra,next_action:'focus_target_then_observe',replay_allowed:false};
+ // macOS picker refusals: nothing was confirmed, or the reply names the file that was written.
+ if(process.platform==='darwin'&&['no_click_point','focus_failed','file_dialog_not_found','file_dialog_question','file_dialog_other_name','file_dialog_path_mismatch','file_dialog_field_not_found','file_dialog_confirmation_required'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
+ // The hint says end, then shutdown; the action must not say otherwise.
+ if(process.platform==='darwin'&&code==='service_ownership_lost')return {...extra,next_action:'end_then_shutdown_lost_controller',replay_allowed:false};
  if(code==='no_file_dialog')return {...extra,next_action:'observe_app_no_picker',replay_allowed:false};
  if(code==='clipboard_unsafe')return {...extra,next_action:operation==='computer_file_dialog'?'retry_file_dialog_with_keyboard':'enter_without_clipboard',replay_allowed:false};
  // Refused before anything was sent: a flag, selector or path the agent can fix.

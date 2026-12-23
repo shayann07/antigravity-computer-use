@@ -5,6 +5,19 @@
 // as an additive `recovery` object; tests fail when a next_action has no entry.
 const A='agent',H='human',O='operator';
 const entry=(actor,command,safe_when,reason)=>Object.freeze(command===null?{actor,command,safe_when,reason}:{actor,command,safe_when});
+// Found by producing each unconfirmed state on a Mac: stop settles it while the
+// controls answer or have just exited with the task open; once the task is
+// closed and its controls are gone, only end can check the same proof.
+export const MAC_CLEANUP_STEPS='Run stop once. Only if stop is refused, run end once. Then run ready either way: it starts a fresh task. Each step settles the cleanup only with proof that nothing is held. If ready still reports it unconfirmed, the controls no longer answer: tell the person, ask them to restart the Mac when it suits them, then run ready.';
+export const inputCleanupEntry=(platform=process.platform)=>platform==='darwin'
+ ?entry(A,'stop',MAC_CLEANUP_STEPS+' Never replay the interrupted action.')
+ :entry(O,'diagnostics','Run diagnostics once. When status shows no input held and the native worker has exited, run stop once: it confirms the cleanup only with proof, and the next ready starts a fresh task. Never replay the interrupted action, and do not restart the controller.');
+// The controller restarted with a task open that had sent input. On macOS end
+// checks the ledger and the recorded processes itself and closes the task only
+// with proof, so it is the next step, not something to hold back.
+export const priorInputEntry=(platform=process.platform)=>platform==='darwin'
+ ?entry(A,'end','Run end once: it closes the leftover task only with proof that no key or button is held. Then run ready. Never replay the interrupted action. If end is refused, run diagnostics once and report the incident ID.')
+ :entry(O,'diagnostics','Run diagnostics once and report the incident ID; the previous task may have sent input, so do not end or replay until its cleanup is verified. controls shows the bar with Stop available.');
 export const RECOVERY_GUIDE=Object.freeze({
  discover_or_launch:entry(A,'apps','Controls are visible and the task is ready.'),
  observe_again:entry(A,'snapshot','Always; take a fresh observation before any further input.'),
@@ -32,6 +45,8 @@ export const RECOVERY_GUIDE=Object.freeze({
  ready_after_sidecar_restart:entry(A,'ready','Run ready: it waits for the App sidecar\'s controller, or starts one when Antigravity is closed. Do not replay the interrupted action: observe again first.'),
  ready_then_use_task_token:entry(A,'ready','No other task is open in this session.'),
  end_owned_task_then_shutdown:entry(A,'end','This session owns the open task.'),
+ end_then_shutdown_lost_controller:entry(A,'end','The controller lost its hold on this installation and has stopped input. Run end, then shutdown, then ready: it starts a fresh controller. Never replay the interrupted action.'),
+ ready_again:entry(A,'ready','The app that ran the service quit while no task was open. Nobody pressed Stop, and nothing is held. Run ready once more; it opens the task.'),
  end_unsent_task:entry(A,'end','The reply reports prior_stop_check "A task is open" for your own task that sent no input; run end once, then ready.'),
  end_recovered_task:entry(A,'end','The reply reports the leftover task never sent input and its owner is gone; run end once.'),
  wait_for_turn_then_ready:entry(A,'ready','Another agent is still using the desktop and nothing was sent. Run ready again to keep waiting your turn; never end or stop the other task.'),
@@ -54,8 +69,9 @@ export const RECOVERY_GUIDE=Object.freeze({
  start_on_visible_desktop:entry(A,'end','Ask the person in chat whether you may restart Computer Use. After a yes, run end with your task token, shutdown, then ready once yourself. Only if the same reply returns can your terminal not reach their screen; then ask them to open the installed Start Computer Use launcher once.'),
  human_free_stop_hotkey:entry(H,null,'The human frees Ctrl+Alt+F12 or its fallback Ctrl+Alt+Shift+F12: usually by turning off Intel graphics hotkeys (igfxEM.exe), or by closing another computer-use helper or an older Computer Use; then the agent runs end, then ready.','Control never starts without its emergency Stop hotkey.'),
  await_legacy_owner_shutdown:entry(H,null,'The human closes the older controller that still owns the desktop.','The older controller cannot be ended by this one.'),
- inspect_prior_input_cleanup:entry(O,'diagnostics','Run diagnostics once and report the incident ID; the previous task may have sent input, so do not end or replay until its cleanup is verified. controls shows the bar with Stop available.'),
- inspect_input_cleanup:entry(O,'diagnostics','Run diagnostics once. When status shows no input held and the native worker has exited, run stop once: it confirms the cleanup only with proof, and the next ready starts a fresh task. Never replay the interrupted action, and do not restart the controller.'),
+ inspect_prior_input_cleanup:priorInputEntry(),
+ inspect_unverified_owner:entry(O,'diagnostics','Run diagnostics once and report the incident ID. Another installation or an earlier controller may still hold the input and could not be checked, so do not end or replay.'),
+ inspect_input_cleanup:inputCleanupEntry(),
  inspect_stop_persistence_without_restart:entry(O,'diagnostics','Run diagnostics once; private storage must be writable before control resumes.'),
  inspect_stop_recovery:entry(O,'diagnostics','Run diagnostics once and report the incident ID.'),
  inspect_diagnostics:entry(O,'diagnostics','Run diagnostics once and report the incident ID; do not repeat the failing command.'),

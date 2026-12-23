@@ -95,6 +95,49 @@ test('a macOS burst stopped by Esc still reports held_ms and segment counts',()=
  assert.match(service,/stoppedBurstResult\?\.\(error\);if\(burst\)result\.result=burst;/);
 });
 
+test('every long-lived macOS thread drains its temporary objects, so memory does not grow with each request',()=>{
+ const host=read('../server/native/AxonHost.swift'),control=read('../server/native/macos/MacControl.swift'),guardian=read('../server/native/macos/MacGuardian.swift');
+ // A plain thread has no autorelease pool: 50 snapshots left some 60 MB behind.
+ assert.match(host,/while let line = readLine\(strippingNewline: true\) \{ autoreleasepool \{ handleLine\(line\) \} \}/);
+ assert.match(guardian,/while let line = readLine\(\) \{\s*autoreleasepool \{/);
+ const watch=control.slice(control.indexOf('static var enabled = false, wasActive = false'));
+ assert.match(watch,/while true \{\s*autoreleasepool \{/);
+ assert.match(control,/while autoreleasepool\(invoking: \{ tick\(h, full: ticks % 7 == 0\) \}\)/);
+});
+
+test('the first contact with an app gets more time than the process-wide limit, so its windows are listed',()=>{
+ const host=read('../server/native/AxonHost.swift');
+ const list=host.slice(host.indexOf('func enumerateWindows('),host.indexOf('for entry in registry.liveEntries()'));
+ assert.match(list,/MacFirstContact\.shared\.allow\(axApp, pid: pid\)\s*guard let wins = axAttr\(axApp, kAXWindowsAttribute/);
+});
+
+test('look goes on at the edge of the window, and stops only where another app covers it',()=>{
+ const host=read('../server/native/AxonHost.swift'),look=host.slice(host.indexOf('func opLook('),host.indexOf('let macHolds = '));
+ assert.doesNotMatch(look,/if !frame\.contains\(next\)/);
+ assert.match(look,/let next = macLookNext\(at, sx, sy, frame\)/);
+ assert.match(look,/waits % 25 == 0, try covered\(next\) \{ res\["stopped"\] = "pointer_left_window"; break \}/);
+ const click=host.slice(host.indexOf('func opClick('),host.indexOf('let macMaxStrokeHops'));
+ assert.match(click,/AXUIElementSetMessagingTimeout\(el, MacFirstContact\.seconds\)[\s\S]{0,120}AXUIElementPerformAction\(el, "AXPress"/);
+});
+
+test('a raised window is waited for until it is on top, and a Where menu that opens late is closed',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const front=ops.slice(ops.indexOf('func macBringToFront('),ops.indexOf('func macRole('));
+ assert.match(front,/while Date\(\) < raised,[\s\S]*?macIsBehindAnotherWindow\(macStackRows\(windows\), window: number\) \{ Thread\.sleep/);
+ // Waiting never replaces the checks behind it.
+ assert.ok(front.indexOf('raised')<front.indexOf('guard macFrontmostPid() == pid'));
+ assert.match(ops,/guard let menu else \{ try close\(late: true\); return \[\] \}/);
+});
+
+test('without a focused app from accessibility, the front process decides who gets keys, never the front window',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift');
+ const front=ops.slice(ops.indexOf('func macFrontmostPid('),ops.indexOf('func macWindowServerFrontPid('));
+ // Terminal in front without a window: the front window is another app's.
+ assert.match(front,/return macFrontProcessPid\(\) \?\? 0/);
+ assert.match(front,/dlsym\(everywhere, "GetFrontProcess"\)/);
+ assert.doesNotMatch(front,/return macWindowServerFrontPid/);
+});
+
 test('a macOS chord releases its key without the focus fence, so Cmd+N is not an unknown outcome',()=>{
  const host=read('../server/native/AxonHost.swift');
  const opKey=host.slice(host.indexOf('func opKey('),host.indexOf('func opScroll('));
