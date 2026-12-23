@@ -5,6 +5,13 @@
 // as an additive `recovery` object; tests fail when a next_action has no entry.
 const A='agent',H='human',O='operator';
 const entry=(actor,command,safe_when,reason)=>Object.freeze(command===null?{actor,command,safe_when,reason}:{actor,command,safe_when});
+// Found by producing each unconfirmed state on a Mac: stop settles it while the
+// controls answer or have just exited with the task open; once the task is
+// closed and its controls are gone, only end can check the same proof.
+export const MAC_CLEANUP_STEPS='Run stop once. Only if stop is refused, run end once. Then run ready: it starts a fresh task. Each step settles the cleanup only with proof that nothing is held. If stop and end are both refused, the controls no longer answer: tell the person, ask them to restart the Mac when it suits them, then run ready.';
+export const inputCleanupEntry=(platform=process.platform)=>platform==='darwin'
+ ?entry(A,'stop',MAC_CLEANUP_STEPS+' Never replay the interrupted action.')
+ :entry(O,'diagnostics','Run diagnostics once. When status shows no input held and the native worker has exited, run stop once: it confirms the cleanup only with proof, and the next ready starts a fresh task. Never replay the interrupted action, and do not restart the controller.');
 export const RECOVERY_GUIDE=Object.freeze({
  discover_or_launch:entry(A,'apps','Controls are visible and the task is ready.'),
  observe_again:entry(A,'snapshot','Always; take a fresh observation before any further input.'),
@@ -55,7 +62,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  human_free_stop_hotkey:entry(H,null,'The human frees Ctrl+Alt+F12 or its fallback Ctrl+Alt+Shift+F12: usually by turning off Intel graphics hotkeys (igfxEM.exe), or by closing another computer-use helper or an older Computer Use; then the agent runs end, then ready.','Control never starts without its emergency Stop hotkey.'),
  await_legacy_owner_shutdown:entry(H,null,'The human closes the older controller that still owns the desktop.','The older controller cannot be ended by this one.'),
  inspect_prior_input_cleanup:entry(O,'diagnostics','Run diagnostics once and report the incident ID; the previous task may have sent input, so do not end or replay until its cleanup is verified. controls shows the bar with Stop available.'),
- inspect_input_cleanup:entry(O,'diagnostics','Run diagnostics once. When status shows no input held and the native worker has exited, run stop once: it confirms the cleanup only with proof, and the next ready starts a fresh task. Never replay the interrupted action, and do not restart the controller.'),
+ inspect_input_cleanup:inputCleanupEntry(),
  inspect_stop_persistence_without_restart:entry(O,'diagnostics','Run diagnostics once; private storage must be writable before control resumes.'),
  inspect_stop_recovery:entry(O,'diagnostics','Run diagnostics once and report the incident ID.'),
  inspect_diagnostics:entry(O,'diagnostics','Run diagnostics once and report the incident ID; do not repeat the failing command.'),

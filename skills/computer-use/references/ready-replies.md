@@ -32,7 +32,8 @@ state, restart the host or interrupt the requested task to investigate it.
   The runtime performs this verification; never inspect/delete private guard files yourself. Missing, legacy or unverifiable records remain blocked. If End still reports `inspect_prior_input_cleanup`, stop and report that operator inspection is needed.
   Do not force an update, clear the marker, or end another caller's task.
 - `inspect_stop_persistence_without_restart`: control is stopped but the Stop marker could not be saved. Report this and do not restart or send further input; the operator must inspect the controller's private storage.
-- `inspect_input_cleanup`: automation-held input cleanup could not be confirmed. Report the failure and stop; do not repeat input, force an update, or ask the user repeatedly to restart. The operator must inspect the native ledger and cleanup state.
+- `inspect_input_cleanup` on macOS: run `stop` once; only if it is refused, run `end` once; then `ready`. Each settles the cleanup only with proof that nothing is held. If both are refused, tell the person and ask them to restart the Mac when it suits them. Never repeat the interrupted action.
+- `inspect_input_cleanup` on Windows: automation-held input cleanup could not be confirmed. Report the failure and stop; do not repeat input, force an update, or ask the user repeatedly to restart. The operator must inspect the native ledger and cleanup state.
 - If `control_reason` is `guard_persistence_failed` or `stop_persistence_failed`, report that native control storage failed and do not restart or send further input. The operator must inspect storage before continuing.
 For another recovery `next_action`, read only the relevant case in
 [recovery guidance](recovery.md). This packaged skill reference is

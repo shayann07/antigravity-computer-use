@@ -3,6 +3,7 @@
 // references alive between calls, which is what makes a tree lookup cost
 // milliseconds instead of re-walking from the desktop root every action.
 
+import { MAC_CLEANUP_STEPS } from './recovery-guide.mjs';
 import { spawn } from 'node:child_process';
 import { lfLines } from './lf-lines.mjs';
 import { ensureHost } from './build.mjs';
@@ -15,6 +16,9 @@ const unknownOutcome = () => new HostError('input_outcome_unknown',
   'The native worker did not confirm the operation; its effect is unknown.',
   'Inspect the target before continuing. Do not repeat the operation automatically.');
 
+// What clears an unconfirmed cleanup differs by platform; see recovery-guide.mjs.
+export const cleanupHint=(other='Do not repeat the interrupted action. Once the native worker has exited, run stop once: it confirms the cleanup, and the next ready starts a fresh task.',platform=process.platform)=>
+  platform==='darwin'?'Do not repeat the interrupted action. '+MAC_CLEANUP_STEPS:other;
 export class HostError extends Error {
   constructor(code, message, hint) {
     super(message);
@@ -286,7 +290,7 @@ export class Driver {
         // proof that a possibly live worker cannot send more input.
         this.inputMayBeHeld=true;try{this.onEvent?.({event:'input_cleanup_failed'});}catch{}
         try{await this.releaseHeldInputs();}catch{}
-        throw new HostError('input_cleanup_failed','Native worker exit is unconfirmed. Control must remain stopped.','Do not repeat the interrupted action. Once the native worker has exited, run stop once: it confirms the cleanup, and the next ready starts a fresh task.');
+        throw new HostError('input_cleanup_failed','Native worker exit is unconfirmed. Control must remain stopped.',cleanupHint());
       }
       this.retiring=null;
     }
@@ -296,7 +300,7 @@ export class Driver {
     if(!released){
       this.inputMayBeHeld=true;
       try{this.onEvent?.({event:'input_cleanup_failed'});}catch{}
-      throw new HostError('input_cleanup_failed','Automation-held input cleanup could not be confirmed. Control must remain stopped.','Use the local controls only after cleanup succeeds; do not repeat the interrupted action.');
+      throw new HostError('input_cleanup_failed','Automation-held input cleanup could not be confirmed. Control must remain stopped.',cleanupHint('Use the local controls only after cleanup succeeds; do not repeat the interrupted action.'));
     }
     this.inputMayBeHeld=false;this.keysOwed=false;
   }
