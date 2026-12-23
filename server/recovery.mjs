@@ -137,14 +137,14 @@ export function currentStopNonce(file,guard){
 }
 // Requires native old-actor/ledger verification again at this boundary. It
 // settles only uncertainty, retaining an ordinary Stop that the next ready clears after cleanup proof.
-export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,allowActive=false}={}){
+export function verifiedPriorStopNonce(file,record,{platform=process.platform,probe=process.kill,startOf=macProcessStartSeconds,ticksOf=windowsProcessStartTicks,allowActive=false}={}){
  const directory=path.dirname(file);
  const context=JSON.parse(readRecoveryFile(file+'.context.json',1024,fs));
  if(!context||context.schema!==1||context.guard!==record?.guard||!guardName.test(context.guard)||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  if(typeof context.nonce!=='string'||!/^[a-f0-9]{32}$/.test(context.nonce))throw Error('Invalid prior Stop nonce');
  const pending=stopRecord(file+'.unconfirmed',fs),primary=stopRecord(file,fs);
  if(pending?.value!=='unconfirmed:'+context.nonce||primary&&primary.value!=='stopped'&&primary.value!==pending.value)throw Error('Stop episode changed');
- const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe,allowActive})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe}));
+ const verify=()=>priorWindowsCleanupVerified(directory,record,{platform,probe,ticksOf,allowActive})||priorMacCleanupVerified(directory,record,{platform,probe,startOf})||priorUndispatchedCleanupVerified(directory,record,{platform,probe,startOf,ticksOf})&&(platform==='darwin'||priorUndispatchedActorsGone(directory,record,{probe,ticksOf}));
  if(!verify())throw Error('Prior actors or ledger remain unverified');
  return context.nonce;
 }

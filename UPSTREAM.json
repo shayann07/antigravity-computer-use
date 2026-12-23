@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "91ccf2ef544628d23793651fd35e79a29c7b8cacc1db0fe8231ce24ea00b739b"
+      "sha256": "5c74256bd8542c3401d01514396b095ef3a84fd50c3dc908af9529223272383a"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
@@ -924,7 +924,7 @@
     },
     {
       "path": "tests/stop-context.test.mjs",
-      "sha256": "70e04a80896046026b91d7e860db754f990b8edd1b18f872c3d6f9808a3d70cc"
+      "sha256": "6e0a66824c359181d009e7be3a081580e42860d90257a406d634dda198e82d53"
     },
     {
       "path": "server/task-coordinator.mjs",
