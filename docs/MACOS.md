@@ -354,7 +354,20 @@ three in the setup case.
   modified. Directory or lease replacement invalidates control.
 - Native file pickers require an already-open owned dialog and exact path
   readback. If the picker cannot expose a verified target, confirmation refuses;
-  there is no blind Enter fallback. Save-dialog coverage needs real Mac testing.
+  there is no blind Enter fallback. Open confirms only when the picker's one
+  selected item is exactly the requested file. Save checks the folder through
+  the whole chain in the Where menu and the name field, presses the panel's own
+  Save button, and reports the file that appeared on disk. A path or folder that does not exist is
+  refused before any input. The question "already exists, replace?" is never
+  answered (`file_dialog_question`), and a document the app saved under another
+  extension is named (`file_dialog_other_name`). Tested in TextEdit on macOS
+  26.7.3, Intel (see `MACOS-QUALIFICATION.md`).
+- `scroll --into-view` moves the surrounding panes itself where a control has
+  no scroll-to-visible action, as ordinary AppKit buttons do not. A control
+  scrolled out of view, or one that takes no focus there, is refused with
+  `no_click_point`. Items of a popover, menu or sheet that reaches past its
+  window's edge can be used when accessibility places them inside the approved
+  window and no other app covers them.
 - Clipboard paste preserves readable formats and restores them if no other app
   changed the clipboard. Provider-owned/lazy clipboard formats can refuse.
 

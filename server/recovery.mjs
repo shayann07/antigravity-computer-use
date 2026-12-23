@@ -517,6 +517,8 @@ export function recoveryAdvice(result,operation){
  if(code==='window_capture_unavailable')return {...extra,next_action:'focus_target_then_observe',replay_allowed:false};
  // macOS picker refusals: nothing was confirmed, or the reply names the file that was written.
  if(process.platform==='darwin'&&['no_click_point','focus_failed','file_dialog_not_found','file_dialog_question','file_dialog_other_name','file_dialog_path_mismatch','file_dialog_field_not_found','file_dialog_confirmation_required'].includes(code))return {...extra,next_action:'observe_again',replay_allowed:false};
+ // The hint says end, then shutdown; the action must not say otherwise.
+ if(process.platform==='darwin'&&code==='service_ownership_lost')return {...extra,next_action:'end_then_shutdown_lost_controller',replay_allowed:false};
  if(code==='no_file_dialog')return {...extra,next_action:'observe_app_no_picker',replay_allowed:false};
  if(code==='clipboard_unsafe')return {...extra,next_action:operation==='computer_file_dialog'?'retry_file_dialog_with_keyboard':'enter_without_clipboard',replay_allowed:false};
  // Refused before anything was sent: a flag, selector or path the agent can fix.

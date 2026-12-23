@@ -20,6 +20,7 @@ If you are unsure the control opens a picker, click it alone, look, then fill th
 Prefer explicit `--entry-method clipboard` for authorized temporary clipboard use: atomic filename entry must match readback before confirmation. The compatibility keyboard method can lose characters through Windows text services;
 `file_dialog_path_mismatch` means confirmation was refused. Never blindly send Enter/replay. Owner screenshots can omit a separate modal; discover and inspect the actual dialog if needed, while keeping file_dialog bound to its owner.
 Dialog closure alone does not prove import/save completed.
+On macOS, `file_dialog_question` means the picker asks something, usually whether to replace an existing file. It was not answered and nothing was saved. Replace a file only when the person wants that, by clicking its button yourself; otherwise choose Cancel. `file_dialog_other_name` names the file the app saved instead, because its document has another format. `bad_path` means the file or folder does not exist and nothing was sent.
 
 Examples only: replace handles, frames, indexes and paths with values from the current task.
 
