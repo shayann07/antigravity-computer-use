@@ -596,7 +596,7 @@
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "9c1a5aea12ecd090e61e9889fa1d2b43e6e037dbe6844eb40365d8a82ac62896"
+      "sha256": "5d240159a7b009c845a42a86627252cfe327697c8597f695552c1db101ed16fd"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "6bfc43eff3537a286df258aff4acdb75f8b6dca05f96b7ea32f74657d7322ddc"
+      "sha256": "436f1b5e0b465bc08bd2e8c35eeccdd7b7f037bc6197a114840a24883219533b"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

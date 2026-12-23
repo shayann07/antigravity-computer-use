@@ -344,15 +344,28 @@ func macCheckStrokePoint(_ point: CGPoint, _ target: MacStrokeTarget) throws {
         throw AxonError("obscured", "Another window covers this point. No more input was sent.")
     }
 }
+// A popover or menu can reach past its window's edge. A point out there still
+// belongs to the approved window only when the frontmost window at the point is
+// the same app's and accessibility puts the element under it inside the
+// approved window. Anything else in front, or any doubt, is outside.
+func macAttachedUIAt(_ rows: [MacStackRow], point: CGPoint, pid: Int32, inTarget: () -> Bool) -> Bool {
+    guard let front = rows.first(where: { !$0.own && !$0.passThrough && !$0.lookThrough && $0.alpha > 0 && $0.bounds.contains(point) }) else { return false }
+    return front.owner == pid && inTarget()
+}
 func macCheckTargetPoint(_ point: CGPoint, _ args: [String: Any]) throws {
     try macCheckPoint(point)
     let (window, pid, title, _) = try resolveWindow(args)
-    guard let rect = axRect(window), CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]).contains(point) else {
-        throw AxonError("bad_point", "Point is outside the approved window.")
-    }
+    guard let rect = axRect(window) else { throw AxonError("bad_point", "Point is outside the approved window.") }
+    let inside = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]).contains(point)
     guard let expected = windowNumber(window: window, pid: pid, title: title, rect: rect),
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw AxonError("obscured", "The target point cannot be verified.") }
     let rows = macLookThroughNotifications(macStackRows(windows), point: point) { macSystemHitInTarget(point, window: window, pid: pid) }
+    if !inside {
+        guard macAttachedUIAt(rows, point: point, pid: pid, inTarget: { macPointInTargetUI(point, window: window, pid: pid) }) else {
+            throw AxonError("bad_point", "Point is outside the approved window.")
+        }
+        return
+    }
     switch macTopWindowVerdict(rows, point: point, expected: expected, pid: pid) {
     case .target: return
     case .covered:
@@ -495,20 +508,34 @@ func macVisibleRect(_ rect: [Int], clips: [[Int]]) -> [Int]? {
     return [x0, y0, x1 - x0, y1 - y0]
 }
 
-// The rectangles that cut what shows of an element: every scroll area around
-// it, up to and including its window.
-func macClipRects(_ element: AXUIElement) -> [[Int]] {
+// A popover, menu or sheet is drawn in a window of its own, so whatever holds
+// it in the accessibility tree (its scroll area, its window) does not cut it.
+func macEndsClipping(_ role: String) -> Bool { ["AXWindow", "AXPopover", "AXMenu", "AXSheet", "AXDrawer"].contains(role) }
+
+// Which of the surrounding rectangles, innermost first, cut an element.
+func macClips(_ chain: [(role: String, rect: [Int]?)]) -> [[Int]] {
     var clips: [[Int]] = []
+    for node in chain {
+        if node.role == "AXScrollArea" || macEndsClipping(node.role), let r = node.rect { clips.append(r) }
+        if macEndsClipping(node.role) { break }
+    }
+    return clips
+}
+
+// The rectangles that cut what shows of an element: every scroll area around
+// it, up to and including the window it is drawn in.
+func macClipRects(_ element: AXUIElement) -> [[Int]] {
+    var chain: [(role: String, rect: [Int]?)] = []
     var cursor = axAttr(element, kAXParentAttribute as String)
     for _ in 0..<256 {
         guard let raw = cursor, CFGetTypeID(raw) == AXUIElementGetTypeID() else { break }
         let node = raw as! AXUIElement
         let role = axString(node, kAXRoleAttribute as String) ?? ""
-        if role == "AXScrollArea" || role == "AXWindow", let r = axRect(node) { clips.append(r) }
-        if role == "AXWindow" { break }
+        if role == "AXScrollArea" || macEndsClipping(role) { chain.append((role, axRect(node))) }
+        if macEndsClipping(role) { break }
         cursor = axAttr(node, kAXParentAttribute as String)
     }
-    return clips
+    return macClips(chain)
 }
 
 // The middle of the part of an element that shows; nil when none does.
@@ -528,6 +555,19 @@ func macVisibleRectContractTest() throws {
     guard macVisibleRect([20, 220, 120, 30], clips: [scroll]) == nil else { throw fail("A control touching only the edge was given a click point.") }
     guard macVisibleRect([-50, 20, 120, 30], clips: [scroll]) == [0, 20, 70, 30] else { throw fail("A control left of the view was not cut.") }
     guard macVisibleRect([20, 20, 120, 30], clips: []) == [20, 20, 120, 30] else { throw fail("A control with no clips was changed.") }
+    for role in ["AXPopover", "AXMenu", "AXSheet"] {
+        let clips = macClips([(role, [100, -200, 200, 420]), ("AXScrollArea", scroll), ("AXWindow", window)])
+        guard macVisibleRect([120, -180, 100, 30], clips: clips) == [120, -180, 100, 30] else { throw fail("An item of \(role) was cut by the window behind it.") }
+    }
+    let list = macClips([("AXScrollArea", [100, -100, 200, 100]), ("AXPopover", [100, -200, 200, 420]), ("AXWindow", window)])
+    guard macVisibleRect([120, 50, 100, 30], clips: list) == nil else { throw fail("An item scrolled out of view inside a popover was given a click point.") }
+    func row(_ owner: Int32, _ bounds: CGRect) -> MacStackRow { MacStackRow(number: 9, owner: owner, ownerName: "", layer: 0, alpha: 1, bounds: bounds, own: false) }
+    let popover = row(7, CGRect(x: 100, y: -200, width: 200, height: 420)), other = row(8, CGRect(x: 0, y: -300, width: 900, height: 900)), at = CGPoint(x: 150, y: -160)
+    guard macAttachedUIAt([popover, other], point: at, pid: 7, inTarget: { true }) else { throw fail("A popover past the window's edge was refused.") }
+    guard !macAttachedUIAt([other, popover], point: at, pid: 7, inTarget: { true }) else { throw fail("A popover covered by another app was accepted.") }
+    guard !macAttachedUIAt([popover, other], point: at, pid: 7, inTarget: { false }) else { throw fail("Another window of the same app was taken for the approved window's popover.") }
+    guard !macAttachedUIAt([popover], point: CGPoint(x: 5, y: -160), pid: 7, inTarget: { true }) else { throw fail("A point over no window was accepted.") }
+    guard macClips([("AXScrollArea", scroll), ("AXWindow", window), ("AXScrollArea", [0, 0, 1, 1])]) == [scroll, window] else { throw fail("Clipping went past the window.") }
 }
 
 // What a refused action reports: its own code while only the approach ran,
@@ -1736,7 +1776,10 @@ func macEnsureTyping(_ args: [String: Any]) throws {
         guard contained else { throw AxonError("focus_failed", "Keyboard focus is outside the approved window.") }
         if let target = requestedTarget {
             let matched = CFEqual(focused, target) || macElementInWindow(focused, target) || (axBool(target, kAXFocusedAttribute as String) == true)
-            guard matched else { throw AxonError("focus_failed", "The requested editor did not acquire focus.") }
+            guard matched else {
+                if macVisibleCentre(target) == nil { throw AxonError("no_click_point", "That control did not take focus and is scrolled out of view, so a click would land on something else. No click and no text were sent.", "Scroll the pane around it until it shows, observe again, then type.") }
+                throw AxonError("focus_failed", "The requested editor did not acquire focus.")
+            }
         }
     } else {
         if let target = requestedTarget {

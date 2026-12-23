@@ -23,7 +23,7 @@ test('the native worker hint gives the same macOS steps and leaves the Windows h
 });
 
 test('macOS picker and out-of-view refusals send the agent back to look, never to replay',{skip:process.platform!=='darwin'},()=>{
- for(const code of ['no_click_point','file_dialog_not_found','file_dialog_question','file_dialog_other_name','file_dialog_path_mismatch','file_dialog_field_not_found','file_dialog_confirmation_required']){
+ for(const code of ['no_click_point','focus_failed','file_dialog_not_found','file_dialog_question','file_dialog_other_name','file_dialog_path_mismatch','file_dialog_field_not_found','file_dialog_confirmation_required']){
   const advice=recoveryAdvice({error:{code}},'computer_file_dialog');
   assert.equal(advice.next_action,'observe_again',code);assert.equal(advice.replay_allowed,false,code);
  }
