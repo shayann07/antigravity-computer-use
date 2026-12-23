@@ -1491,11 +1491,18 @@ func macLookSteps(dx: Int, dy: Int, ms: Int) throws -> [(Int, Int)] {
     }
     return steps
 }
+// Where the pointer goes with a step: it never leaves the window's frame. At
+// an edge it stays put on that axis while the delta still turns the camera, or
+// a game that hides the pointer could never be turned past that point.
+func macLookNext(_ at: CGPoint, _ dx: Int, _ dy: Int, _ frame: CGRect) -> CGPoint {
+    let next = CGPoint(x: at.x + CGFloat(dx), y: at.y + CGFloat(dy))
+    return CGPoint(x: next.x >= frame.minX && next.x < frame.maxX ? next.x : at.x, y: next.y >= frame.minY && next.y < frame.maxY ? next.y : at.y)
+}
 // Each step is a mouse move carrying its delta, so a game reads it as camera
 // motion. The pointer moves with it and must stay over the approved window:
-// the start point passes the full occlusion check, every step must land inside
-// the window's frame (checked before it is sent), and the end point passes
-// the occlusion check again. The app must keep the keyboard.
+// the start point passes the full occlusion check, every step lands inside
+// the window's frame (macLookNext), and the end point passes the occlusion
+// check again. The app must keep the keyboard.
 func opLook(_ a: [String: Any]) throws -> [String: Any] {
     let steps = try macLookSteps(dx: int(a["dx"], 0), dy: int(a["dy"], 0), ms: int(a["ms"], 0))
     if a["hwnd"] == nil && a["title"] == nil { throw AxonError("invalid_window", "look needs the approved window. No input was sent.", nil) }
@@ -1523,8 +1530,8 @@ func opLook(_ a: [String: Any]) throws -> [String: Any] {
     do {
         for (sx, sy) in steps {
             if macFrontmostPid() != pid { misses += 1; if misses >= 2 { res["focus_lost"] = true; break } } else { misses = 0 }
-            let next = CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy))
-            if !frame.contains(next) { res["stopped"] = "pointer_left_window"; break }
+            let next = macLookNext(at, sx, sy, frame)
+            if next != CGPoint(x: at.x + CGFloat(sx), y: at.y + CGFloat(sy)) { res["pointer_at_edge"] = true }
             let event = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: next, mouseButton: .left)
             event?.flags = []
             event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(sx))
