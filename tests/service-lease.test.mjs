@@ -5,6 +5,7 @@ import {acquireServiceLease} from '../server/service-lease.mjs';import {serveDes
 import {spawn,spawnSync} from 'node:child_process';import {createInterface} from 'node:readline';import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
 import {storageOperation} from '../server/storage.mjs';
 import {rollbackGuarded} from '../scripts/rollback.mjs';
+import {acquireDataLease} from '../scripts/update.mjs';
 const base=testDirectory('service-lease-tests');fs.mkdirSync(base,{recursive:true});
 const temporary=()=>fs.mkdtempSync(path.join(base,'owner-'));
 test('structured refusal survives helper exit before stdout is drained',async()=>{
@@ -24,6 +25,11 @@ test('a late success from an exited helper cannot grant ownership',async()=>{
  const pending=acquireServiceLease(base,{helper:'inert',spawnProcess:()=>child,prepareStorage:async()=>{}});
  process.nextTick(()=>{child.exitCode=1;child.emit('exit',1);child.stdout.write('{"ok":true,"lease_acquired":true}\n');child.emit('close',1);});
  await assert.rejects(pending,e=>e.code==='service_ownership_lost');
+});
+test('the updater can own an installation that was never started and has no data folder yet',async()=>{
+ const target=temporary();let lease;
+ try{lease=await acquireDataLease(target,directory=>acquireServiceLease(directory,{prepareStorage:async()=>{}}));lease.assertHeld();}
+ finally{await lease?.release();fs.rmSync(target,{recursive:true,force:true});}
 });
 test('native lease preparation refuses unrelated nonempty storage',async t=>{
  const dir=temporary(),file=path.join(dir,'unrelated.txt');fs.writeFileSync(file,'preserve');

@@ -34,6 +34,16 @@ function fixture({omitFresh=null,badFreshHash=false,hostSource=false,blockHostDo
  const urls=[];let direct=false;const fetcher=async url=>{fetches++;urls.push(url);if(url.includes('/releases/latest/download/'))return direct?{ok:true,text:async()=>JSON.stringify(envelope)}:{ok:false,status:404};if(url.includes('api.github.com'))return {ok:true,json:async()=>({assets:[{name:`update-${process.platform}-${process.arch}.json`,browser_download_url:'https://github.com/shayann07/antigravity-computer-use/releases/download/v1.1.0/metadata.json'}]})};if(url.endsWith('/metadata.json'))return {ok:true,text:async()=>JSON.stringify(envelope)};if(blockHostDownload&&url===files['bin/'+native.host]?.url)throw blockHostDownload==='network'?Error('network down fixture'):Object.assign(Error('blocked by antivirus fixture'),{code:'EPERM'});return {ok:true,body:(async function*(){yield payload[url];})()};};
  return {directory,target,home,old,fresh,adapters,fetcher,calls,builds,setState:v=>state=v,setFailHealth:()=>failHealth=true,setNote:(sequence,expires)=>envelope=note(sequence,expires),setDirect:v=>direct=v,urls,fetches:()=>fetches,cleanup:()=>fs.rmSync(directory,{recursive:true,force:true})};
 }
+// Every other test here replaces the whole controller lease, so a mistake in the
+// updater's own way of taking it went unseen until a real update ran.
+test('an update takes its own controller lease, also when the copy was never started',async()=>{
+ const f=fixture();try{
+  const data=path.join(f.target,'data');fs.rmSync(data,{recursive:true,force:true});
+  const locked=[];let released=0;f.adapters.acquireLease=async directory=>{assert(fs.statSync(directory).isDirectory());locked.push(directory);return {assertHeld(){},async release(){released++;}};};
+  await update(f.target,'check',f);const result=await update(f.target,'apply',f);
+  assert.equal(result.applied,true);assert.deepEqual(locked,[data]);assert.equal(released,1);
+ }finally{f.cleanup();}
+});
 test('uncertain Stop defers apply, rollback and recovery before service reservation or shutdown',async()=>{
  const f=fixture();try{
   f.adapters.platform='linux';

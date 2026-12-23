@@ -3,7 +3,7 @@
   "task": "notes",
   "variable": "model",
   "variants": [
-    { "name": "medium", "model": "gemini-4-neon-medium", "skill": "installed" },
-    { "name": "high", "model": "gemini-4-neon-high", "skill": "installed" }
+    { "name": "medium", "model": "gemini-helium-medium", "skill": "installed" },
+    { "name": "high", "model": "gemini-helium-high", "skill": "installed" }
   ]
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, `update apply` now works on a copy that was installed but never started. It failed with `update_worker_failed` and left the old version in place. Automatic updates were not affected.
+
 ## 2.0.4 - Computer Use stays running, stuck installs recover
 
 - In Antigravity, Computer Use now restarts by itself. Its App sidecar was registered to restart only after a crash, so after a clean exit it stayed down, and agents stopped with `session_unavailable` and asked you to start it by hand. The sidecar now always restarts. When it finds another controller already running, it waits and takes over once that controller exits. With the sidecar on, `start` and `ready` use its controller instead of starting one in the agent's terminal, and a lost controller tells the agent to run `ready` again (#197).
