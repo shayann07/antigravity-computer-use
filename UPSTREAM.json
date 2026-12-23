@@ -452,7 +452,7 @@
     },
     {
       "path": "tests/service-lease.test.mjs",
-      "sha256": "abbb54cc3c7284a00298c2d63153860f4c838a4b52aea8e8df0b93091da4091f"
+      "sha256": "78f9d7c930e6c3e5a8675dbb35edfa9ff0b41066001edd4b61b0125005ac2c4a"
     },
     {
       "path": "server/native/WindowGeometry.cs",
@@ -644,7 +644,7 @@
     },
     {
       "path": "scripts/update.mjs",
-      "sha256": "801f3c3bc9af28ca7c58dddef91ebbbf25f77deec08605a6fbd7da98de4554b3"
+      "sha256": "c35033b94c5bdbc96d9e31e2c038f77a029b146fca7a5eb0e71bac444c3eba74"
     },
     {
       "path": "scripts/sign-update.mjs",
@@ -660,7 +660,7 @@
     },
     {
       "path": "tests/update-transaction.test.mjs",
-      "sha256": "b533645b749e4d715ccef6890e48e01152735dc88134931e91d5fc4a9c6166db"
+      "sha256": "37b030afdfd575498dd44014bfd5a0fe7a8e82e50b3866efcfd38110e4c1a932"
     },
     {
       "path": "docs/RELIABILITY-IMPLEMENTATION.md",

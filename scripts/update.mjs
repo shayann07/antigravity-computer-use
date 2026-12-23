@@ -14,7 +14,7 @@ import {readStopLatch} from '../server/recovery.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 // Only the first start creates the data folder, and the native lease needs it
 // to exist: without this, a copy that was never started could not be updated.
-export function controllerLease(target,acquire=acquireServiceLease){
+export function acquireDataLease(target,acquire=acquireServiceLease){
  const data=path.join(target,'data');fs.mkdirSync(data,{recursive:true,mode:0o700});return acquire(data);
 }
 export async function update(target,command,{fetcher=fetch,adapters={}}={}){
@@ -114,7 +114,7 @@ async function updateLocked(target,command,{fetcher,adapters}){
    return health;
   };
   const shutdownVerified=record=>{const result=cli(record,['shutdown']);if(result.ok!==true||result.closed!==true)throw Error('update_cleanup_unconfirmed');};
-  const acquireController=adapters.acquireControllerLease||(!adapters.storage?()=>controllerLease(target):async()=>null);
+  const acquireController=adapters.acquireControllerLease||(adapters.acquireLease||!adapters.storage?()=>acquireDataLease(target,adapters.acquireLease):async()=>null);
   const validateRollbackFiles=(files,allowEmpty=false)=>{
    if(!Array.isArray(files)||(!allowEmpty&&!files.length))throw Error('update_recovery_journal_invalid');const seen=new Set();
    for(const file of files){if(typeof file!=='string'||!path.isAbsolute(file))throw Error('update_recovery_journal_invalid');const resolved=path.resolve(file),key=process.platform==='win32'?resolved.toLowerCase():resolved;
