@@ -11,6 +11,17 @@ import { decide } from '../bench/lib/gate.mjs';
 // The bench drives Windows apps and parses Windows paths; it is Windows-only.
 const wtest = (name, fn) => test(name, { skip: process.platform !== 'win32' && 'Windows-only harness' }, fn);
 
+test('every shipped comparison loads and has its task and skill files', () => {
+  const bench = new URL('../bench/', import.meta.url);
+  const files = fs.readdirSync(new URL('comparisons/', bench)).filter(f => f.endsWith('.json'));
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const c = loadComparison(JSON.parse(fs.readFileSync(new URL('comparisons/' + file, bench), 'utf8')));
+    assert.match(fs.readFileSync(new URL(`tasks/${c.task}.md`, bench), 'utf8'), /\{\{SKILL\}\}/, file);
+    for (const v of c.variants) if (v.skill !== 'installed') assert.ok(fs.existsSync(new URL(`skills/${v.skill}.json`, bench)), file);
+  }
+});
+
 // Synthetic, real-shaped events (from agy 1.5.25 print-mode logs). Not benchmark evidence.
 const launcher = { node: 'D:\\Apps\\CU\\cu-node.exe', script: 'D:\\Apps\\CU\\cu.mjs' };
 const cmd = sub => `& '${launcher.node}' '${launcher.script}' --task abc123 ${sub} --hwnd 5`;
