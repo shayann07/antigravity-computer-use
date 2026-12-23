@@ -286,6 +286,11 @@ export function writeMacControllerMarker(guardFile,{pid=process.pid,startOf=macP
  const start=startOf(pid);if(typeof start!=='number'||!Number.isFinite(start)||start<=0)return false;
  writeAtomicText(guardFile+'.controller',`${pid}|${start.toFixed(6)}`,{exclusive:true});return true;
 }
+// The nonce of an unconfirmed Stop that no human or agent asked for: the service
+// stopped itself because its ownership was lost while no task was open.
+export function recordUnaskedStop(file,nonce){writeAtomicText(file+'.unasked',nonce);}
+export function clearUnaskedStop(file,{io=fs}={}){io.rmSync(file+'.unasked',{force:true});}
+function unaskedStopNonce(file,{io=fs}={}){try{return readRecoveryFile(file+'.unasked',64,io).trim();}catch{return null;}}
 // macOS only. Settles an unconfirmed Stop whose guard no open task names (the
 // controller and its guardian ended together, for example when the host app
 // quit). ready calls it while no task is open; install.mjs calls it so a newer
@@ -297,10 +302,12 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
- // A guard still "idle" says that no human stopped anything: Esc and the bar's
- // Stop write "stopped". The host app just quit with no task open.
- const humanStop=readRecoveryFile(path.join(directory,context.guard),4096,io).split('|')[0]!=='idle';
- return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true,...(humanStop?{}:{host_quit_idle:true})};
+ // Nobody asked for this Stop only when both agree: the guard is still "idle"
+ // (Esc and the bar's Stop write "stopped"), and the service recorded that it
+ // stopped itself. A requested Stop erases that record. Without proof, wait.
+ const nobody=readRecoveryFile(path.join(directory,context.guard),4096,io).split('|')[0]==='idle'&&unaskedStopNonce(file,{io})===context.nonce;
+ const settled=settleFreshStopLatch(file,context.nonce,root,{io});try{clearUnaskedStop(file,{io});}catch{}
+ return {...settled,prior_cleanup_verified:true,...(nobody?{host_quit_idle:true}:{})};
 }
 // Windows: a Stop that arrived after its controller had already ended (for
 // example an Esc after an idle release) stays unconfirmed because no guardian

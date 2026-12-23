@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import {testDirectory} from './paths.mjs';
-import {writeMacControllerMarker,macStopSettles,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorMacActiveActorsGone,macProcessStartSeconds,persistRecoveryStop,settlePriorStop,readStopLatch} from '../server/recovery.mjs';
+import {recordUnaskedStop,writeMacControllerMarker,macStopSettles,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorMacActiveActorsGone,macProcessStartSeconds,persistRecoveryStop,settlePriorStop,readStopLatch} from '../server/recovery.mjs';
 
 // A guardian killed mid-task leaves "active" in its state file. On macOS that
 // settles a stuck Stop only when every recorded actor is gone (by pid and
@@ -140,8 +140,12 @@ test('mac orphan Stop: a controller that ended with its guardian settles only on
   const result=settleOrphanMacStop(file,options({probe:liveOnly([201]),startOf:()=>START.guardian+3600}));
   assert.equal(result.prior_cleanup_verified,true);assert.equal(result.next_action,'report_and_wait_for_human');
   assert.equal(readStopLatch(file).value,'stopped');assert.equal(fs.existsSync(file+'.unconfirmed'),false);
-  // Nobody pressed Stop while idle; a guard that says "stopped" keeps waiting for the human.
-  assert.equal(result.host_quit_idle,true);
+  // An idle guard alone is no proof: a Stop that never reached the controls leaves it idle too.
+  assert.equal(result.host_quit_idle,undefined);
+  const again=(word,nonce,own)=>{fs.writeFileSync(state,word+'|t|9||9|0|');persistRecoveryStop(file,guard,{unconfirmed:true,nonce});if(own)recordUnaskedStop(file,own);return settleOrphanMacStop(file,options()).host_quit_idle;};
+  assert.equal(again('idle','1'.repeat(32),'1'.repeat(32)),true);assert.equal(fs.existsSync(file+'.unasked'),false);
+  assert.equal(again('idle','2'.repeat(32),'3'.repeat(32)),undefined,'a record of another Stop');
+  assert.equal(again('stopped','4'.repeat(32),'4'.repeat(32)),undefined,'Esc or the bar');
   fs.writeFileSync(state,'stopped|t|9||9|0|');persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'d'.repeat(32)});
   assert.equal(settleOrphanMacStop(file,options()).host_quit_idle,undefined);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
@@ -151,12 +155,12 @@ test('mac orphan Stop after the host app quit while idle: ready says to run read
  const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
  // ready asks the real system, so the guard names a process that has really ended.
  const {spawnSync}=await import('node:child_process');const ended=guard.replace('-101-',`-${spawnSync('/usr/bin/true').pid}-`);
- for(const [word,next] of [['idle','ready_again'],['stopped','report_and_wait_for_human']]){
+ for(const [word,next,own=true] of [['idle','ready_again'],['stopped','report_and_wait_for_human'],['idle','report_and_wait_for_human',false]]){
   const {dir,state}=fixture('mac-idle-quit-'),file=path.join(dir,'emergency.stop'),taskFile=path.join(dir,'task-state.json');
   try{
    for(const name of fs.readdirSync(dir).filter(n=>/\.(controller|guardian|watchdog)$|worker-/.test(n)))fs.rmSync(path.join(dir,name));
    fs.rmSync(state);fs.rmSync(state+'.inputs');fs.writeFileSync(path.join(dir,ended+'.inputs'),EMPTY);
-   fs.writeFileSync(path.join(dir,ended),word+'|t|9||9|0|');persistRecoveryStop(file,ended,{unconfirmed:true,nonce:'e'.repeat(32)});fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+   fs.writeFileSync(path.join(dir,ended),word+'|t|9||9|0|');persistRecoveryStop(file,ended,{unconfirmed:true,nonce:'e'.repeat(32)});if(own)recordUnaskedStop(file,'e'.repeat(32));fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
    const guardian=new EventEmitter();guardian.send=()=>{};guardian.request=async()=>({state:'idle',controls_visible:true});
    const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:file,taskFile,guardFile:path.join(dir,'guard-999-12345678-1234-1234-1234-123456789abc.state')});
    const reply=await r.ready();assert.equal(reply.ready,false);assert.equal(reply.next_action,next,JSON.stringify(reply));assert.equal(reply.prior_cleanup_verified,true);
@@ -208,4 +212,24 @@ test('mac controller marker records the pid with the ps start time, once',()=>{
   assert.equal(writeMacControllerMarker(path.join(dir,'other'),{pid:101,startOf:()=>null}),false);
   assert.equal(fs.existsSync(path.join(dir,'other.controller')),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('mac: only a Stop the service gave itself while idle is recorded as asked by nobody; a requested Stop erases it',async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ for(const [name,extra,calls,recorded] of [
+  ['ownership lost while idle',{},[{ownershipLost:true}],true],
+  ['requested Stop',{},[{}],false],
+  ['ownership lost, then a requested Stop',{},[{ownershipLost:true},{}],false],
+  ['requested Stop, then ownership lost',{},[{},{ownershipLost:true}],false],
+  ['ownership lost with a task open',{taskOpen:true},[{ownershipLost:true}],false],
+  ['Windows',{platform:'win32'},[{ownershipLost:true}],false]]) for(const together of [false,true]){
+  const {dir}=fixture('mac-unasked-'),file=path.join(dir,'emergency.stop');
+  try{
+   const guardian=new EventEmitter();guardian.requiresStopAcknowledgement=true;guardian.send=()=>false;guardian.stopAcknowledged=async()=>{throw Error('controls gone');};
+   const r=new Runtime({guardian,driver:{inputMayBeHeld:false,async abort(){}},sessions:{register(){}},latchFile:file,taskFile:null,guardFile:path.join(dir,guard)});
+   r.platform='darwin';Object.assign(r,extra);
+   if(together)await Promise.allSettled(calls.map(c=>r.stop(c)));else for(const c of calls)await r.stop(c).catch(()=>{});
+   assert.equal(readStopLatch(file)?.unconfirmed,true,name);assert.equal(fs.existsSync(file+'.unasked'),recorded,name+(together?' (together)':''));
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
 });

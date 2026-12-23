@@ -18,7 +18,7 @@ import {Incidents} from './incidents.mjs';
 import {gamepadNotice} from './gamepad-driver.mjs';
 import {updateNotice} from './update-notice.mjs';
 import {MAC_CLEANUP_STEPS} from './recovery-guide.mjs';
-import {settleOrphanMacStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
+import {settleOrphanMacStop,recordUnaskedStop,clearUnaskedStop,settleOrphanWindowsStop,writeMacControllerMarker,clearConfirmedStop,currentStopNonce,persistRecoveryStop,settlePriorStop,verifiedPriorStopNonce,priorWindowsCrashActorsGone,settlePriorWindowsCrash,recoveryAdvice,priorWindowsCleanupVerified,priorMacCleanupVerified,priorUndispatchedCleanupVerified,priorUndispatchedActorsGone,otherStopGuard,readStopLatch,persistStopLatch,settleFreshStopLatch,macStopSettles} from './recovery.mjs';
 import {writeAtomicJSON,readTaskRecord} from './atomic-json.mjs';
 import {loadConversationApprovals,saveConversationApprovals} from './conversation-approvals.mjs';
 // record_human: the agent chooses the length; this is only a safety ceiling.
@@ -1521,13 +1521,21 @@ export class Runtime {
       return {released:false,reason:'worker_unresponsive',worker_replaced:true};
     }
   }
-  async stop(){
+  // ownershipLost: the service stops itself, nobody asked. Recorded (macOS) only
+  // when nothing was open or stopped before; any requested Stop erases the record.
+  async stop({ownershipLost=false}={}){
     this.callerHost=null;
+    const mac=(this.platform??process.platform)==='darwin'&&!!this.latchFile;
+    if(!ownershipLost){this.unaskedStop=false;if(mac)try{clearUnaskedStop(this.latchFile);}catch{}}
     if(this.stopping)return this.stopping;
+    if(ownershipLost)this.unaskedStop=mac&&this.state==='idle'&&this.taskOpen!==true&&!readStopLatch(this.latchFile);
     const priorUnconfirmed=this.lastControlReason==='guardian_stop_unconfirmed';
     this.generation++;this.frames.clear();this.grants.clear();this.state='stopped';this.lastControlReason='requested_stop';
     const work=Promise.resolve().then(()=>this.stopTransaction(priorUnconfirmed));this.stopping=work;
-    try{return await work;}finally{if(this.stopping===work)this.stopping=null;}
+    try{return await work;}finally{
+      if(this.stopping===work)this.stopping=null;
+      if(this.unaskedStop){this.unaskedStop=false;try{const nonce=currentStopNonce(this.latchFile,path.basename(this.guardFile));if(nonce)recordUnaskedStop(this.latchFile,nonce);}catch{}}
+    }
   }
   async exitedCurrentCleanupVerified(){
     if(this.recoveredTask||!this.taskFile||this.driver.inputMayBeHeld!==false||!this.dispatchStarted||!this.watchdogsComplete)return false;

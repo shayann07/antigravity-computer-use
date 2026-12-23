@@ -63,7 +63,7 @@ export async function serveDesktop({directory=dataDir(),runtime,idlePolicy='shut
   if(!['release','shutdown'].includes(idlePolicy))throw Error('Invalid listener idle policy.');
   fs.mkdirSync(directory,{recursive:true});
   const ownership=await acquireServiceLease(directory);let ownershipLost=false,initialized=false;
-  ownership.on('lost',()=>{ownershipLost=true;Promise.resolve().then(()=>runtime?.stop?.()).catch(()=>{});});
+  ownership.on('lost',()=>{ownershipLost=true;Promise.resolve().then(()=>runtime?.stop?.({ownershipLost:true})).catch(()=>{});});
   const file=path.join(directory,'desktop-session.json');
   try{
     ownership.assertHeld();

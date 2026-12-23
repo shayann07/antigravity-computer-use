@@ -246,8 +246,8 @@ three in the setup case.
   - `identity_changed` (`next_action: "discover_apps_then_observe"`): Target
     window handle was closed or retired. Run `apps` to discover current windows.
   - `mac_permissions_required` / `accessibility_denied`
-    (`next_action: "await_human_permission_grant"`): Screen Recording or
-    Accessibility permission is missing in System Settings.
+    (`next_action: "await_human_permission_grant"`): Accessibility, Screen
+    Recording or Input Monitoring is missing in System Settings.
 - Physical input uses marked CGEvents, eased real-pointer travel and ownership
   checks. Semantic actions do not invent mouse movement. Ambiguous provider
   failures return unknown delivery without a physical retry.

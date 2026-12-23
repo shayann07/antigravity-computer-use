@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "c9fa4d9dfbabf4e172956d36f7471ff9186581aa71b18e5a2961b47d8fb0803b"
+      "sha256": "7b8f3a5fe738c4570ca03640766cef256f156b534667286e8d855e11811ad4d2"
     },
     {
       "path": "server/mcp.mjs",
@@ -308,7 +308,7 @@
     },
     {
       "path": "server/desktop-service.mjs",
-      "sha256": "c2a8db0393085bcde70be2966572d4bc05c0c5114b3da9ceae3c32bf6b8f612d"
+      "sha256": "f4fbe98350c850e7059708eecf38c3c5bd240572c283bd81ff285d327d44ae1a"
     },
     {
       "path": "server/desktop-tools.mjs",
@@ -592,7 +592,7 @@
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "3f09e4d2759bb03edb5dfd90cc89523b1c73be3460d83175c2625c86c30530a7"
+      "sha256": "dd466c20235dfe75d97973e6df6310fc2cd1dfece1c3c6dec4e55a51cef5b6bf"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
@@ -628,7 +628,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "6c5638c9357ba1c9035bdf83cc1e336a733b0a291255848de70cd17aa3ccd85d"
+      "sha256": "eb7a7b71a663553feb4b6783812ec4aee210a5904342cc6ab43271d2fd970037"
     },
     {
       "path": "server/update-core.mjs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "60325c52c08e3bee8d1bb697087f28e95805cf3d0bdcfb5b7461c22599339439"
+      "sha256": "91ccf2ef544628d23793651fd35e79a29c7b8cacc1db0fe8231ce24ea00b739b"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",

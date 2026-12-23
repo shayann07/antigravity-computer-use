@@ -255,6 +255,8 @@ final class MacGuardian: NSObject {
     }
     func ensureWatchdog() throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
+            // Withdrawn while a task runs: earlier actions were sent, this one was not.
+            if state == "active" { throw AxonError("mac_permissions_required", "A macOS permission was switched off during this task. This action was not sent. Switch Accessibility, Screen Recording and Input Monitoring back on yourself in System Settings > Privacy & Security.") }
             throw AxonError("mac_permissions_required", macGrantsAreSettingsOnly
                 ? "Control has not started. " + macSettingsOnlySteps
                 : "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
