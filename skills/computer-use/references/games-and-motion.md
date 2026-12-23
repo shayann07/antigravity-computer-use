@@ -43,6 +43,8 @@ Each image you open costs a model turn, so get the most from each one.
   On macOS the pointer must start over the window. At its edge the pointer waits and the camera keeps
   turning (`pointer_at_edge: true`), unless another app covers that edge (`stopped: pointer_left_window`); without a game that hides the pointer, nothing turns any more then. There a hold watches the app, not the window:
   moving to another window of the same app keeps the keys down until the deadline or `release`.
+- Safari ignores the first Esc in a game that hides the pointer; press Esc again and
+  check that the game let go.
 - Macros: `run --save lap-start --steps ...` keeps a plan that validated, by name;
   `run --macro lap-start` replays it on the window and frame you give, with every
   step checked and approved again. Names are lowercase letters, digits and dashes.

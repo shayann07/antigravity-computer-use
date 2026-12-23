@@ -523,7 +523,7 @@ export class Runtime {
       // ordinary Stop clearing happens on the next ready, never in this call.
       let settled=null;
       try{if(!readTaskRecord(this.taskFile).open)settled=(process.platform==='win32'?settleOrphanWindowsStop:settleOrphanMacStop)(this.latchFile,{currentGuard:path.basename(this.guardFile)});else this.priorStopCheck='A task is open';}catch(error){this.priorStopCheck=PRIOR_STOP_REASONS.find(r=>error?.message===r)??'Prior Stop evidence is unreadable';}
-      if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.next_action};}
+      if(settled){this.lastControlReason='prior_cleanup_verified';return {...this.status(),ready:false,controls_visible:null,replay_allowed:false,prior_cleanup_verified:true,next_action:settled.host_quit_idle?'ready_again':settled.next_action};}
     }
     if(this.state==='stopped'&&this.lastControlReason!=='guardian_stop_unconfirmed'&&!persistenceFailure(this.lastControlReason)&&!this.recoveredTask&&!this.recoveryFailure){
       const cleared=await Runtime.prototype.clearStop.call(this);

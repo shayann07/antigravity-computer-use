@@ -297,7 +297,10 @@ export function settleOrphanMacStop(file,{currentGuard=null,platform=process.pla
  if(!context||context.schema!==1||!guardName.test(context.guard??'')||context.guard===currentGuard||Object.keys(context).sort().join(',')!=='guard,nonce,schema')throw Error('Prior Stop context is missing or differs');
  const record={guard:context.guard,open:false,children:[],dispatched:false,watchdogs_complete:false};
  if(!macStopSettles(directory,record,{probe,startOf,io}))throw Error('Prior actors or ledger remain unverified');
- return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true};
+ // A guard still "idle" says that no human stopped anything: Esc and the bar's
+ // Stop write "stopped". The host app just quit with no task open.
+ const humanStop=readRecoveryFile(path.join(directory,context.guard),4096,io).split('|')[0]!=='idle';
+ return {...settleFreshStopLatch(file,context.nonce,root,{io}),prior_cleanup_verified:true,...(humanStop?{}:{host_quit_idle:true})};
 }
 // Windows: a Stop that arrived after its controller had already ended (for
 // example an Esc after an idle release) stays unconfirmed because no guardian

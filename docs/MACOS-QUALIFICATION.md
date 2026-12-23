@@ -28,6 +28,7 @@ checkout build or a throwaway install, never the installed app.
 | One action in 100 was refused because macOS could not name a running app's program for a moment | `identity_changed` once in the soak | asked again for up to 0.1 s; still refused without an answer (contract test only, too rare to repeat live) |
 | `look` stopped a 3D game's camera when the hidden pointer reached the window's edge, and it could not be turned past that point | 659 of 900 px in a Safari game with a locked pointer, then 0 | 900 of 900 px twice in a row; the pointer never leaves the window |
 | The first `apps` list of a task left out running apps, and a semantic press of a button that opens a panel was reported as unknown: a 0.25 s limit meant for one check applied to every accessibility call (since 1.0.5) | 6 of 6 lists incomplete, 5 of 5 presses unknown | 5 of 5 complete, 5 of 5 confirmed |
+| After Antigravity quit with no task open, the next `ready` said to wait for a human, although nobody had pressed Stop | seen once with Antigravity, once with a simulated quit | the reply is `ready_again`; the second `ready` opens the task |
 | Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
 | Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
 
@@ -50,6 +51,21 @@ checkout build or a throwaway install, never the installed app.
 | `reflex`, `--read`, `--listen`, `--record`, `--pacing`, `burst --ms`, `record_human` and `pad.` are refused and send nothing | pass |
 | Soak | 100 actions in TextEdit, Preview and Finder over about 8 minutes: 99 sent, one refused with nothing sent (the `identity_changed` row above); the saved text matches byte for byte, no key held, helper memory flat at 24 MB from action 20 on |
 
+### Checks with a person at the Mac
+
+| Check | Result |
+| --- | --- |
+| Antigravity quit and reopened with a task open and a key held (#222) | pass: key up, `ready` names `end`, after it a task opens and a click lands; no process was ended by hand |
+| Antigravity quit and reopened while idle | a second `ready` was needed; see `ready_again` above, re-run with a simulated quit |
+| Sleep for five minutes with a task open | pass: the open task clicks at once after waking, `end` and `ready` work |
+| Bar dragged, menu opened and closed, place remembered by the next task | pass |
+| Bar, menu and window with Reduce Motion, Increase Contrast and VoiceOver | pass, each setting put back |
+| Card for saving a file allowed: the file is written | pass |
+| Card for an app denied: refused with `permission_denied`, nothing sent, nothing saved | pass; the person found the card's path and process number confusing |
+| 3D game in Safari: hold, look, release | pass, "smooth", no key left down. Safari itself ignores the first Esc |
+| W held by the person and the agent together | pass, no Stop, no key left down |
+| Stop on the bar during one long drag | **not possible**: the pointer follows the agent until the drag ends. Esc and Control+Option+F12 stop it in the middle (tested with keys from another program: button up, nothing afterwards) |
+
 The time of every action grows with the number of open windows on the Mac: a key
 took 2.0 s with a few windows open and 8.1 s with 26 TextEdit windows, of which
 the input itself was 74 ms.
@@ -57,7 +73,8 @@ the input itself was 74 ms.
 ### Not checked
 
 - Apple silicon, macOS 27, a second or mixed-scale display.
-@@PERSON@@
+- **Deny on the card for saving a file**: the person denied the app's own card before it, which uses the same refusal.
+- **Accessibility switched off during a task**: @@PERM@@
 
 ## 16 November 2026: issue #99 umbrella, Intel (in progress)
 

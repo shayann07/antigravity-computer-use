@@ -292,7 +292,9 @@ three in the setup case.
   Everything else, browsers included, is full.
 - Human mouse and keyboard input never pauses or yields control; Smart takeover
   is gone and a saved `smart` preference is rewritten to manual. Only Esc,
-  Control+Option+F12 or the bar's Stop end the task. There is no Pause and no
+  Control+Option+F12 or the bar's Stop end the task. During one long drag the
+  pointer follows the agent, so the bar cannot be reached until the drag ends:
+  use Esc. On a Mac with a Touch Bar, hold fn to show F12. There is no Pause and no
   Resume (owner decision, #99): the guardian refuses both ops with
   `pause_removed`, and a `paused` record from an older build is treated as no
   control.

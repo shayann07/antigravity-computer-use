@@ -20,6 +20,7 @@ state, restart the host or interrupt the requested task to investigate it.
 - `start_on_visible_desktop`: ask the same question; after a yes run `end` with your token, `shutdown`, then `ready` once. Only a repeat of this reply needs the person to open the starter.
 - `inspect_diagnostics`: run `DESKTOP_COMMAND diagnostics` once, report the incident ID and stop repeating startup. Do not invent an Antigravity Sidecar panel or repeatedly ask the user to rerun the starter.
 - `resolve_version_mismatch` or `client_build_mismatch:true`: the selected skill and running service use different builds. Stop and report the mismatch; do not interrupt another task, overwrite a project pin or restart repeatedly. An operator can reconcile the intended deployment before retrying.
+- `ready_again` (macOS): the app that ran the service quit while no task was open. Nobody pressed Stop and nothing is held. Call `ready` once more; it opens the task.
 - `end_unsent_task`: a Stop left by an earlier controller arrived while your task was open, and your task never sent input. Call `end` once, then `ready`.
 - `end_recovered_task`: a leftover task was opened but never sent input, and its controller is gone. Call `end` once, then `ready`. Every blocked reply also carries a `recovery` object:
   `actor` (agent, human or operator), the exact `command` (or a `reason` when there is none) and `safe_when`. Follow it instead of guessing. While a recovered task is unverified, `controls` shows the bar with Stop available.

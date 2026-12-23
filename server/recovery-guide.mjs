@@ -46,6 +46,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  ready_then_use_task_token:entry(A,'ready','No other task is open in this session.'),
  end_owned_task_then_shutdown:entry(A,'end','This session owns the open task.'),
  end_then_shutdown_lost_controller:entry(A,'end','The controller lost its hold on this installation and has stopped input. Run end, then shutdown, then ready: it starts a fresh controller. Never replay the interrupted action.'),
+ ready_again:entry(A,'ready','The app that ran the service quit while no task was open. Nobody pressed Stop, and nothing is held. Run ready once more; it opens the task.'),
  end_unsent_task:entry(A,'end','The reply reports prior_stop_check "A task is open" for your own task that sent no input; run end once, then ready.'),
  end_recovered_task:entry(A,'end','The reply reports the leftover task never sent input and its owner is gone; run end once.'),
  wait_for_turn_then_ready:entry(A,'ready','Another agent is still using the desktop and nothing was sent. Run ready again to keep waiting your turn; never end or stop the other task.'),

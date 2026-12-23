@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "63593403b064eec2fd66878d243541045f401a6ddfe4bff561a635fc8448e087"
+      "sha256": "65aa4ec75f047642d4bfe4103e02f2636eae2338d3cd81e6f8d0ef4a72321f22"
     },
     {
       "path": "server/mcp.mjs",
@@ -628,7 +628,7 @@
     },
     {
       "path": "docs/MACOS.md",
-      "sha256": "b55d4ca4ae65a257b6a74b78bf804b83729a565312193d3a5b743114f9309f76"
+      "sha256": "6c5638c9357ba1c9035bdf83cc1e336a733b0a291255848de70cd17aa3ccd85d"
     },
     {
       "path": "server/update-core.mjs",
@@ -732,7 +732,7 @@
     },
     {
       "path": "server/recovery.mjs",
-      "sha256": "29604736af8c36b7dff8fa9bd937292642105e7013f67a177ed12fd88aa4a940"
+      "sha256": "60325c52c08e3bee8d1bb697087f28e95805cf3d0bdcfb5b7461c22599339439"
     },
     {
       "path": "scripts/qualify-guardian-desktop.mjs",
@@ -784,7 +784,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "88457ba54e4aaac78c8b918b4bf9ff220af07e42685192e5e1993226bdfc2e3e"
+      "sha256": "01882b66155cd7f2170f492c99543e16965de0c02b03cff3511ed7b7841f12a5"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",

@@ -140,7 +140,25 @@ test('mac orphan Stop: a controller that ended with its guardian settles only on
   const result=settleOrphanMacStop(file,options({probe:liveOnly([201]),startOf:()=>START.guardian+3600}));
   assert.equal(result.prior_cleanup_verified,true);assert.equal(result.next_action,'report_and_wait_for_human');
   assert.equal(readStopLatch(file).value,'stopped');assert.equal(fs.existsSync(file+'.unconfirmed'),false);
+  // Nobody pressed Stop while idle; a guard that says "stopped" keeps waiting for the human.
+  assert.equal(result.host_quit_idle,true);
+  fs.writeFileSync(state,'stopped|t|9||9|0|');persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'d'.repeat(32)});
+  assert.equal(settleOrphanMacStop(file,options()).host_quit_idle,undefined);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('mac orphan Stop after the host app quit while idle: ready says to run ready again, and that opens the task',{skip:process.platform!=='darwin'},async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ for(const [word,next] of [['idle','ready_again'],['stopped','report_and_wait_for_human']]){
+  const {dir,state}=fixture('mac-idle-quit-'),file=path.join(dir,'emergency.stop'),taskFile=path.join(dir,'task-state.json');
+  try{
+   for(const name of fs.readdirSync(dir).filter(n=>/\.(controller|guardian|watchdog)$|worker-/.test(n)))fs.rmSync(path.join(dir,name));
+   fs.writeFileSync(state,word+'|t|9||9|0|');persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'e'.repeat(32)});fs.writeFileSync(taskFile,JSON.stringify({schema:1,open:false}));
+   const guardian=new EventEmitter();guardian.send=()=>{};guardian.request=async()=>({state:'idle',controls_visible:true});
+   const r=new Runtime({guardian,driver:{async abort(){}},sessions:{register(){}},latchFile:file,taskFile,guardFile:path.join(dir,'guard-999-12345678-1234-1234-1234-123456789abc.state')});
+   const reply=await r.ready();assert.equal(reply.ready,false);assert.equal(reply.next_action,next,JSON.stringify(reply));assert.equal(reply.prior_cleanup_verified,true);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
 });
 
 test('mac stop proof: the controller and children are checked by pid and start time',()=>{
