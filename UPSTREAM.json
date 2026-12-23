@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "f7cf3c461c0054cd42fd04bebff4beb8033fdfee0c863ac2031c4904624b8f98"
+      "sha256": "0bf00e9bbe8ae452650dd215722d8e2d516aa7267cd7b3ba92a6ea8af987beea"
     },
     {
       "path": "server/mcp.mjs",
@@ -276,7 +276,7 @@
     },
     {
       "path": "server/native/Guardian.cs",
-      "sha256": "03e991e1ed757eb295265ca90c3162f48acc30e2354a75455078ae76bab5acad"
+      "sha256": "3aea3cd17ced08e78138f08ef2471771abeaf8f566991febdd332f1b80a5ab2a"
     },
     {
       "path": "server/native/CursorSafety.cs",
@@ -284,7 +284,7 @@
     },
     {
       "path": "server/native/DesktopVisuals.cs",
-      "sha256": "9b06d3f05957664da53856a10c6e789df8ad177764f9eace2fe1f45db919e4cd"
+      "sha256": "bba97b2be8cffa81f1c2a57bf2808e3e625a7b7d0a3a5759fe5e8b8a3dacab85"
     },
     {
       "path": "server/native/Glow.cs",
@@ -592,11 +592,11 @@
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "dd466c20235dfe75d97973e6df6310fc2cd1dfece1c3c6dec4e55a51cef5b6bf"
+      "sha256": "44c1e59e7ed51363cbbcf6dfff20558cc8d4ad3319ae0e7a1fe9451893e10378"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
-      "sha256": "fd96294cfb06b3cdfec21cd5723781487a2e0fe4321870598e4251a4099381a3"
+      "sha256": "8ec96ba9b5fd31f72038b6445e6e921d821323f20cb3a18b41c4988d7769db7e"
     },
     {
       "path": "server/native/macos/MacVisuals.swift",

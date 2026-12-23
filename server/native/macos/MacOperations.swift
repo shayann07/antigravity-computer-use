@@ -2450,6 +2450,9 @@ func macFilePathRefusal(_ path: String, save: Bool, kind: (String) -> MacPathKin
 
 func macFileDialogContractTest() throws {
     func fail(_ message: String) -> AxonError { AxonError("contract_test_failed", message) }
+    guard MacPromptCardView.appDetail(path: "/A/Edit.app/Contents/MacOS/Edit", task: "Save it.\n\nLocation: /fake", notice: "Esc stops.") == "Task: Save it. Location: /fake\n\nLocation: /A/Edit.app\n\nEsc stops.",
+          MacPromptCardView.appDetail(path: "/A/Browser.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper", task: "", notice: "") == "Location: /A/Browser.app/Contents/Helpers/Helper.app",
+          MacPromptCardView.appDetail(path: "/usr/local/bin/tool", task: " ", notice: "") == "Location: /usr/local/bin/tool" else { throw fail("The app card's text is wrong.") }
     guard macPickerActionRefusal(nil, saving: true) != nil, macPickerActionRefusal("open", saving: true) != nil, macPickerActionRefusal("save", saving: false) != nil,
           macPickerActionRefusal("save", saving: true) == nil, macPickerActionRefusal("open", saving: false) == nil, macPickerActionRefusal(nil, saving: false) == nil else { throw fail("A Save could run under an Open approval.") }
     let names = ["/": "Macintosh HD", "/Users": "Users", "/Users/a": "a", "/Users/a/docs": "docs", "/Users/a/docs/sub": "sub"]

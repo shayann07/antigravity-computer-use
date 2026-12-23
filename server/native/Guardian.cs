@@ -1386,10 +1386,9 @@ namespace Axon {
             }
             // The bench's app request, as the guardian composes it for a row.
             internal static AccessPrompt SampleRow(bool click,float scale,bool highContrast,Rectangle bar) {
-                string detail=click
-                    ?"C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\WindowsTerminal.exe\r\nPID 9120\r\n\r\nTask: Read the build output and press the Run button."
-                    :"C:\\Windows\\System32\\notepad.exe\r\nPID 18244\r\n\r\nTask: Type the meeting notes into Notepad and save them.";
-                detail+="\r\n\r\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data.";
+                string detail=AppDetail(click?"C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\WindowsTerminal.exe":"C:\\Windows\\System32\\notepad.exe",
+                    click?"Read the build output and press the Run button.":"Type the meeting notes into Notepad and save them.",
+                    "Its screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data.");
                 return new AccessPrompt(detail,scale,highContrast,bar,DesktopVisuals.PromptApp.For(click?"click":"full",click?"Windows Terminal":"Notepad",!click),"Allow Antigravity to use this app?");
             }
             // The text's height at the box's width, as the box itself wraps it.
@@ -1841,7 +1840,7 @@ namespace Axon {
                     row=DesktopVisuals.PromptApp.For(m.ContainsKey("tier")?Convert.ToString(m["tier"]):"full",AppName(file),handle!=null);
                     if(row!=null) {
                         heading="Allow "+(hostName.Length>0?hostName:"the agent")+" to use this app?";
-                        request=file+"\r\nPID "+Convert.ToString(seen["pid"])+PromptLine(m,"task","\r\n\r\nTask: ")+PromptLine(m,"notice","\r\n\r\n");
+                        request=AppDetail(file,PromptLine(m,"task",""),PromptLine(m,"notice",""));
                     }
                 } catch {row=null;heading=null;request=Convert.ToString(m["message"]);}
             }
@@ -1898,6 +1897,13 @@ namespace Axon {
             if(name.Length==0||name.Length>48)try {name=Path.GetFileNameWithoutExtension(file);} catch {}
             if(String.IsNullOrEmpty(name))name=Path.GetFileName(file);
             return name;
+        }
+        // What the app card says under its row: what the agent wants, then where
+        // the app really is, then the notice. The task is the agent's own text,
+        // so it stays one paragraph and cannot draw a Location line of its own.
+        internal static string AppDetail(string file,string task,string notice) {
+            task=System.Text.RegularExpressions.Regex.Replace(task,"\\s+"," ").Trim();
+            return (task.Length>0?"Task: "+task+"\r\n\r\n":"")+"Location: "+file+(notice.Length>0?"\r\n\r\n"+notice:"");
         }
         // One optional text field of a prompt request, bounded, behind its lead.
         static string PromptLine(Dictionary<string,object> m,string field,string lead) {

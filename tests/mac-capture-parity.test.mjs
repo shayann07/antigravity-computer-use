@@ -129,6 +129,15 @@ test('a raised window is waited for until it is on top, and a Where menu that op
  assert.match(ops,/guard let menu else \{ try close\(late: true\); return \[\] \}/);
 });
 
+test('the app card says what the agent wants, then where the app is, and no process number',()=>{
+ const windows=read('../server/native/Guardian.cs'),mac=read('../server/native/macos/MacAccessPrompt.swift'),guardian=read('../server/native/macos/MacGuardian.swift'),runtime=read('../server/runtime.mjs');
+ for(const source of [windows,mac,guardian,runtime])assert.doesNotMatch(source,/\\nPID /);
+ assert.match(windows,/request=AppDetail\(file,/);assert.match(guardian,/MacPromptCardView\.appDetail\(path: path,/);
+ // The agent writes the task, so its line breaks cannot draw a second Location.
+ assert.match(windows,/Regex\.Replace\(task,"\\\\s\+"," "\)/);assert.match(mac,/task\.split\(whereSeparator: \{ \$0\.isWhitespace \}\)/);
+ assert.match(runtime,/Task: \$\{String\(purpose\)\.replace\(\/\\s\+\/g,' '\)\}\\r\\n\\r\\nLocation: \$\{w\.path\}/);
+});
+
 test('after a Save the folder is never listed, and translated folder names are known',()=>{
  const ops=read('../server/native/macos/MacOperations.swift'),save=ops.slice(ops.indexOf('func macNewSibling('),ops.indexOf('func macWhereItems('));
  // Listing Desktop, Documents or Downloads raises a macOS privacy prompt.
