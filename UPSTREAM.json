@@ -408,7 +408,7 @@
     },
     {
       "path": "server/native/StorageGuard.cs",
-      "sha256": "c471cf2d6733fd184a4d10ca598cb1f102690fc182e1a785e68937afc30ab548"
+      "sha256": "cf559adb71f9e70131fcf8b5258a4b4c536f66b1d02187bc3c654c28c5088ae7"
     },
     {
       "path": "server/storage.mjs",
@@ -948,7 +948,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "c0dbe8b0f96fbb585a310fab5e0443fdcc0934da1633953e70be69c3fd47fcda"
+      "sha256": "9a5bc1b98d21afe47e7a2aa1926ba0cf48d218c2d37642c66df7fd5163206043"
     },
     {
       "path": "server/native/macos/MacPhosphorIcons.swift",
