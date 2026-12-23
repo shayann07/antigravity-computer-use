@@ -2044,74 +2044,78 @@ func dispatchOp(_ op: String, _ a: [String: Any]) throws -> [String: Any] {
 }
 
 func readLoop() {
-    while let line = readLine(strippingNewline: true) {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { continue }
-        var reqId: Any = NSNull()
-        do {
-            guard let data = trimmed.data(using: .utf8),
-                  let req = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            reqId = req["id"] ?? NSNull()
-            let op = str(req["op"]) ?? ""
-            let a = req["args"] as? [String: Any] ?? [:]
-
-            if op == "shutdown" {
-                macHolds.end("shutdown", lift: true)
-                guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; shutdown was not acknowledged.") }
-                emit(["id": reqId, "ok": true, "result": ["bye": true]])
-                exit(0)
-            }
-            // release works in any state, also after a Stop: letting held keys
-            // go is never refused, so it skips the fence (MacFence.begin).
-            if op == "release" {
-                MacFence.didDispatch = false
-                let started = Date()
-                var result: [String: Any] = [:]
-                if let ended = macHolds.end("release", lift: true) { result["released"] = macHolds.report(ended) }
-                else { result["released"] = false; if let last = macHolds.last { result["last_hold"] = macHolds.report(last) } }
-                guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
-                emit(["id": reqId, "ok": true, "ms": Int(Date().timeIntervalSince(started) * 1000), "result": result])
-                continue
-            }
-            // Any other action ends a hold before it runs, so it never acts
-            // with the keys still down. A new hold replaces it (opHold).
-            // As on Windows, look keeps them down and a timed burst adopts them
-            // (macRunKeyBurst), so a car keeps driving while the camera turns.
-            let burst = op == "key" && (str(a["keys"]) ?? "").range(of: ":[0-9]", options: .regularExpression) != nil
-            if op != "hold" && op != "look" && !burst && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
-            let started = Date()
-            let result = try dispatch(op, a)
-            // Read-only operations keep a live hold's keys down; everything
-            // else the journal records is let go.
-            guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
-            emit(["id": reqId, "ok": true,
-                  "ms": Int(Date().timeIntervalSince(started) * 1000),
-                  "result": result])
-        } catch let e as AxonError {
-            // A failed operation ends a hold too: the safe direction.
-            macHolds.end("error", lift: true)
-            let cleaned = MacInputLedger.recover()
-            if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            // Details are only attached when the partial outcome is known, so
-            // they keep their own code instead of an unknown outcome.
-            let known = cleaned && e.details != nil
-            var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch)]
-            if let h = e.hint { err["hint"] = h }
-            if known, let d = e.details { err["details"] = d }
-            emit(["id": reqId, "ok": false, "error": err])
-        } catch {
-            macHolds.end("error", lift: true)
-            let cleaned = MacInputLedger.recover()
-            if !cleaned { MacFence.emergency("input_cleanup_failed") }
-            emit(["id": reqId, "ok": false,
-                  "error": ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : "host_error", "message": String(describing: error)]])
-        }
-    }
+    // This thread has no autorelease pool of its own. Without one here, every
+    // request leaves its temporary objects behind (over 1 MB per snapshot).
+    while let line = readLine(strippingNewline: true) { autoreleasepool { handleLine(line) } }
     // stdin closed: the server is gone, and so is any reason to keep pumping
     // the event tap. Without this a warm-up run would never exit.
     macHolds.end("shutdown", lift: true)
     if !MacInputLedger.recover() { MacFence.emergency("input_cleanup_failed") }
     exit(0)
+}
+
+func handleLine(_ line: String) {
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return }
+    var reqId: Any = NSNull()
+    do {
+        guard let data = trimmed.data(using: .utf8),
+              let req = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        reqId = req["id"] ?? NSNull()
+        let op = str(req["op"]) ?? ""
+        let a = req["args"] as? [String: Any] ?? [:]
+
+        if op == "shutdown" {
+            macHolds.end("shutdown", lift: true)
+            guard MacInputLedger.recover() else { throw AxonError("input_cleanup_failed","Native input cleanup failed; shutdown was not acknowledged.") }
+            emit(["id": reqId, "ok": true, "result": ["bye": true]])
+            exit(0)
+        }
+        // release works in any state, also after a Stop: letting held keys
+        // go is never refused, so it skips the fence (MacFence.begin).
+        if op == "release" {
+            MacFence.didDispatch = false
+            let started = Date()
+            var result: [String: Any] = [:]
+            if let ended = macHolds.end("release", lift: true) { result["released"] = macHolds.report(ended) }
+            else { result["released"] = false; if let last = macHolds.last { result["last_hold"] = macHolds.report(last) } }
+            guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+            emit(["id": reqId, "ok": true, "ms": Int(Date().timeIntervalSince(started) * 1000), "result": result])
+            return
+        }
+        // Any other action ends a hold before it runs, so it never acts
+        // with the keys still down. A new hold replaces it (opHold).
+        // As on Windows, look keeps them down and a timed burst adopts them
+        // (macRunKeyBurst), so a car keeps driving while the camera turns.
+        let burst = op == "key" && (str(a["keys"]) ?? "").range(of: ":[0-9]", options: .regularExpression) != nil
+        if op != "hold" && op != "look" && !burst && MacTier.inputOperations.contains(op) { macHolds.end("next_action", lift: true) }
+        let started = Date()
+        let result = try dispatch(op, a)
+        // Read-only operations keep a live hold's keys down; everything
+        // else the journal records is let go.
+        guard MacInputLedger.recover(keeping: macHolds.liveKeys) else { throw AxonError("input_cleanup_failed","Native input cleanup failed; inspect before continuing.") }
+        emit(["id": reqId, "ok": true,
+              "ms": Int(Date().timeIntervalSince(started) * 1000),
+              "result": result])
+    } catch let e as AxonError {
+        // A failed operation ends a hold too: the safe direction.
+        macHolds.end("error", lift: true)
+        let cleaned = MacInputLedger.recover()
+        if !cleaned { MacFence.emergency("input_cleanup_failed") }
+        // Details are only attached when the partial outcome is known, so
+        // they keep their own code instead of an unknown outcome.
+        let known = cleaned && e.details != nil
+        var err: [String: Any] = ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch && !known ? "input_outcome_unknown" : e.code, "message": MacFence.outcomeMessage(e.message, sent: MacFence.didDispatch)]
+        if let h = e.hint { err["hint"] = h }
+        if known, let d = e.details { err["details"] = d }
+        emit(["id": reqId, "ok": false, "error": err])
+    } catch {
+        macHolds.end("error", lift: true)
+        let cleaned = MacInputLedger.recover()
+        if !cleaned { MacFence.emergency("input_cleanup_failed") }
+        emit(["id": reqId, "ok": false,
+              "error": ["code": !cleaned ? "input_cleanup_failed" : MacFence.didDispatch ? "input_outcome_unknown" : "host_error", "message": String(describing: error)]])
+    }
 }
 
 // MARK: - Shared-runtime entry

@@ -95,6 +95,16 @@ test('a macOS burst stopped by Esc still reports held_ms and segment counts',()=
  assert.match(service,/stoppedBurstResult\?\.\(error\);if\(burst\)result\.result=burst;/);
 });
 
+test('every long-lived macOS thread drains its temporary objects, so memory does not grow with each request',()=>{
+ const host=read('../server/native/AxonHost.swift'),control=read('../server/native/macos/MacControl.swift'),guardian=read('../server/native/macos/MacGuardian.swift');
+ // A plain thread has no autorelease pool: 50 snapshots left some 60 MB behind.
+ assert.match(host,/while let line = readLine\(strippingNewline: true\) \{ autoreleasepool \{ handleLine\(line\) \} \}/);
+ assert.match(guardian,/while let line = readLine\(\) \{\s*autoreleasepool \{/);
+ const watch=control.slice(control.indexOf('static var enabled = false, wasActive = false'));
+ assert.match(watch,/while true \{\s*autoreleasepool \{/);
+ assert.match(control,/while autoreleasepool\(invoking: \{ tick\(h, full: ticks % 7 == 0\) \}\)/);
+});
+
 test('without a focused app from accessibility, the front process decides who gets keys, never the front window',()=>{
  const ops=read('../server/native/macos/MacOperations.swift');
  const front=ops.slice(ops.indexOf('func macFrontmostPid('),ops.indexOf('func macWindowServerFrontPid('));

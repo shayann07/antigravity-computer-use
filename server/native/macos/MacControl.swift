@@ -480,6 +480,7 @@ enum MacWorkerLifetime {
         gate.lock(); enabled = true; gate.unlock()
         Thread.detachNewThread {
             while true {
+                autoreleasepool {
                 gate.lock(); let active = wasActive; gate.unlock()
                 if MacFence.latchBlocks(MacFence.latch) { _exit(0) }
                 if let state = try? MacFence.read() {
@@ -489,6 +490,7 @@ enum MacWorkerLifetime {
                         if state.until <= MacFenceState.now || !MacDeadline.valid(state.bootUntil, now: MacDeadline.now) { _exit(0) }
                     }
                 } else if active { _exit(0) }
+                }
                 Thread.sleep(forTimeInterval: 0.05)
             }
         }
@@ -889,7 +891,7 @@ final class MacHoldRunner {
     func startThread(_ h: MacHoldState) {
         Thread.detachNewThread { [self] in
             var ticks = 0
-            repeat { Thread.sleep(forTimeInterval: 0.015); ticks += 1 } while tick(h, full: ticks % 7 == 0)
+            repeat { Thread.sleep(forTimeInterval: 0.015); ticks += 1 } while autoreleasepool(invoking: { tick(h, full: ticks % 7 == 0) })
         }
     }
     func report(_ h: MacHoldState) -> [String: Any] {

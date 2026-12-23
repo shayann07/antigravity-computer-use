@@ -66,7 +66,7 @@
     {
       "path": "server/native/AxonHost.swift",
       "upstream_sha256": "b50c68feff8bd783ba2f92580358c69491c0ffee31f6182b76543f3aba9f962f",
-      "local_sha256": "ed6acc7b12be4848df84211d4a27144487d66b8ff6958bd55255b1e8304e1bff",
+      "local_sha256": "5cd9cbb0594935d6731e7408ed8e0d773966fb090d47e03608dc0076b27f001d",
       "modified": true
     },
     {
@@ -588,11 +588,11 @@
     },
     {
       "path": "server/native/macos/MacControl.swift",
-      "sha256": "f207f5b50d7a42d0687e32e518dd815c66b9a923203f9b56d7d067100bcb9eee"
+      "sha256": "6071a9dfdf85128d2f50a24768d38605e79a727c5b6b02952732f910d28ebed1"
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "429fc86c81f4854d7818ff83b4543dfb0ab7bb40c2b9875e040c8cd3fc3b5e66"
+      "sha256": "c5b5f69598b219ccf9db2719c85b38754bfe508a83f314115b0e14ff5ccadc62"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
@@ -784,7 +784,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "4ff75d67ecc67a671937c1346a0a6f9eabf6937a91d7f5e2964c1b8254331fe9"
+      "sha256": "d54110bec351eeaf116704158db9d5e61ef44934c13db42aef8f4b2ea10d8192"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",

@@ -23,6 +23,8 @@ checkout build or a throwaway install, never the installed app.
 | `file_dialog` could not confirm Open or Save | refused on every new file | see the picker row below |
 | A refused click or drag was reported as `input_outcome_unknown`, or said that nothing was sent when part was | reproduced | plain `obscured` before input; a partly sent action says so |
 | `scroll --into-view` refused ordinary AppKit buttons | `unsupported_action` | scrolled into view and clicked in four positions |
+| The first click after switching from another window was refused as `obscured`: the app is reported in front about 50 ms before its window is on top | 4 of 4 refused after Preview | 4 of 4 land; the covering check itself is unchanged |
+| The worker's memory grew with every request: its request thread had no autorelease pool | 8 to 86 MB over 50 snapshots, still rising | 22 MB after 10 snapshots and flat |
 | Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
 | Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
 

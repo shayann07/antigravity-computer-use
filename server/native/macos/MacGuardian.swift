@@ -231,9 +231,11 @@ final class MacGuardian: NSObject {
         RunLoop.main.add(timer!, forMode: .common); RunLoop.main.add(timer!, forMode: .modalPanel)
         Thread.detachNewThread { [weak self] in
             while let line = readLine() {
+                autoreleasepool {
                 guard line.utf8.count <= 1_048_576, let bytes = line.data(using: .utf8),
-                      let message = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { continue }
+                      let message = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return }
                 DispatchQueue.main.async { self?.receive(message) }
+                }
             }
             DispatchQueue.main.async {
                 if self?.state != "idle" { self?.stop("controller_exited") }
