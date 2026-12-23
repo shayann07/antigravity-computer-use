@@ -421,11 +421,14 @@ func macBringToFront(_ args: [String: Any]) throws {
         }
         _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
         _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        let deadline = Date().addingTimeInterval(0.35)
+        // An unhidden or restored window is drawn a moment after the app says it
+        // is back; judging it before that blamed another Space.
+        let deadline = Date().addingTimeInterval(needsRestore ? 1.5 : 0.35)
         while Date() < deadline {
             if macFrontmostPid() == pid,
                axBool(window, kAXMinimizedAttribute as String) != true,
-               app?.isHidden != true {
+               app?.isHidden != true,
+               !needsRestore || windowNumber(window: window, pid: pid, title: title, rect: axRect(window), onScreenOnly: true) != nil {
                 break
             }
             Thread.sleep(forTimeInterval: 0.03)
@@ -619,6 +622,24 @@ func macHoldContractTest() throws {
     posted = []
     guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { false }), posted.isEmpty, try journalKeys() == [2] else {
         throw fail("A denied hold release changed the journal.")
+    }
+    // A release that never takes effect stays in the journal, so the next
+    // cleanup tries again; one that is lost once is sent again.
+    posted = []
+    guard !MacInputLedger.releaseKeys([2], poster: record, canPost: { true }, isDown: { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+        throw fail("A key still down was taken for released.")
+    }
+    posted = []
+    guard !MacInputLedger.recover(poster: record, canPost: { true }, isDown: { _, _ in true }), posted == [2, 2, 2], try journalKeys() == [2] else {
+        throw fail("Cleanup cleared the journal with a key still down.")
+    }
+    posted = []
+    guard MacInputLedger.recover(poster: record, canPost: { true }, isDown: { _, _ in posted.count < 2 }), posted == [2, 2], try journalKeys().isEmpty else {
+        throw fail("A lost key-up was not sent again.")
+    }
+    var pauses = 0
+    guard macReleaseUntilUp(send: {}, isUp: { true }, seen: { { pauses >= 8 } }, pause: { pauses += 1 }), pauses == 8 else {
+        throw fail("A release was confirmed before its event was handled.")
     }
     try MacInputLedger.save(["keys": [Int](), "buttons": [Int]()])
     guard downs == 0 else { throw fail("Cleanup produced a key-down.") }

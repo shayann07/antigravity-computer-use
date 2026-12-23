@@ -493,6 +493,26 @@ enum MacWorkerLifetime {
     }
 }
 
+// Sends key-ups or button-ups and returns true only once the window server
+// shows them all up. An event is handled some 40 ms after it is posted, and
+// one whose process exits before that is lost (19 of 19 in a test): the
+// release helper did exactly that, then cleared the journal, so the key stayed
+// down and every later cleanup read "nothing held". seen says that the events
+// of this round were handled; without it a state read too early could be the
+// one from before the press. A round is 200 ms; three stay well inside the
+// second for which another process waits for the input lock.
+func macReleaseUntilUp(rounds: Int = 3, send: () -> Void, isUp: () -> Bool, seen: () -> (() -> Bool), pause: () -> Void) -> Bool {
+    for _ in 0..<rounds {
+        let handled = seen()
+        send()
+        for n in 1...40 {
+            pause()
+            if (n >= 20 || handled()) && isUp() { return true }
+        }
+    }
+    return false
+}
+
 enum MacInputLedger {
     static var path: String { MacFence.file + ".inputs" }
     // Lock the pinned private directory itself, so unlinking a separate lock
@@ -571,17 +591,32 @@ enum MacInputLedger {
     // self-test, which records the events instead of sending them.
     static let systemPost: (CGEvent) -> Void = { markedEvent($0)?.post(tap: .cghidEventTap) }
     static let systemCanPost: () -> Bool = { CGPreflightPostEventAccess() }
+    static let systemIsDown: (Bool, Int) -> Bool = { isKey, n in
+        isKey ? CGEventSource.keyState(.hidSystemState, key: CGKeyCode(n))
+              : CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: UInt32(n)) ?? .left)
+    }
+    private static func confirmUp(_ events: [CGEvent], keys: [Int], buttons: [Int], poster: (CGEvent) -> Void, isDown: (Bool, Int) -> Bool) -> Bool {
+        if events.isEmpty { return true }
+        let types = Set(events.map { $0.type.rawValue }).compactMap { CGEventType(rawValue: $0) }
+        func counts() -> [UInt32] { types.map { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) } }
+        let wanted = types.map { t in UInt32(events.filter { $0.type == t }.count) }
+        return macReleaseUntilUp(
+            send: { for event in events { poster(event) } },
+            isUp: { !keys.contains { isDown(true, $0) } && !buttons.contains { isDown(false, $0) } },
+            seen: { let before = counts(); return { zip(zip(counts(), before), wanted).allSatisfy { $0.0 &- $0.1 >= $1 } } },
+            pause: { Thread.sleep(forTimeInterval: 0.005) })
+    }
     // keeping: keys of a live hold (between calls) that stay down; every other
     // key and every button is released. Callers outside the worker that owns
     // the hold (guardian, watchdog, --release-inputs, activate, clear_stop)
     // always pass nothing and release everything.
     static func recover(keeping: Set<Int> = [], location: () -> CGPoint? = { CGEvent(source: nil)?.location },
-                        poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost) -> Bool {
+                        poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
         do {
-            return try withLock { try recoverLocked(keeping: keeping, location: location, poster: poster, canPost: canPost) }
+            return try withLock { try recoverLocked(keeping: keeping, location: location, poster: poster, canPost: canPost, isDown: isDown) }
         } catch { return false }
     }
-    private static func recoverLocked(keeping: Set<Int>, location: () -> CGPoint?, poster: (CGEvent) -> Void, canPost: () -> Bool) throws -> Bool {
+    private static func recoverLocked(keeping: Set<Int>, location: () -> CGPoint?, poster: (CGEvent) -> Void, canPost: () -> Bool, isDown: (Bool, Int) -> Bool) throws -> Bool {
             let value = try read()
             let keys = value["keys"] as! [Int], lifted = keys.filter { !keeping.contains($0) }
             if lifted.isEmpty && (value["buttons"] as! [Int]).isEmpty { return true }
@@ -592,9 +627,10 @@ enum MacInputLedger {
             if !buttons.isEmpty && position == nil { return false }
             guard canPost() else { return false }
             let source = CGEventSource(stateID: .hidSystemState)
+            var releases: [CGEvent] = []
             for key in lifted {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
-                poster(event)
+                releases.append(event)
             }
             if !buttons.isEmpty {
                 // Never invent a screen position for a release: an up event at
@@ -603,25 +639,29 @@ enum MacInputLedger {
                 for button in buttons {
                     guard let event = CGEvent(mouseEventSource: source, mouseType: button == 0 ? .leftMouseUp : button == 1 ? .rightMouseUp : .otherMouseUp,
                                               mouseCursorPosition: position, mouseButton: CGMouseButton(rawValue: UInt32(button))!) else { return false }
-                    poster(event)
+                    releases.append(event)
                 }
             }
+            // The journal is the proof every later cleanup reads: keep it unless
+            // the keys and buttons are seen up.
+            guard confirmUp(releases, keys: lifted, buttons: buttons, poster: poster, isDown: isDown) else { return false }
             try save(["keys": keys.filter { keeping.contains($0) }, "buttons": [Int]()]); return true
     }
     // The hold thread's only output: key-ups for its own keys, posted directly
     // (the Stop fence is skipped by design, as recover does: letting go is
     // never refused), then the keys leave the journal. If the lock cannot be
     // had, the key-ups still go out and false says the journal is unconfirmed.
-    static func releaseKeys(_ keys: [Int], poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost) -> Bool {
+    static func releaseKeys(_ keys: [Int], poster: (CGEvent) -> Void = systemPost, canPost: () -> Bool = systemCanPost, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
         func lift() -> Bool {
             guard canPost() else { return false }
             let source = CGEventSource(stateID: .hidSystemState)
+            var releases: [CGEvent] = []
             for key in keys {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
                 event.flags = []
-                poster(event)
+                releases.append(event)
             }
-            return true
+            return confirmUp(releases, keys: keys, buttons: [], poster: poster, isDown: isDown)
         }
         do {
             return try withLock {

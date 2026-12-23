@@ -545,8 +545,11 @@ func resolveWindow(_ a: [String: Any]) throws -> (AXUIElement, pid_t, String, In
         if registry.isRetired(wantHandle) || a["__pid"] != nil || a["__started"] != nil {
             throw AxonError("identity_changed", "The target window handle is stale because the window closed or its identity changed. Run apps once to discover current windows; do not poll the stale handle.")
         }
-        throw AxonError("window_not_found", "No window matched hwnd/title.",
-                        "Call list_apps and pass an hwnd from its result.")
+        // Accessibility leaves out windows on other Spaces; the window server
+        // still lists them, but also lists closed windows an app keeps.
+        let known = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(truncatingIfNeeded: wantHandle)) as? [[String: Any]])?.isEmpty == false
+        throw AxonError("window_not_found", known ? "macOS does not show that window here now: it is on another Space or was closed. No Space was switched." : "No window matched hwnd/title.",
+                        known ? "Run apps once. If the window is not listed but the person still has it open, ask them to bring it to this Space." : "Call list_apps and pass an hwnd from its result.")
     }
     // A handle is only ever minted by enumerateWindows(), so any hwnd the
     // caller could legitimately know about was already in the registry
