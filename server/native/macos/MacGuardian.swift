@@ -553,6 +553,9 @@ final class MacGuardian: NSObject {
                 reply(result)
             default: reply(["allowed": false, "error": "unknown_guardian_operation"])
             }
+        } catch let failure as AxonError {
+            // The controller names a missing macOS permission instead of blaming the human.
+            reply(["allowed": false, "decision": "refused", "code": failure.code, "message": failure.message])
         } catch {
             reply(["allowed": false, "decision": "refused", "message": String(describing: error)])
         }

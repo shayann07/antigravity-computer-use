@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "65aa4ec75f047642d4bfe4103e02f2636eae2338d3cd81e6f8d0ef4a72321f22"
+      "sha256": "c9fa4d9dfbabf4e172956d36f7471ff9186581aa71b18e5a2961b47d8fb0803b"
     },
     {
       "path": "server/mcp.mjs",
@@ -592,7 +592,7 @@
     },
     {
       "path": "server/native/macos/MacGuardian.swift",
-      "sha256": "c5b5f69598b219ccf9db2719c85b38754bfe508a83f314115b0e14ff5ccadc62"
+      "sha256": "3f09e4d2759bb03edb5dfd90cc89523b1c73be3460d83175c2625c86c30530a7"
     },
     {
       "path": "server/native/macos/MacOperations.swift",
@@ -784,7 +784,7 @@
     },
     {
       "path": "docs/MACOS-QUALIFICATION.md",
-      "sha256": "01882b66155cd7f2170f492c99543e16965de0c02b03cff3511ed7b7841f12a5"
+      "sha256": "643e98ebb34a9d302964f543692d9b01955e3a5b3d5736f835cebb2a3c44a75b"
     },
     {
       "path": "tests/MacStorageMarkerWriter.swift",

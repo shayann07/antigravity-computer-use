@@ -323,6 +323,12 @@ export function approvalText(op,args={},w=null,label=''){
 
 export function hostLabelFor(caller){const fallback={host_name:'Computer Use'};if(!caller)return fallback;const h=caller.app?.path?caller.app:caller;const n=String(h.name||'').toLowerCase();const name=n.startsWith('codex')?'Codex':n.startsWith('chatgpt')?'ChatGPT':{claude:'Claude',antigravity:'Antigravity'}[h.group];return name?{host_name:name,host_path:h.path}:fallback;}
 
+// Why native controls did not approve. macOS controls refuse by themselves when a
+// system permission is missing; nobody was asked then, so nobody denied anything.
+export function approvalRefusal(answer,timedOut,denied){
+  if(answer.decision==='refused'&&answer.code==='mac_permissions_required')return [answer.code,answer.message];
+  return answer.decision==='timeout'?['approval_timeout',timedOut]:['permission_denied',denied];
+}
 export class Runtime {
   constructor({driver=null,guardian=null,sessions=null,latchFile=undefined,taskFile=undefined,permissionMode=process.env.AGCU_PERMISSION_MODE||'standalone',takeoverMode=process.env.AGCU_TAKEOVER_MODE||'manual'}={}){
     if(!['standalone','host-managed'].includes(permissionMode))throw new Error('Invalid startup permission mode');
@@ -743,7 +749,7 @@ export class Runtime {
       // message stays for controls that only show text.
       card:1,task:String(purpose).slice(0,500),notice:appNotice(this.guardian.stopHotkey),
       message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${w.path}\r\nPID ${w.pid}\r\n${tierText}\r\n\r\nTask: ${purpose}\r\n\r\n${appNotice(this.guardian.stopHotkey)}`});
-    if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Local application approval timed out.':'The human denied this application.');
+    if(!answer.allowed)fail(...approvalRefusal(answer,'Local application approval timed out.','The human denied this application.'));
     this.guardian.send({op:'attach',pid:this.driver.info?.pid});
     const current=await this.app(hwnd);if(appKey(current)!==key)fail('identity_changed','Application restarted during approval.');
     if(!this.token){this.sessionExpired=false;this.token=randomUUID();this.deadline=Date.now()+contract.session_ms;this.remaining=contract.action_budget;}
@@ -999,7 +1005,7 @@ export class Runtime {
       const filenameClipboard=op==='file_dialog'&&args.entry_method==='clipboard'?'\r\nFilename entry explicitly uses the local clipboard temporarily and restores preservable formats.\r\n':'';
       const answer=await this.guardian.prompt({kind:'action',hwnd:w?.hwnd,host_pid:this.driver.info?.pid,action_op:op,args:payload,label:preview.label||'',
         message:approvalText(op,args,w,preview.label)+(filenameClipboard?'\r\nThe file name goes in through your clipboard for a moment; it is put back afterwards.':'')});
-      if(!answer.allowed)fail(answer.decision==='timeout'?'approval_timeout':'permission_denied',answer.decision==='timeout'?'Sensitive operation approval timed out.':'Human denied the sensitive operation.');payload.__permit=answer.permit;
+      if(!answer.allowed)fail(...approvalRefusal(answer,'Sensitive operation approval timed out.','Human denied the sensitive operation.'));payload.__permit=answer.permit;
     }
     this.check();if(generation!==this.generation)fail('control_changed','Control state changed; observe again.');
     if(w&&appKey(await this.app(w.hwnd))!==appKey(w))fail('identity_changed','Approved process identity changed.');
@@ -1417,7 +1423,7 @@ export class Runtime {
     this.guardian.send({op:'attach',pid:this.driver.info.pid});
     payload.__worker_epoch=this.driver.epoch;
     const a=await this.guardian.prompt({kind:'action',host_pid:this.driver.info.pid,action_op:'launch',args:payload,label:'',message:approvalText('launch',{app:app+(payload.args?.length?' '+payload.args.join(' '):''),reason:args.reason})+'\r\nIt runs with your account\'s rights.'});
-    if(!a.allowed)fail(a.decision==='timeout'?'approval_timeout':'permission_denied',a.decision==='timeout'?'Application launch approval timed out.':'Human denied application launch.');
+    if(!a.allowed)fail(...approvalRefusal(a,'Application launch approval timed out.','Human denied application launch.'));
     this.check();const launchGeneration=this.generation;
     const result=await this.sessions.withInput('launch',{title:path.basename(app)},async()=>{
       this.check();if(launchGeneration!==this.generation)fail('control_changed','Cancelled before launch.');

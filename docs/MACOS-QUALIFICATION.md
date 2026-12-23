@@ -29,6 +29,7 @@ checkout build or a throwaway install, never the installed app.
 | `look` stopped a 3D game's camera when the hidden pointer reached the window's edge, and it could not be turned past that point | 659 of 900 px in a Safari game with a locked pointer, then 0 | 900 of 900 px twice in a row; the pointer never leaves the window |
 | The first `apps` list of a task left out running apps, and a semantic press of a button that opens a panel was reported as unknown: a 0.25 s limit meant for one check applied to every accessibility call (since 1.0.5) | 6 of 6 lists incomplete, 5 of 5 presses unknown | 5 of 5 complete, 5 of 5 confirmed |
 | After Antigravity quit with no task open, the next `ready` said to wait for a human, although nobody had pressed Stop | seen once with Antigravity, once with a simulated quit | the reply is `ready_again`; the second `ready` opens the task |
+| With a macOS permission missing, the reply said "The human denied this application" although nobody was asked | live, helper without Screen Recording and Input Monitoring | `mac_permissions_required` names the permissions; nothing sent |
 | Popover items past the window's edge could not be clicked | `bad_point` | clicked by index |
 | Recovery advice after an unconfirmed Stop named steps that did not work | tried state by state | `stop`, then `end` if refused, then `ready`; only permanently frozen controls need a restart |
 
@@ -74,7 +75,7 @@ the input itself was 74 ms.
 
 - Apple silicon, macOS 27, a second or mixed-scale display.
 - **Deny on the card for saving a file**: the person denied the app's own card before it, which uses the same refusal.
-- **Accessibility switched off during a task**: @@PERM@@
+- **Accessibility switched off during a task**: not done. Tested instead: a helper that never had Screen Recording or Input Monitoring; see the fault table. A click sent after Accessibility is withdrawn was not tried.
 
 ## 16 November 2026: issue #99 umbrella, Intel (in progress)
 
