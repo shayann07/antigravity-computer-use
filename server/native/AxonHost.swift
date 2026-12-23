@@ -861,7 +861,7 @@ func post(_ e: CGEvent?) throws {
     try MacInputLedger.withLock {
         try MacInputLedger.record(event, before: true)
         if event.type == .mouseMoved { try MacFence.approached() } else { try MacFence.dispatched() }
-        try MacInputLedger.deliver(event)
+        if MacInputLedger.arrived(event) { try MacInputLedger.record(event, before: false) }
     }
 }
 
@@ -1725,7 +1725,7 @@ func postRelease(_ e: CGEvent?) throws {
         throw AxonError("mac_permissions_required", "Native input permission was revoked. No further input was sent.")
     }
     try MacInputLedger.withLock {
-        try MacInputLedger.deliver(event)
+        if MacInputLedger.arrived(event) { try MacInputLedger.record(event, before: false) }
     }
 }
 

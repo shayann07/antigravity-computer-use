@@ -502,14 +502,14 @@ enum MacWorkerLifetime {
 // one from before the press. A round is about 200 ms; the clock ends it all well
 // inside the second for which another process waits for the input lock.
 func macReleaseUntilUp(rounds: Int = 3, send: () -> Void, isUp: () -> Bool, seen: () -> (() -> Bool), pause: () -> Void) -> Bool {
-    let started = MacDeadline.now
     for _ in 0..<rounds {
-        let handled = seen()
+        let handled = seen(), started = MacDeadline.now
         send()
         for n in 1...40 {
             pause()
-            if (n >= 20 || handled()) && isUp() { return true }
-            if MacDeadline.now &- started >= 700 { return false }
+            let spent = MacDeadline.now &- started
+            if (n >= 20 || spent >= 100 || handled()) && isUp() { return true }
+            if spent >= 200 { break }
         }
     }
     return false
@@ -589,14 +589,14 @@ enum MacInputLedger {
         } else { return }
         try save(value)
     }
-    // Posts one event and records it. A key-up or button-up leaves the journal
-    // only once it is seen up: Stop can end this process right after the post,
+    // Posts one event; true when the journal may record it as done. A key-up or
+    // button-up may only once it is seen up: Stop can end this process right after the post,
     // the event is then lost, and an empty journal would call that clean. One
     // not seen within 100 ms stays recorded, so the next cleanup sends it again.
-    static func deliver(_ event: CGEvent, poster: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }, isDown: (Bool, Int) -> Bool = systemIsDown) throws {
+    static func arrived(_ event: CGEvent, poster: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }, isDown: (Bool, Int) -> Bool = systemIsDown) -> Bool {
         let key = event.type == .keyUp
         guard key || [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type) else {
-            poster(event); try record(event, before: false); return
+            poster(event); return true
         }
         let number = Int(event.getIntegerValueField(key ? .keyboardEventKeycode : .mouseEventButtonNumber))
         let before = CGEventSource.counterForEventType(.hidSystemState, eventType: event.type), started = MacDeadline.now
@@ -604,9 +604,9 @@ enum MacInputLedger {
         while true {
             let late = MacDeadline.now &- started >= 100
             if (late || CGEventSource.counterForEventType(.hidSystemState, eventType: event.type) != before) && !isDown(key, number) {
-                try record(event, before: false); return
+                return true
             }
-            if late { return }
+            if late { return false }
             Thread.sleep(forTimeInterval: 0.0005)
         }
     }

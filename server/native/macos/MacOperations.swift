@@ -647,13 +647,11 @@ func macHoldContractTest() throws {
     guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 13, keyDown: false),
           let buttonUp = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left) else { throw fail("Cannot construct test events.") }
     var sent = 0
-    try MacInputLedger.save(["keys": [13], "buttons": [0]])
-    try MacInputLedger.deliver(keyUp, poster: { _ in sent += 1 }, isDown: { _, _ in true })
-    try MacInputLedger.deliver(buttonUp, poster: { _ in sent += 1 }, isDown: { _, _ in true })
-    guard sent == 2, try journalKeys() == [13], try MacInputLedger.read()["buttons"] as? [Int] == [0] else { throw fail("A release was cleared from the journal before it was seen up.") }
-    try MacInputLedger.deliver(keyUp, poster: { _ in }, isDown: { _, _ in false })
-    try MacInputLedger.deliver(buttonUp, poster: { _ in }, isDown: { _, _ in false })
-    guard try journalKeys().isEmpty, try MacInputLedger.read()["buttons"] as? [Int] == [] else { throw fail("A confirmed release stayed in the journal.") }
+    for event in [keyUp, buttonUp] {
+        guard !MacInputLedger.arrived(event, poster: { _ in sent += 1 }, isDown: { _, _ in true }) else { throw fail("A release still down may be cleared from the journal.") }
+        guard MacInputLedger.arrived(event, poster: { _ in sent += 1 }, isDown: { _, _ in false }) else { throw fail("A confirmed release would stay in the journal.") }
+    }
+    guard sent == 4 else { throw fail("A release was not posted exactly once.") }
     guard macStrokeRefusal("bad_point", pressed: false).message.contains("No input was sent"), !macStrokeRefusal("bad_point", pressed: true).message.contains("No input"),
           macStrokeRefusal("obscured", pressed: true).message.contains("No more input") else { throw fail("A stroke refusal says the wrong thing about what was sent.") }
     var pauses = 0
