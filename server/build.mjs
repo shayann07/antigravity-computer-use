@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { macToolProbe, publishMacBundle, macSDKFlags, macHudIconFiles, copyMacHudIcons, macCompilerLease, waitForMacCompilerWinner, macSigning, macSignArguments, macSigningLeaf } from './macos-build.mjs';
+import { macToolProbe, publishMacBundle, macSDKFlags, macHudIconFiles, copyMacHudIcons, macCompilerLease, macCompileMs, waitForMacCompilerWinner, macSigning, macSignArguments, macSigningLeaf } from './macos-build.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN_SOURCES = [
@@ -438,7 +438,7 @@ function ensureMacHost({ force = false, log = () => {} } = {}) {
     '-framework', 'ScreenCaptureKit',
     '-framework', 'Carbon',
     ...SOURCES,
-  ], { encoding: 'utf8', timeout: 600000 }); // slow Intel runners have taken over 120 s
+  ], { encoding: 'utf8', timeout: macCompileMs });
 
   log('macOS host compiler elapsed_ms=' + Math.round(performance.now()-compilationStarted));
   if (res.error) throw new BuildError('Could not run swiftc: ' + res.error.message, null);
@@ -451,7 +451,7 @@ function ensureMacHost({ force = false, log = () => {} } = {}) {
   }
   try { fs.chmodSync(temp, 0o755); } catch {}
   copyMacHudIcons(stagedApp);
-  fs.writeFileSync(path.join(stagedApp,'Contents','Info.plist'),'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.github.shayann07.antigravity-computer-use</string><key>CFBundleExecutable</key><string>AxonHost</string><key>CFBundleName</key><string>Antigravity Computer Use</string><key>CFBundleDisplayName</key><string>Antigravity Computer Use</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>');
+  fs.writeFileSync(path.join(stagedApp,'Contents','Info.plist'),'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.github.shayann07.antigravity-computer-use</string><key>CFBundleExecutable</key><string>AxonHost</string><key>CFBundleName</key><string>Antigravity Computer Use</string><key>CFBundleDisplayName</key><string>Antigravity Computer Use</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleAllowMixedLocalizations</key><true/><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>');
   const signed=spawnSync('/usr/bin/codesign',macSignArguments(signing,stagedApp),{encoding:'utf8',timeout:30000});
   if(signed.status!==0)throw new BuildError(signing?'Signing the native Mac helper with the requested certificate failed.':'Ad-hoc signing of the native Mac helper failed.',signed.stderr||signed.stdout);
   verifyApp(stagedApp);

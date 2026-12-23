@@ -748,7 +748,7 @@ export class Runtime {
       // their own look at the window); task and notice are its detail text.
       // message stays for controls that only show text.
       card:1,task:String(purpose).slice(0,500),notice:appNotice(this.guardian.stopHotkey),
-      message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${w.path}\r\nPID ${w.pid}\r\n${tierText}\r\n\r\nTask: ${purpose}\r\n\r\n${appNotice(this.guardian.stopHotkey)}`});
+      message:`Allow this application for this session?\r\n\r\n${w.title}\r\n${tierText}\r\n\r\nTask: ${String(purpose).replace(/\s+/g,' ')}\r\n\r\nLocation: ${w.path}\r\n\r\n${appNotice(this.guardian.stopHotkey)}`});
     if(!answer.allowed)fail(...approvalRefusal(answer,'Local application approval timed out.','The human denied this application.'));
     this.guardian.send({op:'attach',pid:this.driver.info?.pid});
     const current=await this.app(hwnd);if(appKey(current)!==key)fail('identity_changed','Application restarted during approval.');

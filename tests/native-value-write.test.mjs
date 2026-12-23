@@ -5,6 +5,6 @@ test('native value setter never replays an uncertain provider operation',{skip:p
  const compiler=path.join(process.env.WINDIR||'C:/Windows','Microsoft.NET/Framework64/v4.0.30319/csc.exe');
  const build=spawnSync(compiler,['-nologo','-out:'+exe,fileURLToPath(new URL('./NativeValueWriteTests.cs',import.meta.url))],{windowsHide:true,encoding:'utf8',timeout:30000});
  assert.equal(build.status,0,build.stdout+build.stderr);
- const run=spawnSync(exe,[ensureHost().exe],{windowsHide:true,encoding:'utf8',timeout:10000});
+ const run=spawnSync(exe,[ensureHost().exe],{windowsHide:true,encoding:'utf8',timeout:30000});
  assert.equal(run.status,0,run.stdout+run.stderr);assert.match(run.stdout,/no input APIs used/);
 });

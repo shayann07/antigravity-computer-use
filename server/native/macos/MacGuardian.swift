@@ -505,13 +505,9 @@ final class MacGuardian: NSObject {
                     // its tag from the same tier that is granted below. Any other
                     // tier, or a failed identity lookup, keeps the text card.
                     var card: MacPromptCardView?
-                    if kind == "app", int(message["card"], 0) == 1, let path = identity?["path"] as? String, let pid = identity?["pid"] as? Int,
+                    if kind == "app", int(message["card"], 0) == 1, let path = identity?["path"] as? String,
                        let app = MacPromptApp.make(tier: str(message["tier"]) ?? "full", name: MacPromptApp.appName(path), conversation: handle != nil) {
-                        let line: (String, String) -> String = { field, lead in
-                            let text = (str(message[field]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            return text.isEmpty ? "" : lead + String(text.prefix(2000))
-                        }
-                        card = MacPromptCardView(app: app, host: visuals.hostName, details: path + "\nPID \(pid)" + line("task", "\n\nTask: ") + line("notice", "\n\n"))
+                        card = MacPromptCardView(app: app, host: visuals.hostName, details: MacPromptCardView.appDetail(path: path, task: str(message["task"]) ?? "", notice: str(message["notice"]) ?? ""))
                     }
                     allowed = MacAccessPrompt.run(message: request,
                                                   fallback: kind == "app" ? "Allow this app for this session?" : "Allow one sensitive action?",

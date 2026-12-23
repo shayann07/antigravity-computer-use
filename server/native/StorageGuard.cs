@@ -18,9 +18,9 @@ using System.Reflection;
 [assembly: AssemblyCompany("antigravity-computer-use (github.com/shayann07/antigravity-computer-use)")]
 [assembly: AssemblyProduct("antigravity-computer-use")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Antigravity Computer Use contributors. MIT License.")]
-[assembly: AssemblyVersion("2.0.3.0")]
-[assembly: AssemblyFileVersion("2.0.3.0")]
-[assembly: AssemblyInformationalVersion("2.0.3")]
+[assembly: AssemblyVersion("2.0.4.0")]
+[assembly: AssemblyFileVersion("2.0.4.0")]
+[assembly: AssemblyInformationalVersion("2.0.4")]
 
 internal static class StorageGuard {
     static readonly SecurityIdentifier Me=WindowsIdentity.GetCurrent().User;

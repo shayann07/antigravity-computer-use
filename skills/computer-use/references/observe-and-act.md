@@ -9,7 +9,8 @@ Read this for the detail behind the command table in SKILL.md: targets, batches,
 - Clicks move the real animated pointer by default, including named/index targets. They retain observation-scoped resolution and native ownership and visibility checks.
   Use `--physical false` only when an accessible control requires a semantic action; it may leave the pointer stationary. `set_value`, invoke and other semantic actions need not move it. Do not claim pointer movement for a semantic action.
 - Combine predictable steps in one bounded `run` with 1–8 `--step` groups. The runtime observes between steps, resolves names from fresh state, and stops on the first failure. Do not guess future indexes or pixel positions across layout changes.
-  Root owner/frame/reason precede the first group. The last step returns an image by default; use `--no-image` explicitly when appropriate.
+  Root owner/frame/reason precede the first group. The last step returns an image by default; to skip it, put `--no-image` inside that last `--step` group. Before the first `--step` it is refused.
+  `focus`, `close_window` and `wait_change` steps take no image flag. In a steps file, use `"observe":{"with_image":false}` on the last step, or `"with_image":false` on a `wait`.
   Add `--images all` before the first group to get a screenshot after every step (in `batch.completed[N].image`), for example to show the state between two steps.
   Add `--optional` to a step that may not apply, such as a banner that is not always there. If its target is missing, ambiguous or covered, or its `wait` is not met, it is reported in `batch.completed` with `optional_skipped: true` and the batch goes on. Any other failure still stops the batch.
 - If a click opens hover UI (a panel or tooltip that follows the pointer) that would cover the next screenshot, add `--park-cursor` to the click: the pointer goes back to where it was once the click lands.

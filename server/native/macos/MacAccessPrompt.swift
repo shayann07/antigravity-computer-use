@@ -128,7 +128,7 @@ struct MacPromptApp: Equatable {
 
 // The app row over the request text: the line under the heading, a plate with
 // the app's name, its sentence and the tier tag (a word plus the two-step
-// mark, so it never rests on colour), then path, PID, task and notice as text
+// mark, so it never rests on colour), then task, location and notice as text
 // that scrolls past promptBodyMost.
 final class MacPromptAppBody: NSView, MacPromptBody {
     let app: MacPromptApp
@@ -229,6 +229,16 @@ final class MacPromptCardView: NSView {
     var secondsLeft: Int = -1
     override var isFlipped: Bool { true }
 
+    // What the app card says under its row: what the agent wants, then where the
+    // app really is (its bundle, not the program inside), then the notice. The
+    // task is the agent's own text, so it stays one paragraph and cannot draw a
+    // Location line of its own.
+    static func appDetail(path: String, task: String, notice: String) -> String {
+        let ask = String(task.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(2000))
+        let place = path.range(of: ".app/", options: .backwards).map { String(path[..<$0.lowerBound]) + ".app" } ?? path
+        let note = String(notice.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        return (ask.isEmpty ? "" : "Task: \(ask)\n\n") + "Location: \(place)" + (note.isEmpty ? "" : "\n\n" + note)
+    }
     // The first line of the request is the title; the rest is shown whole.
     static func split(_ message: String, fallback: String) -> (title: String, body: String) {
         let text = message.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -406,7 +416,7 @@ enum MacAccessPrompt {
     // The bench's pictures: the same view, drawn offscreen. Writes PNGs.
     static func preview(to directory: String) throws -> [String] {
         let samples: [(String, String, (MacPromptCardView) -> Void)] = [
-            ("app", "Allow this application for this session?\n\nMeeting notes — TextEdit\n/System/Applications/TextEdit.app/Contents/MacOS/TextEdit\nPID 18244\nAccess: full.\n\nTask: Type the meeting notes into TextEdit and save them.\n\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Control+Option+F12 stops.", { _ in }),
+            ("app", "Allow this application for this session?\n\nMeeting notes — TextEdit\nAccess: full.\n\nTask: Type the meeting notes into TextEdit and save them.\n\nLocation: /System/Applications/TextEdit.app/Contents/MacOS/TextEdit\n\nIts screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Control+Option+F12 stops.", { _ in }),
             ("action-long", "Save a file?\nSave as /Users/owner/Documents/P…ong-folder-name-that-has-no-spaces-anywhere/meeting.txt.\n\nWhy: " + String(repeating: "Save the notes as meeting.txt in Documents. ", count: 4).trimmingCharacters(in: .whitespaces) + "\n\nOnly you can allow this.", { _ in }),
             ("launch", "Open an app?\n\nOpen /System/Applications/Calculator.app.\n\nWhy: Open Calculator to check the totals.\n\nOnly you can allow this.", { _ in }),
             ("action-countdown", "Save a file?\n\nSave as /Users/owner/Documents/meeting.txt in TextEdit.\n\nWhy: Save the notes.\n\nOnly you can allow this.", { $0.secondsLeft = 5 }),
@@ -419,11 +429,11 @@ enum MacAccessPrompt {
         let notice = "Its screenshots and accessibility text go to Antigravity's configured model. Ordinary actions run autonomously. Consequential effects need a separate confirmation. Your real mouse/keyboard will be used. Esc or Ctrl+Alt+F12 stops. Use a disposable account/VM for important data."
         let rows: [(String, MacPromptCardView)] = [
             ("row-full", MacPromptCardView(app: MacPromptApp.make(tier: "full", name: "TextEdit", conversation: true)!, host: "Antigravity",
-                details: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit\nPID 18244\n\nTask: Type the meeting notes into TextEdit and save them.\n\n" + notice)),
+                details: MacPromptCardView.appDetail(path: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", task: "Type the meeting notes into TextEdit and save them.", notice: notice))),
             ("row-click", MacPromptCardView(app: MacPromptApp.make(tier: "click", name: "Terminal", conversation: false)!, host: "Antigravity",
-                details: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\nPID 912\n\nTask: Read the build log.\n\n" + notice)),
+                details: MacPromptCardView.appDetail(path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", task: "Read the build log.", notice: notice))),
             ("row-long", MacPromptCardView(app: MacPromptApp.make(tier: "full", name: "A very long application display name that keeps going", conversation: true)!, host: "",
-                details: "/Applications/Long.app/Contents/MacOS/Long\nPID 4242\n\nTask: " + String(repeating: "Fill in every field of the long form and check each total. ", count: 9) + "\n\n" + notice)),
+                details: MacPromptCardView.appDetail(path: "/Applications/Long.app/Contents/MacOS/Long", task: String(repeating: "Fill in every field of the long form and check each total. ", count: 9), notice: notice))),
         ]
         let cards = samples.map { sample -> (String, MacPromptCardView) in
             let view = MacPromptCardView(message: sample.1, fallback: "Computer Use needs your answer"); sample.2(view); return (sample.0, view)
