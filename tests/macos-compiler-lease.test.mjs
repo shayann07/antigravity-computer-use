@@ -1,6 +1,6 @@
 // Transport/ownership fixtures only: no compiler, native input or UI is run.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';
-import {testDirectory} from './paths.mjs';import {macCompilerLease,waitForMacCompilerWinner} from '../server/macos-build.mjs';
+import {testDirectory} from './paths.mjs';import {macCompilerLease,macCompileMs,macWinnerWaitMs,waitForMacCompilerWinner} from '../server/macos-build.mjs';
 import {EventEmitter} from 'node:events';
 
 function fixture(t,source){
@@ -61,5 +61,7 @@ test('winner waiting returns only an independently accepted cache entry and neve
  assert.equal(waitForMacCompilerWinner(()=>++checked===2?verified:null,{timeoutMs:500}),verified);assert.equal(checked,2);
  assert.throws(()=>waitForMacCompilerWinner(()=>{throw Error('invalid signature');},{timeoutMs:500}),/invalid signature/);
  assert.throws(()=>waitForMacCompilerWinner(()=>null,{timeoutMs:1}),e=>e.code==='macos_build_winner_timeout');
- for(const timeoutMs of [0,NaN,Infinity,150001])assert.throws(()=>waitForMacCompilerWinner(()=>assert.fail(),{timeoutMs}));
+ // A waiting build outlasts the longest compile it may be waiting for.
+ assert.ok(macWinnerWaitMs>macCompileMs);assert.match(fs.readFileSync(new URL('../server/build.mjs',import.meta.url),'utf8'),/timeout: macCompileMs \}/);
+ for(const timeoutMs of [0,NaN,Infinity,macWinnerWaitMs+1])assert.throws(()=>waitForMacCompilerWinner(()=>assert.fail(),{timeoutMs}));
 });

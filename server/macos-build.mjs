@@ -67,8 +67,12 @@ export function macCompilerLease(directory,{helper=buildMacStorage(),spawnProces
   if(released||!live()||current.isSymbolicLink()||current.dev!==rootInfo.dev||current.ino!==rootInfo.ino||lines.length!==1)fail('macos_build_lease_lost');
  }};
 }
-export function waitForMacCompilerWinner(check,{timeoutMs=150000}={}){
- if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>150000)throw Error('Invalid source-build winner bound');
+// Slow Intel machines have taken almost three minutes to compile the host. A
+// second build waits past the compile's own limit, plus time to sign, so it
+// never gives up on a build that is still allowed to finish.
+export const macCompileMs=600000,macWinnerWaitMs=macCompileMs+60000;
+export function waitForMacCompilerWinner(check,{timeoutMs=macWinnerWaitMs}={}){
+ if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>macWinnerWaitMs)throw Error('Invalid source-build winner bound');
  const deadline=performance.now()+timeoutMs;
  while(performance.now()<deadline){const winner=check();if(winner)return winner;syncPause(25);}
  throw Object.assign(Error('Another source build did not publish a verified host within its bound. Inspect that build before retrying.'),{code:'macos_build_winner_timeout'});

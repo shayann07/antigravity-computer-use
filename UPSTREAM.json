@@ -5,7 +5,7 @@
     {
       "path": "server/build.mjs",
       "upstream_sha256": "81260b378fffb46573cfe475a3a336930113c8abc465d3d278bbb0851d8a4377",
-      "local_sha256": "e0d9c6f45f28fd206aab833251b42e61c1ba3fe56e0a25536bbec84b9e5e950b",
+      "local_sha256": "462beb19314662066a52ebe84df4ae8940ffcda792b4d5c52dfc54b38464bffb",
       "modified": true
     },
     {
@@ -576,7 +576,7 @@
     },
     {
       "path": "server/macos-build.mjs",
-      "sha256": "814a10913015eabe9b1d42137497c93b71176ffdc1c44853318daeccf96e4a9c"
+      "sha256": "4f85e1bd6a2ba962a8b5d3cd7f9e7b345b8cf2ff4dc1db4ca74be8fb5bbab162"
     },
     {
       "path": "tests/platform-contract.test.mjs",
@@ -964,7 +964,7 @@
     },
     {
       "path": "tests/macos-compiler-lease.test.mjs",
-      "sha256": "c6c639c6196c697b7272724abd91f79976f0423982335f0686dab6286efa711d"
+      "sha256": "06459355338b2dcaedbf21a1d8b34ea135f82d408716acf4d1ed2c8f34030660"
     },
     {
       "path": "docs/MACOS-CONSENT-TAKEOVER.md",

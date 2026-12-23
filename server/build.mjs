@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { macToolProbe, publishMacBundle, macSDKFlags, macHudIconFiles, copyMacHudIcons, macCompilerLease, waitForMacCompilerWinner, macSigning, macSignArguments, macSigningLeaf } from './macos-build.mjs';
+import { macToolProbe, publishMacBundle, macSDKFlags, macHudIconFiles, copyMacHudIcons, macCompilerLease, macCompileMs, waitForMacCompilerWinner, macSigning, macSignArguments, macSigningLeaf } from './macos-build.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN_SOURCES = [
@@ -438,7 +438,7 @@ function ensureMacHost({ force = false, log = () => {} } = {}) {
     '-framework', 'ScreenCaptureKit',
     '-framework', 'Carbon',
     ...SOURCES,
-  ], { encoding: 'utf8', timeout: 600000 }); // slow Intel runners have taken over 120 s
+  ], { encoding: 'utf8', timeout: macCompileMs });
 
   log('macOS host compiler elapsed_ms=' + Math.round(performance.now()-compilationStarted));
   if (res.error) throw new BuildError('Could not run swiftc: ' + res.error.message, null);
