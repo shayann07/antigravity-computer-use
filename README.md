@@ -110,7 +110,7 @@ Run `macos-bundle/install.command`, then `Setup.Mac.Permissions.command`. [Mac g
 Defender can flag `AxonHost.exe` as `Trojan:Win32/Wacatac.B!ml`. The `!ml` means a
 machine-learning guess, not a known threat: AxonHost is unsigned, and it does what
 remote-control malware also does (reads windows, takes screenshots, sends mouse and
-keyboard input). Code signing through the SignPath Foundation is in progress ([#149](https://github.com/shayann07/antigravity-computer-use/issues/149)).
+keyboard input). The Windows programs are not code-signed yet ([#149](https://github.com/shayann07/antigravity-computer-use/issues/149)).
 
 If Defender removes `AxonHost.exe` before or after you install, you usually don't need to do
 anything: the installer and the app rebuild it from the C# source included in the download,
