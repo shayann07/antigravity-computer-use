@@ -1,12 +1,9 @@
 # Code signing policy
 
 Status: Windows binaries (`AxonHost.exe`, `StorageGuard.exe`) are not yet
-Authenticode-signed. We have applied to the SignPath Foundation for free
-open-source code signing. Until that is approved, verify downloads against
-`SHA256SUMS` on the release page. See issue #149.
-
-Once approved: free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
+Authenticode-signed, and there is no certificate for them yet. Verify downloads
+against `SHA256SUMS` on the release page. See issue #149. The rest of this page
+is the policy that applies once there is a certificate.
 
 ## What gets signed
 
