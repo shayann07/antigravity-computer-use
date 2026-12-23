@@ -233,3 +233,27 @@ test('mac: only a Stop the service gave itself while idle is recorded as asked b
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
  }
 });
+
+test('mac: shutting down keeps the record of an unasked Stop, and never makes one',async()=>{
+ const {Runtime}=await import('../server/runtime.mjs');const {EventEmitter}=await import('node:events');
+ for(const [first,recorded] of [[{ownershipLost:true},true],[{},false]]){
+  const {dir}=fixture('mac-unasked-close-'),file=path.join(dir,'emergency.stop');
+  try{
+   const guardian=new EventEmitter();guardian.requiresStopAcknowledgement=true;guardian.send=()=>false;guardian.stopAcknowledged=async()=>{throw Error('controls gone');};guardian.close=async()=>{};
+   const r=new Runtime({guardian,driver:{inputMayBeHeld:false,async abort(){}},sessions:{register(){},close(){}},latchFile:file,taskFile:null,guardFile:path.join(dir,guard)});
+   r.platform='darwin';await r.stop(first).catch(()=>{});await r.close().catch(()=>{});
+   assert.equal(readStopLatch(file).unconfirmed,true);assert.equal(fs.existsSync(file+'.unasked'),recorded);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
+});
+
+test('mac: a stop command that finds no service still erases the record of an unasked Stop',{skip:process.platform!=='darwin'},async()=>{
+ const {spawnSync}=await import('node:child_process');const {fileURLToPath}=await import('node:url');
+ const {dir}=fixture('mac-unasked-cold-'),file=path.join(dir,'emergency.stop');
+ try{
+  persistRecoveryStop(file,guard,{unconfirmed:true,nonce:'f'.repeat(32)});recordUnaskedStop(file,'f'.repeat(32));
+  const run=command=>spawnSync(process.execPath,[fileURLToPath(new URL('../scripts/desktop.mjs',import.meta.url)),command],{encoding:'utf8',env:{...process.env,AGCU_DATA_DIR:dir}});
+  run('status');assert.equal(fs.existsSync(file+'.unasked'),true);
+  assert.match(run('stop').stdout,/no_session/);assert.equal(fs.existsSync(file+'.unasked'),false);assert.equal(readStopLatch(file).unconfirmed,true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

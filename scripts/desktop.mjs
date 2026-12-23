@@ -15,7 +15,7 @@ import {reportDraft,reportSubmit,reportNever,CATEGORIES} from './agent-report.mj
 import {scheduleUpdates} from '../server/auto-update.mjs';
 import {Incidents} from '../server/incidents.mjs';
 import {desktopCommand} from './install.mjs';
-import {recoveryAdvice,recordedProcessAlive,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
+import {clearUnaskedStop,recoveryAdvice,recordedProcessAlive,persistStopLatch,readStopLatch} from '../server/recovery.mjs';
 import {withRecovery} from '../server/recovery-guide.mjs';
 import {runPlan,loadPlan} from '../server/plan-runner.mjs';
 import {superviseSidecar,sidecarEnabled,waitForSidecarController,markSupervisor,sidecarWaitMs} from './sidecar-supervision.mjs';
@@ -367,6 +367,8 @@ export async function main(){
     }
     throw Error('Native session did not start; run the service in foreground for diagnostics.');
   }
+  // Asked for, even when no service can hear it: the next ready must not say that nobody pressed Stop.
+  if(command==='stop'&&process.platform==='darwin')try{clearUnaskedStop(path.join(dataDir(),'emergency.stop'));}catch{}
   if(!fs.existsSync(file)){
     if(command==='status'){const latch=readStopLatch(path.join(dataDir(),'emergency.stop'));printReply({ok:true,state:latch?'stopped':'not_running',...(latch?.unconfirmed?{control_reason:'guardian_stop_unconfirmed'}:{}),...(latch?.invalid?{control_reason:'stop_persistence_failed'}:{}),build_version:VERSION,build_id:BUILD_ID,reconnect_required:true});return;}
     throw Object.assign(Error(noSessionMessage()),{code:'no_session'});

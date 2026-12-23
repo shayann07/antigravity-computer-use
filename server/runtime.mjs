@@ -1523,10 +1523,11 @@ export class Runtime {
   }
   // ownershipLost: the service stops itself, nobody asked. Recorded (macOS) only
   // when nothing was open or stopped before; any requested Stop erases the record.
-  async stop({ownershipLost=false}={}){
+  // retry: close() asks again for a Stop already on record; who asked stays as it was.
+  async stop({ownershipLost=false,retry=false}={}){
     this.callerHost=null;
     const mac=(this.platform??process.platform)==='darwin'&&!!this.latchFile;
-    if(!ownershipLost){this.unaskedStop=false;if(mac)try{clearUnaskedStop(this.latchFile);}catch{}}
+    if(!ownershipLost&&!retry){this.unaskedStop=false;if(mac)try{clearUnaskedStop(this.latchFile);}catch{}}
     if(this.stopping)return this.stopping;
     if(ownershipLost)this.unaskedStop=mac&&this.state==='idle'&&this.taskOpen!==true&&!readStopLatch(this.latchFile);
     const priorUnconfirmed=this.lastControlReason==='guardian_stop_unconfirmed';
@@ -1623,7 +1624,7 @@ export class Runtime {
     if((this.platform??process.platform)==='darwin'&&this.state==='stopped'&&this.taskOpen===false&&this.driver?.inputMayBeHeld!==true&&!this.guardian.proc&&!this.guardian.starting&&this.guardian.lastExit&&this.latchFile){
       try{const latch=readStopLatch(this.latchFile);settledExit=!!latch&&latch.unconfirmed!==true&&latch.invalid!==true;}catch{}
     }
-    if(!normal&&!confirmedStop&&!settledExit)await this.stop();else await this.driver.abort?.();
+    if(!normal&&!confirmedStop&&!settledExit)await this.stop({retry:true});else await this.driver.abort?.();
     await this.guardian.close({normal});this.sessions.close();
   }
 }
