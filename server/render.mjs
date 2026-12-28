@@ -197,12 +197,30 @@ export function excludeSubtrees(nodes, indices) {
 // lives in one function because blindTreeNote decides "the tree came back with
 // nothing in it" from the same rule: if the two ever drifted apart, the note
 // and the listing under it would contradict each other.
+// Generic container and decorative roles that Chromium/Electron UIA frequently
+// mark with Invoke or Scroll (via event delegation or CSS overflow) even when
+// they carry no name, meaningful id, text, landmark, or widget state.
+const NOISE_WRAPPER_ROLES = new Set(['Unknown', 'Group', 'Pane', 'Image']);
+const PASSIVE_ACTIONS = new Set(['Invoke', 'Scroll']);
+
+function hasState(st) {
+  return Boolean(st && (st.disabled || st.focused || st.toggle || st.selected === true || st.expand || st.value !== undefined));
+}
+
 function describable(n) {
-  const acts = (n.patterns || []).some((p) => ACTIONABLE.has(p));
+  const acts = (n.patterns || []).filter((p) => ACTIONABLE.has(p));
   const name = flat(n.name);
   const txt = flat(n.text);
-  if (!name && !n.aid && !txt && !acts && !n.landmark) return false;
-  if (n.role === 'Text' && !n.aid && !acts && SEPARATOR.test(name) && !txt) return false;
+  if (!name && !n.aid && !txt && !acts.length && !n.landmark) return false;
+  if (n.role === 'Text' && !n.aid && !acts.length && SEPARATOR.test(name) && !txt) return false;
+  const meaningfulAid = n.aid && !/^view_\d+$/.test(n.aid);
+  if (
+    NOISE_WRAPPER_ROLES.has(n.role)
+    && !name && !meaningfulAid && !txt && !n.landmark && !hasState(n.state)
+    && acts.length > 0 && acts.every((p) => PASSIVE_ACTIONS.has(p))
+  ) {
+    return false;
+  }
   return true;
 }
 
