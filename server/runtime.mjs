@@ -9,7 +9,7 @@ import {Guardian} from './guardian.mjs';
 import {Sessions} from './sessions.mjs';
 import {dataDir,ensureHost} from './build.mjs';
 import {classify,TIER,accessTier,accessRefusal,resolveCallerHost} from './policy.mjs';
-import {renderSnapshot,subtreeNodes,blindTreeNote} from './render.mjs';
+import {renderSnapshot,buildRows,renderDelta,leanNodes,subtreeNodes,blindTreeNote} from './render.mjs';
 import {targetImageSize} from './upstream-utils.mjs';
 import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
@@ -396,7 +396,7 @@ export class Runtime {
       if(reason==='guardian_unresponsive'&&!persistenceFailure(this.lastControlReason))this.lastControlReason='guardian_stop_unconfirmed';
       if(reason==='guardian_exited'&&this.privateDataStorage===true)new Incidents(dataDir()).recordSerialized('computer_guardian',{state:s,error:{code:'guardian_exited'},guardian_exit:this.guardian.lastExit}).catch(()=>{this.diagnosticError='private_diagnostic_storage_unavailable';});
       if(s!=='active'){
-        this.generation++;this.frames.clear();
+        this.generation++;this.frames.clear();this.lastTrees?.clear();
         if(s==='stopped'||s==='idle'){this.grants.clear();this.token='';}
         if(s==='stopped'||s==='paused')this.driver.abort?.().catch(()=>{});
       }
@@ -407,7 +407,7 @@ export class Runtime {
         if(this.latchFile&&readStopLatch(this.latchFile))return;
         this.state='idle';
       }
-      this.frames.clear();this.lastControlReason=source==='host_resume'?'host_authorized_resume':'human_resume';if(this.state==='active')this.deadline=Date.now()+contract.session_ms;
+      this.frames.clear();this.lastTrees?.clear();this.lastControlReason=source==='host_resume'?'host_authorized_resume':'human_resume';if(this.state==='active')this.deadline=Date.now()+contract.session_ms;
     });
   }
   stamp(){return {__session:this.token};}
@@ -814,6 +814,8 @@ export class Runtime {
     this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
     const metadata={...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started};
     const query=String(args.query||'').trim().toLowerCase();
+    const interactiveOnly=args.interactive_only===true;
+    const wantDelta=args.delta===true;
     // Query the larger bounded tree before filtering; a compact reply must not
     // prevent discovery of controls late in a real application's hierarchy.
     // Recompute after grant/identity work so it cannot leave the native walk
@@ -826,19 +828,28 @@ export class Runtime {
     // Keep transport grace bounded and proportional. A full extra second per
     // observation dominates short waits and makes the caller's deadline look
     // much slower than the native walk itself.
-    const tree=(await this.driver.call('snapshot',{...metadata,max_nodes:Math.min(args.max_nodes||(query?500:160),500),...(walkBudget!==null?{time_budget_ms:walkBudget}:{})},walkBudget!==null?{timeoutMs:walkBudget+100}:undefined)).result;
-    const nodes=queryNodes(tree.nodes,query);
+    const tree=(await this.driver.call('snapshot',{...metadata,max_nodes:Math.min(args.max_nodes||(query||interactiveOnly?500:160),500),...(walkBudget!==null?{time_budget_ms:walkBudget}:{})},walkBudget!==null?{timeoutMs:walkBudget+100}:undefined)).result;
+    const queried=queryNodes(tree.nodes,query);
+    const nodes=interactiveOnly?leanNodes(queried):queried;
     const rowLimit=Math.min(args.max_nodes||80,500);
     // This marks known loss, not proof that every visual error is accessible.
     let treeIncomplete=!!tree.truncated||!!tree.time_budget_ms||nodes.some(n=>n.text_unread);
-    const rendered=renderSnapshot(tree,{maxRows:rowLimit,textLimit:160,nodes,onCoverage:({rowsOmitted})=>{treeIncomplete||=rowsOmitted;}})
-      .replaceAll('raise max_nodes or use interactive_only','use query or raise max_nodes up to 500')
-      .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query to return matching controls, or max_nodes up to 500 for more rows.]');
+    const rendered=renderSnapshot(tree,{maxRows:rowLimit,textLimit:160,nodes,lean:interactiveOnly,onCoverage:({rowsOmitted})=>{treeIncomplete||=rowsOmitted;}})
+      .replaceAll('raise max_nodes or use interactive_only','use query, interactive_only or raise max_nodes up to 500')
+      .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query, interactive_only, delta or max_nodes up to 500 for a smaller view.]');
+    const stableHost=this.driver?.info?.stable===true;
+    const key=appKey(w);
+    const viewSig=JSON.stringify({query,interactiveOnly});
+    const lastTrees=(this.lastTrees??=new Map());
+    const built=stableHost&&!treeIncomplete?buildRows(tree,{textLimit:160,nodes}):null;
+    const prevTree=wantDelta&&built?lastTrees.get(handle):null;
+    const delta=prevTree&&!prevTree.incomplete&&prevTree.key===key&&prevTree.workerEpoch===workerEpoch&&prevTree.sig===viewSig&&Date.now()-prevTree.at<10*60_000
+      ?renderDelta(tree,prevTree.rows,built,{since:prevTree.sid}):null;
     const capturedMono=performance.now();
     // The frame is single-use and expires after contract.frame_ms; the whole
     // control session ends at its deadline, whichever comes first.
     const sessionLeft=Number.isFinite(this.deadline)?Math.max(0,this.deadline-Date.now()):null;
-    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
+    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:delta??rendered,tree_incomplete:treeIncomplete,elements:nodes};
     let image;
     if(args.with_image!==false){
       const prepareBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now())))+1000:null;
@@ -871,7 +882,13 @@ export class Runtime {
     for(const [id,frame] of this.frames){const age=Date.now()-frame.at,monoAge=Object.hasOwn(frame,'atMono')?performance.now()-frame.atMono:null;if(!Number.isFinite(frame.at)||!Number.isFinite(age)||age<0||age>contract.frame_ms||(monoAge!==null&&(!Number.isFinite(frame.atMono)||!Number.isFinite(monoAge)||monoAge<0||monoAge>contract.frame_ms))||frame.workerEpoch!==workerEpoch)this.frames.delete(id);}
     while(this.frames.size>=16)this.frames.delete(this.frames.keys().next().value);
     // A zoomed picture is view-only: pixel targets need a full-window image.
-    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
+    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key,snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes,viewInteractiveOnly:interactiveOnly});
+    if(built){
+      lastTrees.set(handle,{sid:tree.snapshot_id||'prev',rows:built.rows,key,workerEpoch,sig:viewSig,incomplete:false,at:response.at});
+      while(lastTrees.size>16)lastTrees.delete(lastTrees.keys().next().value);
+    }else{
+      lastTrees.delete(handle);
+    }
     return {metadata:response,image};
   }
   async action(op,args){
@@ -1262,7 +1279,7 @@ export class Runtime {
     const until=performance.now()+budget;
     do {
       this.check();
-      observations++;let latest;try{latest=await this.observe({hwnd:args.hwnd,with_image:false,query:baseline.viewQuery,max_nodes:baseline.viewMaxNodes,reason:args.reason,native_snapshot_deadline:until,require_native_budget:true});}catch(error){throw attachWaitMetrics(error,started,budget,observations);}
+      observations++;let latest;try{latest=await this.observe({hwnd:args.hwnd,with_image:false,query:baseline.viewQuery,max_nodes:baseline.viewMaxNodes,...(baseline.viewInteractiveOnly?{interactive_only:true}:{}),reason:args.reason,native_snapshot_deadline:until,require_native_budget:true});}catch(error){throw attachWaitMetrics(error,started,budget,observations);}
       this.check();if(generation!==this.generation)fail('control_changed','Control changed while waiting. Observe again.');
       const current=this.frames.get(latest.metadata.observation_id);
       if(!current||current.key!==baseline.key||current.workerEpoch!==baseline.workerEpoch){this.frames.delete(latest.metadata.observation_id);fail('identity_changed','Application identity or native worker changed while waiting. Take a fresh snapshot.');}
@@ -1279,7 +1296,7 @@ export class Runtime {
     if(this.driver?.holding){try{await Runtime.prototype.release.call(this);}catch{}}
     if(this.finishing)return this.finishing;
     const taskWindows=[...(this.taskWindows||[])].filter(Number.isSafeInteger);this.taskWindows=null;
-    this.generation++;this.frames.clear();this.grants.clear();this.token='';this.sessionExpired=false;
+    this.generation++;this.frames.clear();this.lastTrees?.clear();this.grants.clear();this.token='';this.sessionExpired=false;
     this.finishing=Promise.resolve().then(()=>Runtime.prototype.finishTransaction.call(this,{...options,taskWindows}));
     try{return await this.finishing;}finally{this.finishing=null;}
   }

@@ -8,13 +8,13 @@ const str={type:'string'},num={type:'integer'},bool={type:'boolean'};
 const nodeCount={...num,minimum:1,maximum:500};
 const settle={...num,minimum:0,maximum:2000};
 const selectorText={type:'string',minLength:1,maxLength:1000};
-const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,max_width:{...num,minimum:100,maximum:1400},query:str,max_nodes:nodeCount,settle_ms:settle},additionalProperties:false}};
+const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,max_width:{...num,minimum:100,maximum:1400},query:str,max_nodes:nodeCount,interactive_only:bool,delta:bool,settle_ms:settle},additionalProperties:false}};
 const tool=(name,description,properties={},required=[])=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}});
 export const TOOLS=[
  tool('computer_apps','List desktop apps and opaque window handles. Set include_hidden to discover minimized windows and apps on other virtual desktops; do not confuse them with closed apps.',{include_hidden:bool}),
  tool('computer_grant','Select application instance for this task under the host permission policy. Native identity checks apply; model approval flags are rejected.',{hwnd:num,reason:str},['hwnd','reason']),
  tool('computer_request_access','Ask the human to approve up to 8 apps for this task, one local dialog each. Returns the access tier of each app: full, or click for terminals and IDEs (left click and scroll only). Input goes only to approved apps. Stop revokes every approval.',{hwnds:{type:'array',items:num,minItems:1,maxItems:8},reason:str},['hwnds','reason']),
- tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},zoom:{type:'array',items:num,minItems:4,maxItems:4},max_nodes:nodeCount,query:str,settle_ms:settle,reason:str},['hwnd']),
+ tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. interactive_only keeps actionable controls; delta returns only changed rows since the last complete read on stable-index hosts. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},zoom:{type:'array',items:num,minItems:4,maxItems:4},max_nodes:nodeCount,query:str,interactive_only:bool,delta:bool,settle_ms:settle,reason:str},['hwnd']),
  tool('computer_move','Move the real pointer to screenshot pixels without clicking; use to hover and inspect.',{...target},['hwnd','observation_id','x','y','reason']),
  tool('computer_click','Click an index, uniquely observed exact name/role/automation_id, or screenshot pixels. Clicks move the real cursor by default; physical:false explicitly requests a semantic action for an indexed control. Names resolve only in the current observation; ambiguity refuses. Pixel clicks always move the cursor; park_cursor:true puts it back where it was after the click, so hover menus close before the next screenshot.',{...target,button:{type:'string',enum:['left','right','middle']},clicks:{...num,minimum:1,maximum:3},physical:bool,park_cursor:bool},['hwnd','observation_id','reason']),
  tool('computer_type','Type up to 400 UTF-16 units into the observed focus/element. For larger text use explicit paste and verify the result.',{...target,text:{...str,maxLength:400}},['hwnd','observation_id','text','reason']),
@@ -184,9 +184,13 @@ async function callTool(r,name,a){
   // A saved plan never keeps the user's text on disk.
   if(a.save!=null){const text=a.steps.findIndex(st=>['type','paste','set_value','clipboard','paste_files'].includes(st.kind));if(text>=0)throw Object.assign(Error(`Step ${text+1} (${a.steps[text].kind}) carries text, which a saved macro does not keep. Save the plan without it. No input was sent.`),{code:'bad_arguments'});saveMacro(macroDir,a.save,a.steps);}
   const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
+  // Keep the last tree the model actually saw so a final-step delta diffs
+  // against pre-batch state instead of an unseen intermediate step.
+  const savedTree=r?.lastTrees?.get(a.hwnd);
   const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
   for(let i=0;i<plan.length;i++){
    const {kind,n,args,framed,optional}=plan[i];
+   if(i===plan.length-1&&args.observe?.delta===true&&savedTree)r.lastTrees.set(a.hwnd,savedTree);
    try{
     last=await call(r,n,framed?{...args,observation_id:observation}:args);
     if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};

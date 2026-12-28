@@ -5,7 +5,8 @@ Read this for the detail behind the command table in SKILL.md: targets, batches,
 - A refusal that says no input was sent (`target_not_observed`, `no_image`, a bad point) leaves the frame usable: fix the call and reuse the same `observation_id`.
 - Prefer observed accessibility indexes or exact **unique** `--name`, `--role`, `--automation-id`. Names resolve against that frame's bounded native snapshot, not an unbounded live search. Ambiguous/missing controls refuse; inspect rather than guess.
   `--query 'Export format'` returns a matching section and its child controls. Named section snapshots are tree-only by default; add `--image` for visual inspection. Queries are literal substrings, not regex.
-  If a reply is truncated, use one relevant section query or `--max-nodes 500`, rather than many repeated full screenshots.
+  `--interactive-only` returns actionable controls only; `--delta` returns only rows that changed since the last complete read of that window (on stable-index hosts, falling back to a full tree when most rows changed).
+  If a reply is truncated, use one relevant section query, `--interactive-only`, or `--max-nodes 500`, rather than many repeated full screenshots.
 - Clicks move the real animated pointer by default, including named/index targets. They retain observation-scoped resolution and native ownership and visibility checks.
   Use `--physical false` only when an accessible control requires a semantic action; it may leave the pointer stationary. `set_value`, invoke and other semantic actions need not move it. Do not claim pointer movement for a semantic action.
 - Combine predictable steps in one bounded `run` with 1–8 `--step` groups. The runtime observes between steps, resolves names from fresh state, and stops on the first failure. Do not guess future indexes or pixel positions across layout changes.
