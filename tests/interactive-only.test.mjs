@@ -23,6 +23,7 @@ function makeRuntime({snapshots=[],epoch=1,windowInfo=null}={}){
      const snap=snapshots[Math.min(idx++,snapshots.length-1)];
      return {result:snap};
     }
+    if(op==='screenshot')return {result:{width:800,height:600,data:'AA=='}};
     return {result:{ok:true}};
    }
   },
@@ -56,6 +57,21 @@ test('interactive_only filters non-actionable rows while walking up to 500 nodes
  assert.doesNotMatch(res.metadata.tree,/Another label/);
  // Full native elements stay on the frame for observed selectors.
  assert.equal(runtime.frames.get(res.metadata.observation_id).elements.length,5);
+});
+
+test('interactive_only does not falsely trigger OCR on a readable window with few controls',async()=>{
+ const nodes=[
+  {i:0,depth:0,role:'Window',name:'Article'},
+  {i:1,depth:1,role:'Text',name:'Paragraph 1'},
+  {i:2,depth:1,role:'Text',name:'Paragraph 2'},
+  {i:3,depth:1,role:'Text',name:'Paragraph 3'},
+  {i:4,depth:1,role:'Button',name:'Close',patterns:['Invoke']}
+ ];
+ const {runtime,calls}=makeRuntime({snapshots:[{snapshot_id:'s1',title:'Article',hwnd:7,nodes}]});
+ await runtime.observe({hwnd:7,with_image:true,interactive_only:true});
+ const shot=calls.find(c=>c.op==='screenshot');
+ assert.ok(shot);
+ assert.notEqual(shot.args.ocr,true);
 });
 
 test('wait_change after interactive_only compares the whole tree and detects new non-actionable text',async()=>{

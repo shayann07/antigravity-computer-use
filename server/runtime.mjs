@@ -828,20 +828,20 @@ export class Runtime {
     // observation dominates short waits and makes the caller's deadline look
     // much slower than the native walk itself.
     const tree=(await this.driver.call('snapshot',{...metadata,max_nodes:Math.min(args.max_nodes||(query||interactiveOnly?500:160),500),...(walkBudget!==null?{time_budget_ms:walkBudget}:{})},walkBudget!==null?{timeoutMs:walkBudget+100}:undefined)).result;
-    const queried=queryNodes(tree.nodes,query);
-    const nodes=interactiveOnly?leanNodes(queried):queried;
+    const nodes=queryNodes(tree.nodes,query);
+    const viewNodes=interactiveOnly?leanNodes(nodes):nodes;
     const rowLimit=Math.min(args.max_nodes||80,500);
-    const renderView=(viewNodes,maxRows,lean,onCoverage)=>renderSnapshot(tree,{maxRows,textLimit:160,nodes:viewNodes,lean,onCoverage})
+    const renderView=(shownNodes,maxRows,lean,onCoverage)=>renderSnapshot(tree,{maxRows,textLimit:160,nodes:shownNodes,lean,onCoverage})
       .replaceAll('raise max_nodes or use interactive_only','use query, interactive_only or raise max_nodes up to 500')
       .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query, interactive_only or max_nodes up to 500 for a smaller view.]');
     // This marks known loss, not proof that every visual error is accessible.
-    let treeIncomplete=!!tree.truncated||!!tree.time_budget_ms||nodes.some(n=>n.text_unread);
-    const rendered=renderView(nodes,rowLimit,interactiveOnly,({rowsOmitted})=>{treeIncomplete||=rowsOmitted;});
+    let treeIncomplete=!!tree.truncated||!!tree.time_budget_ms||viewNodes.some(n=>n.text_unread);
+    const rendered=renderView(viewNodes,rowLimit,interactiveOnly,({rowsOmitted})=>{treeIncomplete||=rowsOmitted;});
     const capturedMono=performance.now();
     // The frame is single-use and expires after contract.frame_ms; the whole
     // control session ends at its deadline, whichever comes first.
     const sessionLeft=Number.isFinite(this.deadline)?Math.max(0,this.deadline-Date.now()):null;
-    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
+    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:viewNodes};
     let image;
     if(args.with_image!==false){
       const prepareBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now())))+1000:null;
@@ -880,8 +880,8 @@ export class Runtime {
     let viewTree=comparableView(rendered),viewIncomplete=treeIncomplete,viewMaxNodes=args.max_nodes;
     if(interactiveOnly){
       viewMaxNodes=args.max_nodes??500;
-      viewIncomplete=!!tree.truncated||!!tree.time_budget_ms||queried.some(n=>n.text_unread);
-      viewTree=comparableView(renderView(queried,Math.min(viewMaxNodes,500),false,({rowsOmitted})=>{viewIncomplete||=rowsOmitted;}));
+      viewIncomplete=!!tree.truncated||!!tree.time_budget_ms||nodes.some(n=>n.text_unread);
+      viewTree=comparableView(renderView(nodes,Math.min(viewMaxNodes,500),false,({rowsOmitted})=>{viewIncomplete||=rowsOmitted;}));
     }
     this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree,viewIncomplete,viewQuery:args.query,viewMaxNodes});
     return {metadata:response,image};
