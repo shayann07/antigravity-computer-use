@@ -217,7 +217,7 @@ function describable(n, web = false) {
   if (
     web
     && NOISE_WRAPPER_ROLES.has(n.role)
-    && !name && !meaningfulAid && !txt && !n.landmark && !hasState(n.state)
+    && !name && !meaningfulAid && !txt && !n.text_unread && !n.landmark && !hasState(n.state)
     && acts.length > 0 && acts.every((p) => p === 'Invoke')
   ) {
     return false;

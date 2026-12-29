@@ -80,11 +80,12 @@ test('preserves nameless controls that have semantic role, landmark, id, state o
    {i:7,depth:2,role:'Group',patterns:['ExpandCollapse']},
    {i:8,depth:2,role:'Pane',patterns:['Invoke'],state:{focused:true}},
    {i:9,depth:2,role:'Unknown',text:'Status ok',patterns:['Invoke']},
-   {i:10,depth:2,role:'Image',patterns:['Invoke'],state:{disabled:true}}
+   {i:10,depth:2,role:'Image',patterns:['Invoke'],state:{disabled:true}},
+   {i:11,depth:2,role:'Group',patterns:['Invoke'],text_unread:true}
   ]
  };
  const built=buildRows(snap);
- assert.deepEqual(built.rows.map(r=>r.i),[1,2,3,4,5,6,7,8,9,10]);
+ assert.deepEqual(built.rows.map(r=>r.i),[1,2,3,4,5,6,7,8,9,10,11]);
  assert.equal(built.pruned,0);
 });
 
