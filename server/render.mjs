@@ -198,10 +198,10 @@ export function excludeSubtrees(nodes, indices) {
 // nothing in it" from the same rule: if the two ever drifted apart, the note
 // and the listing under it would contradict each other.
 // Generic container and decorative roles that Chromium/Electron UIA frequently
-// mark with Invoke or Scroll (via event delegation or CSS overflow) even when
-// they carry no name, meaningful id, text, landmark, or widget state.
+// mark with Invoke (via event delegation) even when they carry no name,
+// meaningful id, text, landmark, or widget state. Containers with Scroll are
+// kept so scroll can still target them by index.
 const NOISE_WRAPPER_ROLES = new Set(['Unknown', 'Group', 'Pane', 'Image']);
-const PASSIVE_ACTIONS = new Set(['Invoke', 'Scroll']);
 
 function hasState(st) {
   return Boolean(st && (st.disabled || st.focused || st.toggle || st.selected === true || st.expand || st.value !== undefined));
@@ -217,7 +217,7 @@ function describable(n) {
   if (
     NOISE_WRAPPER_ROLES.has(n.role)
     && !name && !meaningfulAid && !txt && !n.landmark && !hasState(n.state)
-    && acts.length > 0 && acts.every((p) => PASSIVE_ACTIONS.has(p))
+    && acts.length > 0 && acts.every((p) => p === 'Invoke')
   ) {
     return false;
   }

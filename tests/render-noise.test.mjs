@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildRows,renderSnapshot,blindTreeNote} from '../server/render.mjs';
 
-test('drops nameless Electron/Chromium wrapper chains and decorative icons with only Invoke/Scroll',()=>{
+test('drops nameless Electron/Chromium wrapper chains and decorative icons with only Invoke',()=>{
  const snap={
   snapshot_id:'s1',title:'Chat',hwnd:100,web:true,
   nodes:[
@@ -10,8 +10,8 @@ test('drops nameless Electron/Chromium wrapper chains and decorative icons with 
    {i:1,depth:1,role:'Document',text:'app://./index.html#/chat'},
    {i:2,depth:2,role:'Unknown',patterns:['Invoke']},
    {i:3,depth:3,role:'Unknown',patterns:['Invoke']},
-   {i:4,depth:4,role:'Group',patterns:['Invoke','Scroll']},
-   {i:5,depth:5,role:'Pane',aid:'view_42',patterns:['Scroll']},
+   {i:4,depth:4,role:'Group',patterns:['Invoke']},
+   {i:5,depth:5,role:'Pane',aid:'view_42',patterns:['Invoke']},
    {i:6,depth:6,role:'Button',name:'Minimize',patterns:['Invoke']},
    {i:7,depth:7,role:'Image',patterns:['Invoke']},
    {i:8,depth:6,role:'Window',name:'Message List',patterns:['Invoke']},
@@ -35,6 +35,35 @@ test('drops nameless Electron/Chromium wrapper chains and decorative icons with 
  assert.match(out,/\[11\]\s{4} Text "Hello" \[Invoke\]/);
  assert.match(out,/\[12\]\s{4} Image "Attachment" \[Invoke\]/);
  assert.match(out,/\[14\]\s{2} Button "Send" \{disabled\}/);
+});
+
+test('keeps nameless scrollable containers so scroll can target them by index',()=>{
+ const snap={
+  snapshot_id:'s1b',title:'Feed',hwnd:100,web:true,
+  nodes:[
+   {i:0,depth:0,role:'Window',name:'Feed'},
+   {i:1,depth:1,role:'Document',text:'https://example.com/feed'},
+   {i:2,depth:2,role:'Unknown',patterns:['Invoke']},
+   {i:3,depth:3,role:'Pane',patterns:['Scroll']},
+   {i:4,depth:4,role:'Pane',aid:'view_42',patterns:['Scroll']},
+   {i:5,depth:4,role:'Group',patterns:['Scroll']},
+   {i:6,depth:4,role:'Group',patterns:['Invoke','Scroll']},
+   {i:7,depth:4,role:'Unknown',patterns:['Scroll']},
+   {i:8,depth:5,role:'Group',patterns:['Invoke']},
+   {i:9,depth:6,role:'Text',name:'Item 1'}
+  ]
+ };
+ const built=buildRows(snap);
+ assert.deepEqual(built.rows.map(r=>r.i),[1,3,4,5,6,7,9]);
+ assert.equal(built.pruned,2);
+ const out=renderSnapshot(snap,{maxRows:80});
+ assert.match(out,/\[3\]\s+Pane/);
+ assert.match(out,/\[4\]\s+Pane/);
+ assert.match(out,/\[5\]\s+Group \[Scroll\]/);
+ assert.match(out,/\[6\]\s+Group \[Invoke,Scroll\]/);
+ assert.match(out,/\[7\]\s+Unknown \[Scroll\]/);
+ assert.doesNotMatch(out,/\[2\]/);
+ assert.doesNotMatch(out,/\[8\]/);
 });
 
 test('preserves nameless controls that have semantic role, landmark, id, state or non-passive patterns',()=>{
