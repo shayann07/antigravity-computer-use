@@ -8,13 +8,13 @@ const str={type:'string'},num={type:'integer'},bool={type:'boolean'};
 const nodeCount={...num,minimum:1,maximum:500};
 const settle={...num,minimum:0,maximum:2000};
 const selectorText={type:'string',minLength:1,maxLength:1000};
-const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,max_width:{...num,minimum:100,maximum:1400},query:str,max_nodes:nodeCount,interactive_only:bool,delta:bool,settle_ms:settle},additionalProperties:false}};
+const target={hwnd:num,observation_id:str,index:num,name:selectorText,role:selectorText,automation_id:selectorText,x:num,y:num,risk:{type:'string',enum:['routine','sensitive'],default:'sensitive'},reason:str,observe:{type:'object',properties:{with_image:bool,max_width:{...num,minimum:100,maximum:1400},query:str,max_nodes:nodeCount,interactive_only:bool,settle_ms:settle},additionalProperties:false}};
 const tool=(name,description,properties={},required=[])=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}});
 export const TOOLS=[
  tool('computer_apps','List desktop apps and opaque window handles. Set include_hidden to discover minimized windows and apps on other virtual desktops; do not confuse them with closed apps.',{include_hidden:bool}),
  tool('computer_grant','Select application instance for this task under the host permission policy. Native identity checks apply; model approval flags are rejected.',{hwnd:num,reason:str},['hwnd','reason']),
  tool('computer_request_access','Ask the human to approve up to 8 apps for this task, one local dialog each. Returns the access tier of each app: full, or click for terminals and IDEs (left click and scroll only). Input goes only to approved apps. Stop revokes every approval.',{hwnds:{type:'array',items:num,minItems:1,maxItems:8},reason:str},['hwnds','reason']),
- tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. interactive_only keeps actionable controls; delta returns only changed rows since the last complete read on stable-index hosts. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},zoom:{type:'array',items:num,minItems:4,maxItems:4},max_nodes:nodeCount,query:str,interactive_only:bool,delta:bool,settle_ms:settle,reason:str},['hwnd']),
+ tool('computer_snapshot','Observe accessibility controls and screenshot. Returns one-use observation_id. Literal query matches include their child controls, preserving indexes/offscreen state. interactive_only keeps actionable controls. Optional settle_ms waits up to2seconds before reading an animating UI; never repeats input.',{hwnd:num,with_image:bool,max_width:{...num,minimum:100,maximum:1400},zoom:{type:'array',items:num,minItems:4,maxItems:4},max_nodes:nodeCount,query:str,interactive_only:bool,settle_ms:settle,reason:str},['hwnd']),
  tool('computer_move','Move the real pointer to screenshot pixels without clicking; use to hover and inspect.',{...target},['hwnd','observation_id','x','y','reason']),
  tool('computer_click','Click an index, uniquely observed exact name/role/automation_id, or screenshot pixels. Clicks move the real cursor by default; physical:false explicitly requests a semantic action for an indexed control. Names resolve only in the current observation; ambiguity refuses. Pixel clicks always move the cursor; park_cursor:true puts it back where it was after the click, so hover menus close before the next screenshot.',{...target,button:{type:'string',enum:['left','right','middle']},clicks:{...num,minimum:1,maximum:3},physical:bool,park_cursor:bool},['hwnd','observation_id','reason']),
  tool('computer_type','Type up to 400 UTF-16 units into the observed focus/element. For larger text use explicit paste and verify the result.',{...target,text:{...str,maxLength:400}},['hwnd','observation_id','text','reason']),
@@ -183,43 +183,40 @@ async function callTool(r,name,a){
   // Saved once the whole plan validates, before its first input.
   // A saved plan never keeps the user's text on disk.
   if(a.save!=null){const text=a.steps.findIndex(st=>['type','paste','set_value','clipboard','paste_files'].includes(st.kind));if(text>=0)throw Object.assign(Error(`Step ${text+1} (${a.steps[text].kind}) carries text, which a saved macro does not keep. Save the plan without it. No input was sent.`),{code:'bad_arguments'});saveMacro(macroDir,a.save,a.steps);}
-  const runBatch=async()=>{
-   const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
-   const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
-   for(let i=0;i<plan.length;i++){
-    const {kind,n,args,framed,optional}=plan[i];
-    try{
-     last=await call(r,n,framed?{...args,observation_id:observation}:args);
-     if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};
-     if(last.ok===false&&optional&&last.delivery_unknown!==true&&last.input_completed!==true&&OPTIONAL_SKIPPABLE.has(last.error?.code)){skip(i,kind,last.error.code);continue;}
-     if(last.ok===false){
-      const error=last.error&&typeof last.error==='object'&&!Array.isArray(last.error)&&typeof last.error.code==='string'
-       ?last.error:{code:'batch_step_failed',message:'The step reported failure. Inspect the app before continuing.'};
-      const framed=error.code==='wait_label_not_observed'&&typeof last.metadata?.observation_id==='string';
-      return {...last,ok:false,error,completed,failed_index:i,skipped:plan.length-i-1,...(framed?{}:{observe_before_continuing:true})};
-     }
-     // images:"all" keeps each step's screenshot so the state between steps can be shown (#53).
-     const stepImage=a.images==='all'&&i<plan.length-1&&last.image&&typeof last.image==='object'?{image:last.image}:{};
-     completed.push({index:i,kind,ok:true,...stepImage,...(['computer_wait','computer_wait_change'].includes(n)&&last.wait_metrics?{wait_metrics:last.wait_metrics}:{})});
-     if(last.verification_error)return {...last,batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'verification'}};
-     if(optional&&(n==='computer_wait'&&!last.matched&&!last.aborted||n==='computer_wait_change'&&!last.changed)&&!last.incomplete&&typeof last.metadata?.observation_id==='string'){completed.pop();skip(i,kind,n==='computer_wait'?'wait_condition_timeout':'wait_change_timeout');observation=last.metadata.observation_id;lastGood=last;continue;}
-     if(n==='computer_wait'&&!last.matched){
-      completed.pop();return {...last,ok:false,verification_error:{code:last.aborted?'wait_failure_observed':last.incomplete?'wait_observation_incomplete':'wait_condition_timeout',message:last.aborted?'A known failure was observed. Inspect the returned state; do not replay prior steps.':last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'Expected observed text was not found. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
-     }
-     if(n==='computer_wait_change'&&!last.changed){
-      completed.pop();return {...last,ok:false,verification_error:{code:last.incomplete?'wait_observation_incomplete':'wait_change_timeout',message:last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'No accessible tree change was observed. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
-     }
-     observation=last.metadata?.observation_id;lastGood=last;
-    }catch(e){
-     if(optional&&e.delivery_unknown!==true&&e.input_completed!==true&&OPTIONAL_SKIPPABLE.has(e.code)){skip(i,kind,e.code);continue;}
-     return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
-   }
-   // A skipped step kept the frame, so the last good reply still describes the window.
-   const skippedOptional=completed.filter(c=>c.optional_skipped).length;
-   if(!lastGood)lastGood=await call(r,'computer_snapshot',{hwnd:a.hwnd,reason:a.reason,with_image:a.images==='all'});
-   return {...lastGood,batch:{completed,skipped:0,...(skippedOptional?{optional_skipped:skippedOptional}:{})}};
-  };
-  return typeof r?.withDeferredDelta==='function'?r.withDeferredDelta(runBatch):runBatch();
+  const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
+  const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
+  for(let i=0;i<plan.length;i++){
+   const {kind,n,args,framed,optional}=plan[i];
+   try{
+    last=await call(r,n,framed?{...args,observation_id:observation}:args);
+    if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};
+    if(last.ok===false&&optional&&last.delivery_unknown!==true&&last.input_completed!==true&&OPTIONAL_SKIPPABLE.has(last.error?.code)){skip(i,kind,last.error.code);continue;}
+    if(last.ok===false){
+     const error=last.error&&typeof last.error==='object'&&!Array.isArray(last.error)&&typeof last.error.code==='string'
+      ?last.error:{code:'batch_step_failed',message:'The step reported failure. Inspect the app before continuing.'};
+     const framed=error.code==='wait_label_not_observed'&&typeof last.metadata?.observation_id==='string';
+     return {...last,ok:false,error,completed,failed_index:i,skipped:plan.length-i-1,...(framed?{}:{observe_before_continuing:true})};
+    }
+    // images:"all" keeps each step's screenshot so the state between steps can be shown (#53).
+    const stepImage=a.images==='all'&&i<plan.length-1&&last.image&&typeof last.image==='object'?{image:last.image}:{};
+    completed.push({index:i,kind,ok:true,...stepImage,...(['computer_wait','computer_wait_change'].includes(n)&&last.wait_metrics?{wait_metrics:last.wait_metrics}:{})});
+    if(last.verification_error)return {...last,batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'verification'}};
+    if(optional&&(n==='computer_wait'&&!last.matched&&!last.aborted||n==='computer_wait_change'&&!last.changed)&&!last.incomplete&&typeof last.metadata?.observation_id==='string'){completed.pop();skip(i,kind,n==='computer_wait'?'wait_condition_timeout':'wait_change_timeout');observation=last.metadata.observation_id;lastGood=last;continue;}
+    if(n==='computer_wait'&&!last.matched){
+     completed.pop();return {...last,ok:false,verification_error:{code:last.aborted?'wait_failure_observed':last.incomplete?'wait_observation_incomplete':'wait_condition_timeout',message:last.aborted?'A known failure was observed. Inspect the returned state; do not replay prior steps.':last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'Expected observed text was not found. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
+    }
+    if(n==='computer_wait_change'&&!last.changed){
+     completed.pop();return {...last,ok:false,verification_error:{code:last.incomplete?'wait_observation_incomplete':'wait_change_timeout',message:last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'No accessible tree change was observed. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
+    }
+    observation=last.metadata?.observation_id;lastGood=last;
+   }catch(e){
+    if(optional&&e.delivery_unknown!==true&&e.input_completed!==true&&OPTIONAL_SKIPPABLE.has(e.code)){skip(i,kind,e.code);continue;}
+    return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
+  }
+  // A skipped step kept the frame, so the last good reply still describes the window.
+  const skippedOptional=completed.filter(c=>c.optional_skipped).length;
+  if(!lastGood)lastGood=await call(r,'computer_snapshot',{hwnd:a.hwnd,reason:a.reason,with_image:a.images==='all'});
+  return {...lastGood,batch:{completed,skipped:0,...(skippedOptional?{optional_skipped:skippedOptional}:{})}};
  }
  return r.action(OPS[name],a);
 }

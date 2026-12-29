@@ -264,7 +264,7 @@
     },
     {
       "path": "server/runtime.mjs",
-      "sha256": "bf4d3325ba12810aeba95c059a69434ae58b75f3fdfd27a34d99aa3dfca24a0f"
+      "sha256": "6876e50b22a2928190550a3b2594fafec54d7b4b5aa5b4a2589038d9f116e9c6"
     },
     {
       "path": "server/mcp.mjs",
@@ -312,7 +312,7 @@
     },
     {
       "path": "server/desktop-tools.mjs",
-      "sha256": "b101a5693ae98279c67d03ddcfa19bc6aea82a4cd58da2634d1414fa3e02dcd5"
+      "sha256": "2296c958a633ae78c6f334a77e306dece2b812f4f746f2ed381a3387b405c568"
     },
     {
       "path": "scripts/desktop.mjs",
