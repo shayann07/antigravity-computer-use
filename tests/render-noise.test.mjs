@@ -66,25 +66,45 @@ test('keeps nameless scrollable containers so scroll can target them by index',(
  assert.doesNotMatch(out,/\[8\]/);
 });
 
-test('preserves nameless controls that have semantic role, landmark, id, state or non-passive patterns',()=>{
+test('preserves nameless controls that have semantic role, landmark, id, state or non-passive patterns in web windows',()=>{
  const snap={
-  snapshot_id:'s2',title:'App',hwnd:101,
+  snapshot_id:'s2',title:'App',hwnd:101,web:true,
   nodes:[
    {i:0,depth:0,role:'Window',name:'App'},
-   {i:1,depth:1,role:'Button',patterns:['Invoke']},
-   {i:2,depth:1,role:'Custom',patterns:['Invoke']},
-   {i:3,depth:1,role:'Unknown',name:'Z♪',patterns:['Invoke']},
-   {i:4,depth:1,role:'Group',landmark:'main',patterns:['Invoke']},
-   {i:5,depth:1,role:'Group',aid:'composer-box',patterns:['Invoke']},
-   {i:6,depth:1,role:'Group',patterns:['ExpandCollapse']},
-   {i:7,depth:1,role:'Pane',patterns:['Invoke'],state:{focused:true}},
-   {i:8,depth:1,role:'Unknown',text:'Status ok',patterns:['Invoke']},
-   {i:9,depth:1,role:'Image',patterns:['Invoke'],state:{disabled:true}}
+   {i:1,depth:1,role:'Document',text:'https://example.com/app'},
+   {i:2,depth:2,role:'Button',patterns:['Invoke']},
+   {i:3,depth:2,role:'Custom',patterns:['Invoke']},
+   {i:4,depth:2,role:'Unknown',name:'Z♪',patterns:['Invoke']},
+   {i:5,depth:2,role:'Group',landmark:'main',patterns:['Invoke']},
+   {i:6,depth:2,role:'Group',aid:'composer-box',patterns:['Invoke']},
+   {i:7,depth:2,role:'Group',patterns:['ExpandCollapse']},
+   {i:8,depth:2,role:'Pane',patterns:['Invoke'],state:{focused:true}},
+   {i:9,depth:2,role:'Unknown',text:'Status ok',patterns:['Invoke']},
+   {i:10,depth:2,role:'Image',patterns:['Invoke'],state:{disabled:true}}
   ]
  };
  const built=buildRows(snap);
- assert.deepEqual(built.rows.map(r=>r.i),[0,1,2,3,4,5,6,7,8,9]);
+ assert.deepEqual(built.rows.map(r=>r.i),[1,2,3,4,5,6,7,8,9,10]);
  assert.equal(built.pruned,0);
+});
+
+test('keeps nameless clickable images and wrappers in native (non-web) windows',()=>{
+ const snap={
+  snapshot_id:'s2b',title:'Media Player',hwnd:101,
+  nodes:[
+   {i:0,depth:0,role:'Window',name:'Media Player'},
+   {i:1,depth:1,role:'Image',patterns:['Invoke']},
+   {i:2,depth:1,role:'Pane',patterns:['Invoke']},
+   {i:3,depth:1,role:'Group',patterns:['Invoke']},
+   {i:4,depth:1,role:'Unknown',patterns:['Invoke']}
+  ]
+ };
+ const built=buildRows(snap);
+ assert.deepEqual(built.rows.map(r=>r.i),[0,1,2,3,4]);
+ assert.equal(built.pruned,0);
+ const out=renderSnapshot(snap,{maxRows:80});
+ assert.match(out,/\[1\]\s+Image \[Invoke\]/);
+ assert.equal(blindTreeNote(snap),'');
 });
 
 test('blindTreeNote and buildRows agree when an Electron page contains only nameless Invoke wrappers',()=>{
