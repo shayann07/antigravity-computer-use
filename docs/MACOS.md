@@ -34,7 +34,9 @@ cards with Allow, Deny and timeout, Esc and Stop, installation, and a 177-step
 drawing in Preview with no failures or retries. The record is in
 [MACOS-QUALIFICATION.md](MACOS-QUALIFICATION.md), last run on 23 December 2026
 (Intel, macOS 26.7.3). Apple silicon is covered by CI on every change, but not
-tested by hand; macOS 27 is not tested either.
+tested by hand. We have not tested macOS 27 ourselves; a user confirmed that
+2.0.4 lists apps on macOS 27.3 (Apple silicon) after the permission steps below
+([#154](https://github.com/shayann07/antigravity-computer-use/issues/154)).
 
 ## Install
 
@@ -62,6 +64,13 @@ release's checksums.
    `~/Library/Application Support/AntigravityComputerUse`.
 3. Run **Setup.Mac.Permissions.command** yourself. Approve the OS-requested
    permissions in System Settings. The agent must not complete those prompts.
+   Give the same permissions to the app that starts Computer Use (Antigravity,
+   or Terminal if you run the agent there), then quit that app completely and
+   open it again. macOS checks that app, so allowing AxonHost alone is not
+   enough. It lets that app, and anything it runs, control your Mac.
+   From macOS 27.3 there are no prompts: add both by hand under **Screen &
+   System Audio Recording**, **Input Monitoring** and **System & App
+   Protection Override**.
 4. Use `/computer-use` in Antigravity. The tool vocabulary is the same; `launch`
    accepts `.app` bundles and key chords accept `cmd` and `option`.
 
@@ -211,8 +220,9 @@ matters only when the helper is responsible for itself, as in the setup
 application opened from Finder; there macOS keeps Accessibility and Input
 Monitoring across a helper update signed with the same certificate, but not
 Screen Recording. A service started from Terminal is charged to Terminal.
-Apple Silicon is unverified. Development builds signed ad hoc may lose all
-three in the setup case.
+On Apple silicon with macOS 27.3, a user saw the same: AxonHost alone was
+refused, and allowing Antigravity as well fixed it (#154). Development
+builds signed ad hoc may lose all three in the setup case.
 
 ## Native behavior
 
@@ -247,7 +257,8 @@ three in the setup case.
     window handle was closed or retired. Run `apps` to discover current windows.
   - `mac_permissions_required` / `accessibility_denied`
     (`next_action: "await_human_permission_grant"`): Accessibility, Screen
-    Recording or Input Monitoring is missing in System Settings.
+    Recording or Input Monitoring is missing in System Settings, usually for the
+    app that started Computer Use.
 - Physical input uses marked CGEvents, eased real-pointer travel and ownership
   checks. Semantic actions do not invent mouse movement. Ambiguous provider
   failures return unknown delivery without a physical retry.

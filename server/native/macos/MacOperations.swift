@@ -30,7 +30,7 @@ func classifyMacWindowState(
         return MacWindowDisposition(
             minimized: minimized, hidden: hidden, fullscreen: fullscreen, otherDesktop: isOtherDesktop, windowID: windowID,
             errorCode: "mac_permissions_required",
-            errorMessage: "Screen Recording permission needs human setup in System Settings > Privacy & Security."
+            errorMessage: "Screen Recording permission needs human setup in System Settings > Privacy & Security, for the app that started Computer Use (for example Antigravity or Terminal)."
         )
     }
     if minimized {
@@ -502,14 +502,16 @@ func macOpen(_ args: [String: Any]) throws -> [String: Any] {
 // #154: from macOS 27.3 (beta 2, 26C5047e) the permission prompts never
 // appear: Screen Recording and Input Monitoring are added with the + button,
 // and the Accessibility list takes only assistive apps; control moved to
-// System & App Protection Override. Measured by others in a 27.3 VM; not yet
-// run here. Older macOS keeps the prompt flow unchanged.
+// System & App Protection Override. Older macOS keeps the prompt flow.
+// macOS checks the app that started the service, not only AxonHost: a reporter
+// on 27.3 (26C62, arm64) had AxonHost allowed in all three panes and was still
+// refused until Antigravity was allowed too. Only both together was confirmed.
 func macSettingsOnlyGrants(major: Int, minor: Int) -> Bool { major > 27 || (major == 27 && minor >= 3) }
 var macGrantsAreSettingsOnly: Bool {
     let v = ProcessInfo.processInfo.operatingSystemVersion
     return macSettingsOnlyGrants(major: v.majorVersion, minor: v.minorVersion)
 }
-let macSettingsOnlySteps = "In System Settings > Privacy & Security: under Screen & System Audio Recording and under Input Monitoring, press + and add AxonHost; then open System & App Protection Override and allow AxonHost there. macOS 27.3 shows no prompts for these, so each one is added by hand."
+let macSettingsOnlySteps = "macOS checks the app that started Computer Use (for example Antigravity or Terminal) as well as AxonHost, so allow both. In System Settings > Privacy & Security, press + and add them under Screen & System Audio Recording and under Input Monitoring; then open System & App Protection Override and allow them there. macOS 27.3 shows no prompts for these. Then quit that app completely and open it again."
 
 func macSetup() {
     _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
@@ -525,7 +527,7 @@ func macSetup() {
               "input_monitoring": CGPreflightListenEventAccess(), "input_posting": CGPreflightPostEventAccess(), "settings_only": true])
         return
     }
-    alert.informativeText = "macOS requires your approval for Accessibility, Screen Recording and Input Monitoring. These permissions let the native helper observe and operate your desktop and stop on Esc. Approvals must be completed by you in macOS. This setup sends no clicks or keystrokes."
+    alert.informativeText = "macOS requires your approval for Accessibility, Screen Recording and Input Monitoring. These permissions let the native helper observe and operate your desktop and stop on Esc. Approvals must be completed by you in macOS. Give the app you run the agent in (for example Antigravity or Terminal) the same permissions: macOS checks the app that started Computer Use. This setup sends no clicks or keystrokes."
     alert.addButton(withTitle: "Request Mac Permissions"); alert.addButton(withTitle: "Cancel")
     if alert.runModal() == .alertFirstButtonReturn {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -2231,7 +2233,7 @@ func macComposeImages(_ frames: [(CGImage, String)], quality: Int) throws -> [St
 // pictures from another thread without touching accessibility.
 func macCaptureTarget(_ args: [String: Any]) throws -> (filter: SCContentFilter, rect: [Int], window: AXUIElement, pid: pid_t) {
     let hasPermission = CGPreflightScreenCaptureAccess()
-    guard hasPermission else { throw AxonError("mac_permissions_required", "Screen Recording permission needs human setup in System Settings > Privacy & Security.") }
+    guard hasPermission else { throw AxonError("mac_permissions_required", "Screen Recording permission needs human setup in System Settings > Privacy & Security, for the app that started Computer Use (for example Antigravity or Terminal).") }
     let (window, pid, title, _) = try resolveWindow(args)
     let r = axRect(window)
     let state = macInspectWindowState(window: window, pid: pid, title: title, rect: r, hasScreenCapturePermission: hasPermission)
