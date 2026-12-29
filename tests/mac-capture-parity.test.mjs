@@ -179,6 +179,21 @@ test('#154: macOS 27.3+ setup and errors point to the settings panes; older macO
  assert.match(host,/macGrantsAreSettingsOnly \? macSettingsOnlySteps/);
  assert.match(guardian,/macGrantsAreSettingsOnly\s+\? "Control has not started\. " \+ macSettingsOnlySteps/);
 });
+test('#154: permission messages name the app that started Computer Use, the one macOS checks',()=>{
+ const ops=read('../server/native/macos/MacOperations.swift'),host=read('../server/native/AxonHost.swift'),guardian=read('../server/native/macos/MacGuardian.swift');
+ const steps=ops.match(/let macSettingsOnlySteps = "([^\n]+)"\n/)[1];
+ assert.match(steps,/app that started Computer Use/);assert.match(steps,/AxonHost/,'the confirmed setup allowed both');
+ for(const pane of ['Screen & System Audio Recording','Input Monitoring','System & App Protection Override'])assert.ok(steps.includes(pane),pane);
+ assert.match(steps,/quit that app completely and open it again/);
+ const trust=host.slice(host.indexOf('func requireTrust()'),host.indexOf('func opListApps('));
+ assert.doesNotMatch(trust,/Claude Code|Axon does not have/);
+ assert.equal(trust.match(/app that started Computer Use/g).length,2,'the message and the older macOS steps');
+ const watchdog=guardian.slice(guardian.indexOf('func ensureWatchdog()'),guardian.indexOf('func writeState()'));
+ assert.equal(watchdog.match(/app that started Computer Use/g).length,2,'before a task and during one');
+ assert.match(ops,/throw AxonError\("mac_permissions_required", "Screen Recording permission[^"]*app that started Computer Use/);
+ for(const file of ['../skills/computer-use/references/recovery.md','../skills/computer-use/references/platform-and-sidecar.md','../server/recovery-guide.mjs','../docs/MACOS.md','../install.sh'])
+  assert.match(read(file),/app that started\s+Computer Use|app that starts\s+Computer Use/,file);
+});
 test('the macOS access card hands the keyboard back to the app that had it',()=>{
  const card=read('../server/native/macos/MacAccessPrompt.swift');
  const show=card.slice(card.indexOf("let front = macFrontmostPid()"));
