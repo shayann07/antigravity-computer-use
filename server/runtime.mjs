@@ -46,6 +46,30 @@ async function observeAfterInput(runtime,args){
     return runtime.observe({...args,settle_ms:0});
   }
 }
+// Maps an observation's metadata object to its delta baseline candidate so
+// internal reads (intermediate batch steps, wait polls, launch focus) never
+// advance lastTrees unless that tree is actually returned to the caller.
+const DELTA_CANDIDATES=new WeakMap();
+function commitDeltaBaseline(runtime,result){
+  const candidate=result?.metadata&&DELTA_CANDIDATES.get(result.metadata);
+  if(!candidate||!runtime)return;
+  if(candidate.generation!==runtime.generation||candidate.workerEpoch!==runtime.driver?.epoch)return;
+  const lastTrees=(runtime.lastTrees??=new Map());
+  if(candidate.entry){
+    lastTrees.set(candidate.hwnd,candidate.entry);
+    while(lastTrees.size>16)lastTrees.delete(lastTrees.keys().next().value);
+  }else{
+    lastTrees.delete(candidate.hwnd);
+  }
+}
+async function withDeferredDelta(runtime,fn){
+  if(runtime)runtime.deltaDeferDepth=(runtime.deltaDeferDepth||0)+1;
+  let result;
+  try{result=await fn();}
+  finally{if(runtime)runtime.deltaDeferDepth=Math.max(0,(runtime.deltaDeferDepth||1)-1);}
+  if(!(runtime?.deltaDeferDepth>0))commitDeltaBaseline(runtime,result);
+  return result;
+}
 // One match is the main window; among several, only one at least twice the
 // area of every other counts. Anything closer stays ambiguous.
 // Fixed reasons an orphan Stop did not settle; only these are reported.
@@ -883,14 +907,17 @@ export class Runtime {
     while(this.frames.size>=16)this.frames.delete(this.frames.keys().next().value);
     // A zoomed picture is view-only: pixel targets need a full-window image.
     this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key,snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes,viewInteractiveOnly:interactiveOnly});
-    if(built){
-      lastTrees.set(handle,{sid:tree.snapshot_id||'prev',rows:built.rows,key,workerEpoch,sig:viewSig,incomplete:false,at:response.at});
-      while(lastTrees.size>16)lastTrees.delete(lastTrees.keys().next().value);
-    }else{
-      lastTrees.delete(handle);
-    }
-    return {metadata:response,image};
+    DELTA_CANDIDATES.set(response,{
+      hwnd:handle,
+      generation,
+      workerEpoch,
+      entry:built?{sid:tree.snapshot_id||'prev',rows:built.rows,key,workerEpoch,sig:viewSig,incomplete:false,at:response.at}:null
+    });
+    const result={metadata:response,image};
+    if(!(this.deltaDeferDepth>0))commitDeltaBaseline(this,result);
+    return result;
   }
+  withDeferredDelta(fn){return withDeferredDelta(this,fn);}
   async action(op,args){
     const t0=performance.now();let tInput=null,tInputEnd=null;
     if(!input.has(op))fail('unsupported_action','Unknown input operation.');
@@ -1175,6 +1202,7 @@ export class Runtime {
     return {hwnd:handle,changed:true,after_ms:after,cells_changed:cells,...await this.observe({hwnd:handle,reason:args.reason,with_image:args.with_image!==false,...(args.max_width?{max_width:args.max_width}:{})})};
   }
   async wait(args){
+    return withDeferredDelta(this,async()=>{
     const started=performance.now(),budget=Math.min(Math.max(args.timeout_ms||15000,100),30000),until=started+budget,generation=this.generation;let latest,observations=0,workerEpoch;
     const observe=async options=>{
       observations++;let result;try{result=await this.observe(options);}catch(error){throw attachWaitMetrics(error,started,budget,observations);}const currentEpoch=this.driver?.epoch;
@@ -1264,8 +1292,10 @@ export class Runtime {
     const finalFailure=waitFailure(final,args.abort_on);
     if(finalFailure)return finish({matched:false,aborted:true,abort_match:finalFailure,...final});
     return finish({matched:false,timed_out:true,...final});
+    });
   }
   async waitChange(args){
+    return withDeferredDelta(this,async()=>{
     const started=performance.now(),budget=Math.min(Math.max(args.timeout_ms||15000,100),30000);let observations=0;
     const finish=result=>({...result,wait_metrics:{elapsed_ms:Math.round(performance.now()-started),observations,polling_budget_ms:budget}});
     this.check();
@@ -1290,6 +1320,7 @@ export class Runtime {
       if(performance.now()>=until)return finish({changed:false,timed_out:true,...latest});
       this.frames.delete(latest.metadata.observation_id);
     }while(true);
+    });
   }
   async finish(options={}){
     // Held keys are let go before the task ends, so its cleanup proof holds.
@@ -1449,6 +1480,7 @@ export class Runtime {
       return (await this.driver.call('launch',{...payload,__permit:a.permit})).result;
     });
     if(!args.observe)return result;
+    return withDeferredDelta(this,async()=>{
     // Launch already happened. An unavailable/ambiguous window is never an
     // invitation to launch a duplicate. Observe still performs its normal app
     // identity grant and native capture checks; this is only discovery sugar.
@@ -1499,6 +1531,7 @@ export class Runtime {
       this.check();
       return {...result,input_completed:true,observe_pending:true,observation_hint:'No unambiguous visible window matched the launched PID and executable within8seconds. Discover apps; do not relaunch.'};
     }catch(error){return {...result,input_completed:true,observe_before_continuing:true,verification_error:{code:error.code||'observation_failed',message:error.message}};}
+    });
   }
   // Waits until a window's rectangle has held still for FOCUS_SETTLE_MS, at
   // most FOCUS_SETTLE_LIMIT_MS, so a frame is not taken mid-resize.
@@ -1548,7 +1581,7 @@ export class Runtime {
     if(this.stopping)return this.stopping;
     if(ownershipLost)this.unaskedStop=mac&&this.state==='idle'&&this.taskOpen!==true&&!readStopLatch(this.latchFile);
     const priorUnconfirmed=this.lastControlReason==='guardian_stop_unconfirmed';
-    this.generation++;this.frames.clear();this.grants.clear();this.state='stopped';this.lastControlReason='requested_stop';
+    this.generation++;this.frames.clear();this.lastTrees?.clear();this.grants.clear();this.state='stopped';this.lastControlReason='requested_stop';
     const work=Promise.resolve().then(()=>this.stopTransaction(priorUnconfirmed));this.stopping=work;
     try{return await work;}finally{
       if(this.stopping===work)this.stopping=null;

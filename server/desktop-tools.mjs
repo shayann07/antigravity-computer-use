@@ -183,44 +183,43 @@ async function callTool(r,name,a){
   // Saved once the whole plan validates, before its first input.
   // A saved plan never keeps the user's text on disk.
   if(a.save!=null){const text=a.steps.findIndex(st=>['type','paste','set_value','clipboard','paste_files'].includes(st.kind));if(text>=0)throw Object.assign(Error(`Step ${text+1} (${a.steps[text].kind}) carries text, which a saved macro does not keep. Save the plan without it. No input was sent.`),{code:'bad_arguments'});saveMacro(macroDir,a.save,a.steps);}
-  const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
-  // Keep the last tree the model actually saw so a final-step delta diffs
-  // against pre-batch state instead of an unseen intermediate step.
-  const savedTree=r?.lastTrees?.get(a.hwnd);
-  const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
-  for(let i=0;i<plan.length;i++){
-   const {kind,n,args,framed,optional}=plan[i];
-   if(i===plan.length-1&&args.observe?.delta===true&&savedTree)r.lastTrees.set(a.hwnd,savedTree);
-   try{
-    last=await call(r,n,framed?{...args,observation_id:observation}:args);
-    if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};
-    if(last.ok===false&&optional&&last.delivery_unknown!==true&&last.input_completed!==true&&OPTIONAL_SKIPPABLE.has(last.error?.code)){skip(i,kind,last.error.code);continue;}
-    if(last.ok===false){
-     const error=last.error&&typeof last.error==='object'&&!Array.isArray(last.error)&&typeof last.error.code==='string'
-      ?last.error:{code:'batch_step_failed',message:'The step reported failure. Inspect the app before continuing.'};
-     const framed=error.code==='wait_label_not_observed'&&typeof last.metadata?.observation_id==='string';
-     return {...last,ok:false,error,completed,failed_index:i,skipped:plan.length-i-1,...(framed?{}:{observe_before_continuing:true})};
-    }
-    // images:"all" keeps each step's screenshot so the state between steps can be shown (#53).
-    const stepImage=a.images==='all'&&i<plan.length-1&&last.image&&typeof last.image==='object'?{image:last.image}:{};
-    completed.push({index:i,kind,ok:true,...stepImage,...(['computer_wait','computer_wait_change'].includes(n)&&last.wait_metrics?{wait_metrics:last.wait_metrics}:{})});
-    if(last.verification_error)return {...last,batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'verification'}};
-    if(optional&&(n==='computer_wait'&&!last.matched&&!last.aborted||n==='computer_wait_change'&&!last.changed)&&!last.incomplete&&typeof last.metadata?.observation_id==='string'){completed.pop();skip(i,kind,n==='computer_wait'?'wait_condition_timeout':'wait_change_timeout');observation=last.metadata.observation_id;lastGood=last;continue;}
-    if(n==='computer_wait'&&!last.matched){
-     completed.pop();return {...last,ok:false,verification_error:{code:last.aborted?'wait_failure_observed':last.incomplete?'wait_observation_incomplete':'wait_condition_timeout',message:last.aborted?'A known failure was observed. Inspect the returned state; do not replay prior steps.':last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'Expected observed text was not found. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
-    }
-    if(n==='computer_wait_change'&&!last.changed){
-     completed.pop();return {...last,ok:false,verification_error:{code:last.incomplete?'wait_observation_incomplete':'wait_change_timeout',message:last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'No accessible tree change was observed. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
-    }
-    observation=last.metadata?.observation_id;lastGood=last;
-   }catch(e){
-    if(optional&&e.delivery_unknown!==true&&e.input_completed!==true&&OPTIONAL_SKIPPABLE.has(e.code)){skip(i,kind,e.code);continue;}
-    return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
-  }
-  // A skipped step kept the frame, so the last good reply still describes the window.
-  const skippedOptional=completed.filter(c=>c.optional_skipped).length;
-  if(!lastGood)lastGood=await call(r,'computer_snapshot',{hwnd:a.hwnd,reason:a.reason,with_image:a.images==='all'});
-  return {...lastGood,batch:{completed,skipped:0,...(skippedOptional?{optional_skipped:skippedOptional}:{})}};
+  const runBatch=async()=>{
+   const completed=[];let last=null,lastGood=null;let observation=a.observation_id;
+   const skip=(i,kind,code)=>completed.push({index:i,kind,ok:false,optional_skipped:true,code});
+   for(let i=0;i<plan.length;i++){
+    const {kind,n,args,framed,optional}=plan[i];
+    try{
+     last=await call(r,n,framed?{...args,observation_id:observation}:args);
+     if(!last||typeof last!=='object'||Array.isArray(last))return {ok:false,delivery_unknown:true,error:{code:'input_outcome_unknown',message:'The step returned no usable result. Inspect the app; do not replay it.'},completed,failed_index:i,skipped:plan.length-i-1,observe_before_continuing:true};
+     if(last.ok===false&&optional&&last.delivery_unknown!==true&&last.input_completed!==true&&OPTIONAL_SKIPPABLE.has(last.error?.code)){skip(i,kind,last.error.code);continue;}
+     if(last.ok===false){
+      const error=last.error&&typeof last.error==='object'&&!Array.isArray(last.error)&&typeof last.error.code==='string'
+       ?last.error:{code:'batch_step_failed',message:'The step reported failure. Inspect the app before continuing.'};
+      const framed=error.code==='wait_label_not_observed'&&typeof last.metadata?.observation_id==='string';
+      return {...last,ok:false,error,completed,failed_index:i,skipped:plan.length-i-1,...(framed?{}:{observe_before_continuing:true})};
+     }
+     // images:"all" keeps each step's screenshot so the state between steps can be shown (#53).
+     const stepImage=a.images==='all'&&i<plan.length-1&&last.image&&typeof last.image==='object'?{image:last.image}:{};
+     completed.push({index:i,kind,ok:true,...stepImage,...(['computer_wait','computer_wait_change'].includes(n)&&last.wait_metrics?{wait_metrics:last.wait_metrics}:{})});
+     if(last.verification_error)return {...last,batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'verification'}};
+     if(optional&&(n==='computer_wait'&&!last.matched&&!last.aborted||n==='computer_wait_change'&&!last.changed)&&!last.incomplete&&typeof last.metadata?.observation_id==='string'){completed.pop();skip(i,kind,n==='computer_wait'?'wait_condition_timeout':'wait_change_timeout');observation=last.metadata.observation_id;lastGood=last;continue;}
+     if(n==='computer_wait'&&!last.matched){
+      completed.pop();return {...last,ok:false,verification_error:{code:last.aborted?'wait_failure_observed':last.incomplete?'wait_observation_incomplete':'wait_condition_timeout',message:last.aborted?'A known failure was observed. Inspect the returned state; do not replay prior steps.':last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'Expected observed text was not found. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
+     }
+     if(n==='computer_wait_change'&&!last.changed){
+      completed.pop();return {...last,ok:false,verification_error:{code:last.incomplete?'wait_observation_incomplete':'wait_change_timeout',message:last.incomplete?'The accessible tree was incomplete; inspect the returned state before continuing. Do not replay prior steps.':'No accessible tree change was observed. Inspect the returned state; do not replay prior steps.'},batch:{completed,failed_index:i,skipped:plan.length-i-1,phase:'wait'}};
+     }
+     observation=last.metadata?.observation_id;lastGood=last;
+    }catch(e){
+     if(optional&&e.delivery_unknown!==true&&e.input_completed!==true&&OPTIONAL_SKIPPABLE.has(e.code)){skip(i,kind,e.code);continue;}
+     return {ok:false,completed,failed_index:i,skipped:plan.length-i-1,...(safeWaitMetrics(e.wait_metrics)?{wait_metrics:safeWaitMetrics(e.wait_metrics)}:{}),...(e.delivery_unknown===true||e.code==='input_outcome_unknown'?{delivery_unknown:true}:{}),error:{code:e.code||'batch_step_failed',message:e.message,...(e.hint?{hint:e.hint}:{})},observe_before_continuing:true};}
+   }
+   // A skipped step kept the frame, so the last good reply still describes the window.
+   const skippedOptional=completed.filter(c=>c.optional_skipped).length;
+   if(!lastGood)lastGood=await call(r,'computer_snapshot',{hwnd:a.hwnd,reason:a.reason,with_image:a.images==='all'});
+   return {...lastGood,batch:{completed,skipped:0,...(skippedOptional?{optional_skipped:skippedOptional}:{})}};
+  };
+  return typeof r?.withDeferredDelta==='function'?r.withDeferredDelta(runBatch):runBatch();
  }
  return r.action(OPS[name],a);
 }
