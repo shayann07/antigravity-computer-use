@@ -197,12 +197,31 @@ export function excludeSubtrees(nodes, indices) {
 // lives in one function because blindTreeNote decides "the tree came back with
 // nothing in it" from the same rule: if the two ever drifted apart, the note
 // and the listing under it would contradict each other.
-function describable(n) {
-  const acts = (n.patterns || []).some((p) => ACTIONABLE.has(p));
+// Generic container and decorative roles that Chromium/Electron UIA frequently
+// mark with Invoke (via event delegation) even when they carry no name,
+// meaningful id, text, landmark, or widget state. Containers with Scroll are
+// kept so scroll can still target them by index.
+const NOISE_WRAPPER_ROLES = new Set(['Unknown', 'Group', 'Pane', 'Image']);
+
+function hasState(st) {
+  return Boolean(st && (st.disabled || st.focused || st.toggle || st.selected === true || st.expand || st.expanded !== undefined || st.value !== undefined));
+}
+
+function describable(n, web = false) {
+  const acts = (n.patterns || []).filter((p) => ACTIONABLE.has(p));
   const name = flat(n.name);
   const txt = flat(n.text);
-  if (!name && !n.aid && !txt && !acts && !n.landmark) return false;
-  if (n.role === 'Text' && !n.aid && !acts && SEPARATOR.test(name) && !txt) return false;
+  if (!name && !n.aid && !txt && !acts.length && !n.landmark) return false;
+  if (n.role === 'Text' && !n.aid && !acts.length && SEPARATOR.test(name) && !txt) return false;
+  const meaningfulAid = n.aid && !/^view_\d+$/.test(n.aid);
+  if (
+    web
+    && NOISE_WRAPPER_ROLES.has(n.role)
+    && !name && !meaningfulAid && !txt && !n.text_unread && !n.landmark && !hasState(n.state)
+    && acts.every((p) => p === 'Invoke')
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -251,7 +270,7 @@ export function buildRows(snap, { textLimit = null, withRects = false, chrome = 
     const name = flat(n.name);
     const txt = flat(n.text);
     if (st.focused && n.role !== 'Window' && n.role !== 'Pane') focus = `focus [${n.i}] ${n.role}${name ? ` "${oneLine(name, 40)}"` : ''}`;
-    if (!describable(n)) { pruned++; continue; }
+    if (!describable(n, snap.web)) { pruned++; continue; }
 
     while (shown.length && shown[shown.length - 1] >= n.depth) shown.pop();
     const indent = '  '.repeat(Math.min(shown.length, 8));
@@ -389,7 +408,7 @@ export function blindTreeNote(snap) {
     // menu or popup window (same window class, real items, never a Document),
     // and off Chrome's own native windows such as its task manager - all of
     // which have no Document and are not blind in the slightest.
-    if (!doc && !content.some(describable)) {
+    if (!doc && !content.some((n) => describable(n, true))) {
       return 'BLIND TREE: this is a Chromium or Electron window and no page is in its tree at all - only the application frame came back, which is what a renderer with accessibility switched off looks like, not an empty page. '
         + 'Starting the app with --force-renderer-accessibility on its command line turns the renderer bridge on (Electron apps, including VS Code-based ones, take that flag). '
         + `Until then, ${SCREENSHOT}\n\n`;
@@ -399,7 +418,7 @@ export function blindTreeNote(snap) {
     // to the page on purpose: a browser's own frame is always describable, and
     // judging the whole tree would mean this case could never fire in a real
     // browser - which is exactly where a canvas app is read.
-    if (doc && !nodes.some((n) => page.has(n.i) && n.role !== 'Document' && describable(n))) {
+    if (doc && !nodes.some((n) => page.has(n.i) && n.role !== 'Document' && describable(n, true))) {
       return 'BLIND TREE: the page is in the tree but has nothing in it. Two causes look exactly like this and nothing here can tell them apart: a page drawn into a canvas (Figma, Google Docs, a WebGL or video surface), which no command-line flag will ever fix, or a page that is blank or has not finished rendering, which a re-read a moment later will fix. '
         + `Re-read once; if it is still empty, ${SCREENSHOT}\n\n`;
     }
@@ -420,7 +439,7 @@ export function blindTreeNote(snap) {
     for (let m = k + 1; m < content.length && content[m].depth > content[k].depth; m++) chrome.add(content[m].i);
   }
   const body = content.filter((n) => !chrome.has(n.i));
-  if (body.some(describable)) return '';
+  if (body.some((n) => describable(n, false))) return '';
 
   const surface = body.find((n) => SURFACE_ROLES.has(n.role));
   if (surface) {
