@@ -256,10 +256,10 @@ final class MacGuardian: NSObject {
     func ensureWatchdog() throws {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
             // Withdrawn while a task runs: earlier actions were sent, this one was not.
-            if state == "active" { throw AxonError("mac_permissions_required", "A macOS permission was switched off during this task. This action was not sent. Switch Accessibility, Screen Recording and Input Monitoring back on yourself in System Settings > Privacy & Security.") }
+            if state == "active" { throw AxonError("mac_permissions_required", "A macOS permission was switched off during this task. This action was not sent. Switch Accessibility, Screen Recording and Input Monitoring back on yourself, for the app that started Computer Use, in System Settings > Privacy & Security.") }
             throw AxonError("mac_permissions_required", macGrantsAreSettingsOnly
                 ? "Control has not started. " + macSettingsOnlySteps
-                : "Open the installed Mac setup application and grant Accessibility, Screen Recording and Input Monitoring yourself. Control has not started.")
+                : "Control has not started. Grant Accessibility, Screen Recording and Input Monitoring yourself in System Settings > Privacy & Security, to the app that started Computer Use (for example Antigravity or Terminal) and to AxonHost, then quit that app completely and open it again.")
         }
         if watchdog?.isRunning == true { return }
         watchdog = try MacWorkers.start(["--mac-watchdog", String(getpid()), try macProcessStart(getpid())])

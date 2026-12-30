@@ -3,7 +3,7 @@
 Read this on macOS, when the sidecar is unavailable, or when you need to know how the control bar and task ownership behave.
 
 On macOS, launch an existing `.app` bundle such as `/Applications/Example.app`; returned `hwnd` values are opaque window handles with the same observation rules. Use the application's Mac shortcuts (`cmd`/`option`) where appropriate.
-Required macOS Accessibility, Screen Recording and Input Monitoring grants must be completed by the human through the installed **Setup.Mac.Permissions.command**. Never operate system permission prompts or weaken a refusal.
+Required macOS Accessibility, Screen Recording and Input Monitoring grants must be completed by the human through the installed **Setup.Mac.Permissions.command**, and given to the app that started Computer Use (such as Antigravity or Terminal) too. Never operate system permission prompts or weaken a refusal.
 The native Mac adapter is experimental until the documented interactive qualification passes; a compile/contract test is not desktop acceptance.
 
 The installed App sidecar keeps a passive listener across tasks. Finish with `end`; use `shutdown` only for updates/removal. `ready` starts a task (its reply says `task_started`); to check state after `end`, use `status`, which never opens a task.

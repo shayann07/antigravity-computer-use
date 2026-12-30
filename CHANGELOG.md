@@ -3,6 +3,7 @@
 ## Unreleased
 
 - On Windows, `update apply` now works on a copy that was installed but never started. It failed with `update_worker_failed` and left the old version in place. Automatic updates were not affected.
+- On macOS, the setup steps and permission errors now name the app that has to be allowed. macOS checks the app that started Computer Use (such as Antigravity or Terminal), so allowing only AxonHost still ended in `accessibility_denied`. The steps for macOS 27.3 include it too. Reported by @Rylan-lz, confirmed on macOS 27.3 by @Siriu5J (#154).
 
 ## 2.0.4 - Computer Use stays running, stuck installs recover
 

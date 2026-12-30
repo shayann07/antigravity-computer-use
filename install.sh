@@ -271,7 +271,9 @@ if [ -n "$SAME_SIGNER" ]; then
   echo "If Computer Use reports mac_permissions_required, run \"$installed/Setup.Mac.Permissions.command\""
 else
   echo "Opening the permission setup. Grant Accessibility and Screen Recording when macOS asks;"
-  echo "only you can approve these. The setup files stay in $STAGE/macos-bundle."
+  echo "only you can approve these. Give the app that starts Computer Use (Antigravity, or"
+  echo "Terminal) the same permissions, then quit and reopen it: macOS checks that app too."
+  echo "The setup files stay in $STAGE/macos-bundle."
   ./macos-bundle/Setup.Mac.Permissions.command
 fi
 echo "In Antigravity, type /computer-use and describe your task."
