@@ -42,7 +42,7 @@
     {
       "path": "server/render.mjs",
       "upstream_sha256": "5ff0044fd2becc4b2232f6c370a73ff8245aa258a5b82caadcf118cb46f1d3c4",
-      "local_sha256": "c3473c034cc747c3864943d2c1efe8ca4735655aa4ec546e27540c2d92029953",
+      "local_sha256": "0b9061e35824c807a00007f2cc5da1891fb1144fcf80d16739bd97887f3accac",
       "modified": true
     },
     {

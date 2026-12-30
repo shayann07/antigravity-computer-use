@@ -204,7 +204,7 @@ export function excludeSubtrees(nodes, indices) {
 const NOISE_WRAPPER_ROLES = new Set(['Unknown', 'Group', 'Pane', 'Image']);
 
 function hasState(st) {
-  return Boolean(st && (st.disabled || st.focused || st.toggle || st.selected === true || st.expand || st.value !== undefined));
+  return Boolean(st && (st.disabled || st.focused || st.toggle || st.selected === true || st.expand || st.expanded !== undefined || st.value !== undefined));
 }
 
 function describable(n, web = false) {
@@ -218,7 +218,7 @@ function describable(n, web = false) {
     web
     && NOISE_WRAPPER_ROLES.has(n.role)
     && !name && !meaningfulAid && !txt && !n.text_unread && !n.landmark && !hasState(n.state)
-    && acts.length > 0 && acts.every((p) => p === 'Invoke')
+    && acts.every((p) => p === 'Invoke')
   ) {
     return false;
   }

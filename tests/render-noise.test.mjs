@@ -81,11 +81,12 @@ test('preserves nameless controls that have semantic role, landmark, id, state o
    {i:8,depth:2,role:'Pane',patterns:['Invoke'],state:{focused:true}},
    {i:9,depth:2,role:'Unknown',text:'Status ok',patterns:['Invoke']},
    {i:10,depth:2,role:'Image',patterns:['Invoke'],state:{disabled:true}},
-   {i:11,depth:2,role:'Group',patterns:['Invoke'],text_unread:true}
+   {i:11,depth:2,role:'Group',patterns:['Invoke'],text_unread:true},
+   {i:12,depth:2,role:'Image',patterns:['Invoke'],state:{expanded:true}}
   ]
  };
  const built=buildRows(snap);
- assert.deepEqual(built.rows.map(r=>r.i),[1,2,3,4,5,6,7,8,9,10,11]);
+ assert.deepEqual(built.rows.map(r=>r.i),[1,2,3,4,5,6,7,8,9,10,11,12]);
  assert.equal(built.pruned,0);
 });
 
@@ -123,4 +124,17 @@ test('blindTreeNote and buildRows agree when an Electron page contains only name
  assert.deepEqual(built.rows.map(r=>r.i),[1]);
  assert.equal(built.pruned,3);
  assert.match(blindTreeNote(snap),/^BLIND TREE: the page is in the tree but has nothing in it/);
+
+ const noDoc={
+  snapshot_id:'s4',title:'Electron App',hwnd:103,web:true,
+  nodes:[
+   {i:0,depth:0,role:'Window',name:'Electron App'},
+   {i:1,depth:1,role:'Pane',aid:'view_1'},
+   {i:2,depth:2,role:'Group',aid:'view_2',patterns:['Invoke']}
+  ]
+ };
+ const noDocBuilt=buildRows(noDoc);
+ assert.deepEqual(noDocBuilt.rows.map(r=>r.i),[0]);
+ assert.equal(noDocBuilt.pruned,2);
+ assert.match(blindTreeNote(noDoc),/--force-renderer-accessibility/);
 });
