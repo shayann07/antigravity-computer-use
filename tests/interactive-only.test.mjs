@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Runtime} from '../server/runtime.mjs';
-import {TOOLS,validate} from '../server/desktop-tools.mjs';
+import {TOOLS,validate,call} from '../server/desktop-tools.mjs';
 import {parseArguments,parseRunArguments} from '../scripts/arguments.mjs';
 
 function makeRuntime({snapshots=[],epoch=1,windowInfo=null}={}){
@@ -36,6 +36,7 @@ function makeRuntime({snapshots=[],epoch=1,windowInfo=null}={}){
   stamp(){return {};}
  };
  runtime.observe=Runtime.prototype.observe.bind(runtime);
+ runtime.action=Runtime.prototype.action.bind(runtime);
  runtime.waitChange=Runtime.prototype.waitChange.bind(runtime);
  return {runtime,calls,win};
 }
@@ -146,6 +147,75 @@ test('wait_change after interactive_only with query keeps query and detects non-
  assert.equal(result.changed,true);
  assert.match(result.metadata.tree,/Text "Finished"/);
  assert.doesNotMatch(result.metadata.tree,/Unrelated/);
+});
+
+test('interactive_only with small max_nodes still walks 500 nodes and keeps full-tree wait_change',async()=>{
+ const base=[
+  {i:0,depth:0,role:'Window',name:'Dialog'},
+  ...Array.from({length:20},(_,k)=>({i:k+1,depth:1,role:'Text',name:`Label ${k+1}`})),
+  {i:21,depth:1,role:'Button',name:'Back',patterns:['Invoke']},
+  {i:22,depth:1,role:'Button',name:'Next',patterns:['Invoke']},
+  {i:23,depth:1,role:'Button',name:'Cancel',patterns:['Invoke']},
+  {i:24,depth:1,role:'Button',name:'Help',patterns:['Invoke']}
+ ];
+ const done=[...base,{i:25,depth:1,role:'Text',name:'Finished'}];
+ const {runtime,calls}=makeRuntime({
+  snapshots:[
+   {snapshot_id:'s1',title:'Dialog',hwnd:7,nodes:base},
+   {snapshot_id:'s2',title:'Dialog',hwnd:7,nodes:base},
+   {snapshot_id:'s3',title:'Dialog',hwnd:7,nodes:done}
+  ]
+ });
+ const initial=await runtime.observe({hwnd:7,with_image:false,interactive_only:true,max_nodes:10});
+ assert.equal(calls[0].args.max_nodes,500);
+ assert.equal(initial.metadata.tree_incomplete,false);
+ assert.match(initial.metadata.tree,/Button "Back"/);
+ assert.match(initial.metadata.tree,/Button "Help"/);
+ const waited=await runtime.waitChange({hwnd:7,observation_id:initial.metadata.observation_id,timeout_ms:5000,reason:'Wait'});
+ assert.equal(waited.changed,true);
+ assert.equal(waited.wait_metrics.observations,2);
+ assert.equal(calls[1].args.max_nodes,500);
+ assert.match(waited.metadata.tree,/Text "Finished"/);
+});
+
+test('computer_run step with interactive_only feeds full-tree baseline into following wait_change',async()=>{
+ const initialNodes=[
+  {i:0,depth:0,role:'Window',name:'Job'},
+  {i:1,depth:1,role:'Button',name:'Start',patterns:['Invoke']},
+  {i:2,depth:1,role:'Text',name:'Idle'}
+ ];
+ const runningNodes=[
+  {i:0,depth:0,role:'Window',name:'Job'},
+  {i:1,depth:1,role:'Button',name:'Start',patterns:['Invoke']},
+  {i:2,depth:1,role:'Text',name:'Working...'}
+ ];
+ const doneNodes=[
+  {i:0,depth:0,role:'Window',name:'Job'},
+  {i:1,depth:1,role:'Button',name:'Start',patterns:['Invoke']},
+  {i:2,depth:1,role:'Text',name:'Working...'},
+  {i:3,depth:1,role:'Text',name:'Finished'}
+ ];
+ const {runtime}=makeRuntime({
+  snapshots:[
+   {snapshot_id:'s1',title:'Job',hwnd:7,nodes:initialNodes},
+   {snapshot_id:'s2',title:'Job',hwnd:7,nodes:runningNodes},
+   {snapshot_id:'s3',title:'Job',hwnd:7,nodes:runningNodes},
+   {snapshot_id:'s4',title:'Job',hwnd:7,nodes:doneNodes}
+  ]
+ });
+ const start=await runtime.observe({hwnd:7,with_image:false});
+ const res=await call(runtime,'computer_run',{
+  hwnd:7,
+  observation_id:start.metadata.observation_id,
+  reason:'Click Start and wait for Finished',
+  steps:[
+   {kind:'click',name:'Start',role:'Button',risk:'routine',observe:{interactive_only:true,with_image:false}},
+   {kind:'wait_change',timeout_ms:5000}
+  ]
+ });
+ assert.equal(res.changed,true);
+ assert.equal(res.batch.completed.length,2);
+ assert.match(res.metadata.tree,/Text "Finished"/);
 });
 
 test('CLI flag --interactive-only parses on snapshot, actions and run steps',()=>{

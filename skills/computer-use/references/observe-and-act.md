@@ -49,7 +49,7 @@ batch because the agent has not seen that intermediate image: end the batch,
 inspect a fresh screenshot, then act.
 
 When the next accessible label is unknown, `wait_change --hwnd H --observation-id F --timeout-ms 30000 --reason 'Wait for this view to update'` consumes the current frame and returns a fresh text-only frame on a tree change or timeout.
-It uses the original snapshot's query and node limit. Incomplete trees are refused or returned for inspection rather than treated as a change; do not replay an earlier action.
+It uses the original snapshot's query and node limit (or up to 500 nodes of the full tree after `--interactive-only`). Incomplete trees are refused or returned for inspection rather than treated as a change; do not replay an earlier action.
 `--step wait_change` can also follow an action in a batch; it compares that action's returned frame, and a timeout stops later steps. A change may already have happened before that frame, or may be unrelated; canvas or pixel-only changes may not appear.
 Inspect the returned tree and take a fresh screenshot when needed. A change is never proof of success, and a timeout is not permission to repeat an earlier action.
 
