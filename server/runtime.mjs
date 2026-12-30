@@ -9,7 +9,7 @@ import {Guardian} from './guardian.mjs';
 import {Sessions} from './sessions.mjs';
 import {dataDir,ensureHost} from './build.mjs';
 import {classify,TIER,accessTier,accessRefusal,resolveCallerHost} from './policy.mjs';
-import {renderSnapshot,subtreeNodes,blindTreeNote} from './render.mjs';
+import {renderSnapshot,leanNodes,subtreeNodes,blindTreeNote} from './render.mjs';
 import {targetImageSize} from './upstream-utils.mjs';
 import {VERSION,BUILD_ID} from './version.mjs';
 import {storageOperation} from './storage.mjs';
@@ -814,6 +814,7 @@ export class Runtime {
     this.guardian.send({op:'activity',action:'observe',hwnd:handle,...Runtime.prototype.glowTarget.call(this,w),...Runtime.prototype.hostLabel.call(this)});
     const metadata={...this.stamp(),hwnd:handle,__pid:w.pid,__started:w.started};
     const query=String(args.query||'').trim().toLowerCase();
+    const interactiveOnly=args.interactive_only===true;
     // Query the larger bounded tree before filtering; a compact reply must not
     // prevent discovery of controls late in a real application's hierarchy.
     // Recompute after grant/identity work so it cannot leave the native walk
@@ -826,19 +827,21 @@ export class Runtime {
     // Keep transport grace bounded and proportional. A full extra second per
     // observation dominates short waits and makes the caller's deadline look
     // much slower than the native walk itself.
-    const tree=(await this.driver.call('snapshot',{...metadata,max_nodes:Math.min(args.max_nodes||(query?500:160),500),...(walkBudget!==null?{time_budget_ms:walkBudget}:{})},walkBudget!==null?{timeoutMs:walkBudget+100}:undefined)).result;
+    const tree=(await this.driver.call('snapshot',{...metadata,max_nodes:interactiveOnly?500:Math.min(args.max_nodes||(query?500:160),500),...(walkBudget!==null?{time_budget_ms:walkBudget}:{})},walkBudget!==null?{timeoutMs:walkBudget+100}:undefined)).result;
     const nodes=queryNodes(tree.nodes,query);
+    const viewNodes=interactiveOnly?leanNodes(nodes):nodes;
     const rowLimit=Math.min(args.max_nodes||80,500);
+    const renderView=(shownNodes,maxRows,lean,onCoverage)=>renderSnapshot(tree,{maxRows,textLimit:160,nodes:shownNodes,lean,onCoverage})
+      .replaceAll('raise max_nodes or use interactive_only','use query, interactive_only or raise max_nodes up to 500')
+      .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query or interactive_only for a smaller view, or max_nodes up to 500 for more rows.]');
     // This marks known loss, not proof that every visual error is accessible.
-    let treeIncomplete=!!tree.truncated||!!tree.time_budget_ms||nodes.some(n=>n.text_unread);
-    const rendered=renderSnapshot(tree,{maxRows:rowLimit,textLimit:160,nodes,onCoverage:({rowsOmitted})=>{treeIncomplete||=rowsOmitted;}})
-      .replaceAll('raise max_nodes or use interactive_only','use query or raise max_nodes up to 500')
-      .replace(/\[~\d+ tokens\. Re-read[^\]]+\]/g,'[Use query to return matching controls, or max_nodes up to 500 for more rows.]');
+    let treeIncomplete=!!tree.truncated||!!tree.time_budget_ms||viewNodes.some(n=>n.text_unread);
+    const rendered=renderView(viewNodes,rowLimit,interactiveOnly,({rowsOmitted})=>{treeIncomplete||=rowsOmitted;});
     const capturedMono=performance.now();
     // The frame is single-use and expires after contract.frame_ms; the whole
     // control session ends at its deadline, whichever comes first.
     const sessionLeft=Number.isFinite(this.deadline)?Math.max(0,this.deadline-Date.now()):null;
-    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:nodes};
+    const response={observation_id:randomUUID(),hwnd:handle,app:w.path,at:Date.now(),observation_single_use:true,observation_expires_in_ms:sessionLeft===null?contract.frame_ms:Math.min(contract.frame_ms,sessionLeft),...(sessionLeft===null?{}:{session_ms_left:sessionLeft}),tree:rendered,tree_incomplete:treeIncomplete,elements:viewNodes};
     let image;
     if(args.with_image!==false){
       const prepareBudget=Number.isFinite(args.native_snapshot_deadline)?Math.max(100,Math.min(8000,Math.floor(args.native_snapshot_deadline-performance.now())))+1000:null;
@@ -871,7 +874,16 @@ export class Runtime {
     for(const [id,frame] of this.frames){const age=Date.now()-frame.at,monoAge=Object.hasOwn(frame,'atMono')?performance.now()-frame.atMono:null;if(!Number.isFinite(frame.at)||!Number.isFinite(age)||age<0||age>contract.frame_ms||(monoAge!==null&&(!Number.isFinite(frame.atMono)||!Number.isFinite(monoAge)||monoAge<0||monoAge>contract.frame_ms))||frame.workerEpoch!==workerEpoch)this.frames.delete(id);}
     while(this.frames.size>=16)this.frames.delete(this.frames.keys().next().value);
     // A zoomed picture is view-only: pixel targets need a full-window image.
-    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree:comparableView(rendered),viewIncomplete:treeIncomplete,viewQuery:args.query,viewMaxNodes:args.max_nodes});
+    // wait_change compares the whole tree (within any query), whatever
+    // interactive_only hid from the last read, so new non-actionable status
+    // labels such as "Finished" are never missed.
+    let viewTree=comparableView(rendered),viewIncomplete=treeIncomplete,viewMaxNodes=args.max_nodes;
+    if(interactiveOnly){
+      viewMaxNodes=500;
+      viewIncomplete=!!tree.truncated||!!tree.time_budget_ms||nodes.some(n=>n.text_unread);
+      viewTree=comparableView(renderView(nodes,500,false,({rowsOmitted})=>{viewIncomplete||=rowsOmitted;}));
+    }
+    this.frames.set(response.observation_id,{at:response.at,atMono:capturedMono,hwnd:response.hwnd,key:appKey(w),snapshot:tree.snapshot_id,image:zoom?null:image,workerEpoch,elements:tree.nodes,viewTree,viewIncomplete,viewQuery:args.query,viewMaxNodes});
     return {metadata:response,image};
   }
   async action(op,args){
