@@ -64,7 +64,7 @@ export const RECOVERY_GUIDE=Object.freeze({
  await_human_window_recovery:entry(H,null,'The human restores or shows the target window.','Window state is changed by the human.'),
  await_human_space_switch:entry(H,null,'The human switches to the desktop or Space holding the target.','Desktop switching is human-only.'),
  await_human_fullscreen_exit:entry(H,null,'The human leaves full screen on the target.','Full-screen exit is human-only.'),
- await_human_permission_grant:entry(H,null,'The human grants the requested OS permission in system settings.','OS permissions are human-only.'),
+ await_human_permission_grant:entry(H,null,'The human grants the requested OS permission in System Settings to the app that started Computer Use (the app running the agent) and to AxonHost, then quits and reopens that app.','OS permissions are human-only.'),
  human_close_other_copy:entry(H,null,'The human closes the other copy of Computer Use, or ends its task; then run ready again.','Only one copy can control this PC at a time.'),
  start_on_visible_desktop:entry(A,'end','Ask the person in chat whether you may restart Computer Use. After a yes, run end with your task token, shutdown, then ready once yourself. Only if the same reply returns can your terminal not reach their screen; then ask them to open the installed Start Computer Use launcher once.'),
  human_free_stop_hotkey:entry(H,null,'The human frees Ctrl+Alt+F12 or its fallback Ctrl+Alt+Shift+F12: usually by turning off Intel graphics hotkeys (igfxEM.exe), or by closing another computer-use helper or an older Computer Use; then the agent runs end, then ready.','Control never starts without its emergency Stop hotkey.'),
